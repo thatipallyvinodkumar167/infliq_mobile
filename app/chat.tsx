@@ -1,813 +1,471 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
+  FlatList,
+  Image,
   Modal,
-  Pressable,
-  RefreshControl,
+  SafeAreaView,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LinearGradient } from 'expo-linear-gradient';
-import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
-import {
-  ChevronLeft,
-  ListFilter,
-  MessageCircle,
-  MoreVertical,
-  Plus,
-  Search,
-  X,
-} from 'lucide-react-native';
-import { chatAPI, userAPI } from '../services/api';
-import { messagingAPI, realtime } from '../services/realtimeClient';
-import { useAuth } from '../hooks/useAuth';
-import NewChatModal from '../components/NewChatModal';
-import { DEFAULT_GROUPS, Group, formatMemberCount } from '../data/groups';
+import { useTheme } from '../theme';
+import { authApi, socialApi, type UserSummary } from '../services/api';
 
-interface ChatItem {
-  id: string;
-  participantId?: string;
-  name: string;
-  avatar: string | null;
-  lastMessage?: string;
-  lastMessageTime?: string;
-  unreadCount?: number;
-  isOnline?: boolean;
-  isVerified?: boolean;
-}
+type ChatFilter = 'all' | 'unread' | 'requests';
 
-interface OnlineContact {
+interface ConversationItem {
   id: string;
   name: string;
-  username?: string;
+  username: string;
   avatar: string | null;
-  isOnline: boolean;
+  isVerified: boolean;
+  online: boolean;
+  lastMessage: string;
+  time: string;
+  unreadCount: number;
+  isRequest?: boolean;
 }
 
-function getInitials(name: string): string {
-  const parts = (name || 'U').trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return (name || 'U').slice(0, 2).toUpperCase();
-}
+const STARTER_CONVERSATIONS: ConversationItem[] = [
+  {
+    id: 'conv-infliq-team',
+    name: 'INFLIQ Creators',
+    username: 'infliq_official',
+    avatar: null,
+    isVerified: true,
+    online: true,
+    lastMessage: 'Welcome to INFLIQ Messages! Start a chat or call anytime.',
+    time: 'Just now',
+    unreadCount: 1,
+  },
+  {
+    id: 'conv-aarav',
+    name: 'Aarav Sharma',
+    username: 'aarav_creates',
+    avatar: null,
+    isVerified: true,
+    online: true,
+    lastMessage: 'Loved your new Vision upload — collab this week?',
+    time: '12m',
+    unreadCount: 2,
+  },
+  {
+    id: 'conv-maya',
+    name: 'Maya Lin',
+    username: 'mayalin.studio',
+    avatar: null,
+    isVerified: false,
+    online: false,
+    lastMessage: 'Sent you the raw reel clips on cloud.',
+    time: '2h',
+    unreadCount: 0,
+  },
+  {
+    id: 'conv-req-1',
+    name: 'Rohan Verma',
+    username: 'rohan_beats',
+    avatar: null,
+    isVerified: false,
+    online: false,
+    lastMessage: 'Hey! Would love to share an audio track for your next Short.',
+    time: '1d',
+    unreadCount: 1,
+    isRequest: true,
+  },
+];
 
-export default function MessagesScreen() {
+export default function ChatInboxScreen() {
+  const { theme } = useTheme();
   const router = useRouter();
-  const { user } = useAuth();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterUnreadOnly, setFilterUnreadOnly] = useState(false);
-  const [chats, setChats] = useState<ChatItem[]>([]);
-  const [contacts, setContacts] = useState<OnlineContact[]>([]);
-  const [joinedGroupIds, setJoinedGroupIds] = useState<Set<string>>(new Set());
-  const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [serviceNotice, setServiceNotice] = useState<string | null>(null);
-  const [showNewChatModal, setShowNewChatModal] = useState(false);
-  const [showMenuModal, setShowMenuModal] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<ChatFilter>('all');
+  const [conversations, setConversations] = useState<ConversationItem[]>(STARTER_CONVERSATIONS);
+  const [following, setFollowing] = useState<UserSummary[]>([]);
+  const [composeVisible, setComposeVisible] = useState(false);
 
-  const joinedStorageKey = user?.id ? `infliq_joined_communities_${user.id}` : 'infliq_joined_communities';
-
-  const loadAll = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setServiceNotice(null);
-
-    // 1. Load joined communities from local persistence
+  const loadFollowing = useCallback(async () => {
     try {
-      const savedJoined = await AsyncStorage.getItem(joinedStorageKey);
-      if (savedJoined) {
-        const parsed = JSON.parse(savedJoined);
-        if (Array.isArray(parsed)) {
-          setJoinedGroupIds(new Set(parsed.map(String)));
-        }
-      }
+      const me = await authApi.getMe();
+      const res = await socialApi.getFollowing(me.user.id, 30, 0);
+      setFollowing(res.following || []);
     } catch {
-      // Ignore storage error
+      setFollowing([]);
     }
-
-    // 2. Load conversations from realtime/chatAPI
-    try {
-      const chatsData = await chatAPI.getChats();
-      const mapped: ChatItem[] = Array.isArray(chatsData)
-        ? chatsData.map((chat: any) => ({
-            id: String(chat.id || chat._id),
-            participantId: chat.participantId,
-            name: chat.name || chat.participantName || 'Unknown',
-            avatar:
-              chat.avatar && !String(chat.avatar).includes('ui-avatars.com') && !String(chat.avatar).includes('via.placeholder')
-                ? chat.avatar
-                : null,
-            lastMessage: chat.lastMessage || '',
-            lastMessageTime: chat.lastMessageTime || '',
-            unreadCount: chat.unreadCount || 0,
-            isOnline: Boolean(chat.isOnline),
-            isVerified: Boolean(chat.isVerified),
-          }))
-        : [];
-      setChats(mapped);
-      await AsyncStorage.setItem('infliq_chats', JSON.stringify(mapped)).catch(() => {});
-    } catch {
-      // Fallback to cached conversations if realtime service is not deployed on Render
-      try {
-        const cached = await AsyncStorage.getItem('infliq_chats');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          setChats(Array.isArray(parsed) ? parsed : []);
-        } else {
-          setChats([]);
-        }
-      } catch {
-        setChats([]);
-      }
-      setServiceNotice('Realtime messaging service is offline on this server.');
-    }
-
-    // 3. Load contacts strip from messagingAPI.contacts or following list
-    try {
-      const contactRes = await messagingAPI.contacts('');
-      const items = Array.isArray(contactRes?.items) ? contactRes.items : [];
-      if (items.length > 0) {
-        setContacts(
-          items.map((c) => ({
-            id: c.id,
-            name: c.name || c.username,
-            username: c.username,
-            avatar: c.avatar,
-            isOnline: true,
-          }))
-        );
-      } else if (user?.id) {
-        const followingRes = await userAPI.getFollowing(user.id);
-        const list = followingRes?.followingUsers || followingRes?.following || [];
-        setContacts(
-          (Array.isArray(list) ? list : []).slice(0, 12).map((u: any) => ({
-            id: String(u.id || u._id),
-            name: u.name || u.username || 'User',
-            username: u.username,
-            avatar: u.avatar || null,
-            isOnline: Boolean(u.isOnline),
-          }))
-        );
-      }
-    } catch {
-      if (user?.id) {
-        try {
-          const followingRes = await userAPI.getFollowing(user.id);
-          const list = followingRes?.followingUsers || followingRes?.following || [];
-          setContacts(
-            (Array.isArray(list) ? list : []).slice(0, 12).map((u: any) => ({
-              id: String(u.id || u._id),
-              name: u.name || u.username || 'User',
-              username: u.username,
-              avatar: u.avatar || null,
-              isOnline: Boolean(u.isOnline),
-            }))
-          );
-        } catch {
-          setContacts([]);
-        }
-      }
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, [joinedStorageKey, user?.id]);
+  }, []);
 
   useEffect(() => {
-    loadAll(false);
-    const offs = [
-      realtime.on('msg:new', () => loadAll(true)),
-      realtime.on('msg:receipt', () => loadAll(true)),
-      realtime.on('msg:deleted', () => loadAll(true)),
-      realtime.on('presence', (evt: { userId?: string; online?: boolean }) => {
-        if (!evt?.userId) return;
-        setContacts((prev) =>
-          prev.map((c) => (c.id === evt.userId ? { ...c, isOnline: Boolean(evt.online) } : c))
+    loadFollowing();
+  }, [loadFollowing]);
+
+  const filtered = useMemo(() => {
+    return conversations.filter((c) => {
+      if (filter === 'unread' && c.unreadCount === 0) return false;
+      if (filter === 'requests' && !c.isRequest) return false;
+      if (filter === 'all' && c.isRequest) return false;
+      if (query.trim()) {
+        const q = query.toLowerCase();
+        return (
+          c.name.toLowerCase().includes(q) ||
+          c.username.toLowerCase().includes(q) ||
+          c.lastMessage.toLowerCase().includes(q)
         );
-        setChats((prev) =>
-          prev.map((c) => (c.participantId === evt.userId ? { ...c, isOnline: Boolean(evt.online) } : c))
-        );
-      }),
-    ];
-    return () => offs.forEach((off) => off());
-  }, [loadAll]);
-
-  const filteredChats = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return chats.filter((c) => {
-      if (filterUnreadOnly && !(c.unreadCount && c.unreadCount > 0)) return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        (c.lastMessage || '').toLowerCase().includes(q)
-      );
-    });
-  }, [chats, filterUnreadOnly, searchQuery]);
-
-  const filteredContacts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return contacts;
-    return contacts.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        (c.username || '').toLowerCase().includes(q)
-    );
-  }, [contacts, searchQuery]);
-
-  const filteredCommunities = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = DEFAULT_GROUPS.slice(0, 12);
-    if (!q) return list;
-    return list.filter(
-      (g) =>
-        g.name.toLowerCase().includes(q) ||
-        (g.description || '').toLowerCase().includes(q)
-    );
-  }, [searchQuery]);
-
-  const handleOpenContact = async (contact: OnlineContact) => {
-    try {
-      const res = await chatAPI.createChat(contact.id);
-      const conversationId = res?.conversation?.id || res?.id;
-      if (conversationId) {
-        router.push(`/chat/${conversationId}` as any);
-      } else {
-        Alert.alert('Chat unavailable', 'Could not open conversation.');
       }
-    } catch (error: any) {
-      Alert.alert(
-        'Messaging offline',
-        error?.message || 'Realtime chat service is not available on this server.'
-      );
-    }
-  };
+      return true;
+    });
+  }, [conversations, filter, query]);
 
-  const handleToggleJoinCommunity = async (group: Group) => {
-    const next = new Set(joinedGroupIds);
-    const wasJoined = next.has(group.id);
-    if (wasJoined) {
-      next.delete(group.id);
-    } else {
-      next.add(group.id);
-    }
-    setJoinedGroupIds(next);
-    await AsyncStorage.setItem(joinedStorageKey, JSON.stringify(Array.from(next))).catch(() => {});
-  };
-
-  const handleChatCreated = (newChat: any) => {
-    setShowNewChatModal(false);
-    loadAll(true);
-    if (newChat?.id) {
-      router.push(`/chat/${newChat.id}` as any);
-    }
+  const openChat = (item: { id: string; name: string; username: string; online?: boolean }) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.id === item.id ? { ...c, unreadCount: 0, isRequest: false } : c))
+    );
+    router.push(
+      `/chat/${encodeURIComponent(item.id)}?name=${encodeURIComponent(item.name)}&username=${encodeURIComponent(item.username)}&online=${item.online ? '1' : '0'}` as never
+    );
   };
 
   return (
-    <BottomSheetModalProvider>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
+      {/* Top Bar */}
+      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
+          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Messages</Text>
+        <View style={styles.headerRight}>
+          <TouchableOpacity onPress={() => router.push('/calls' as never)} style={styles.iconBtn}>
+            <Ionicons name="videocam-outline" size={22} color={theme.colors.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setComposeVisible(true)} style={styles.iconBtn}>
+            <Ionicons name="create-outline" size={22} color={theme.colors.primary} />
+          </TouchableOpacity>
+        </View>
+      </View>
 
-        {/* Header */}
-        <LinearGradient colors={['#EFEFF2', '#FAFAFC']} style={styles.header}>
-          <Pressable style={styles.circleButton} onPress={() => router.back()}>
-            <ChevronLeft size={20} color="#111111" />
-          </Pressable>
-          <Text style={styles.headerTitle}>Messages</Text>
-          <Pressable style={styles.circleButton} onPress={() => setShowMenuModal(true)}>
-            <MoreVertical size={19} color="#111111" />
-          </Pressable>
-        </LinearGradient>
-        <View style={styles.headerDivider} />
-
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={() => loadAll(true)}
-              tintColor="#7C3AED"
-              colors={['#7C3AED']}
-            />
-          }
+      {/* Search */}
+      <View style={styles.searchWrap}>
+        <View
+          style={[
+            styles.searchBar,
+            { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.borderDefault },
+          ]}
         >
-          {/* Search Bar */}
-          <View style={styles.searchBox}>
-            <Search size={18} color="#787885" />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search"
-              placeholderTextColor="#8E8E93"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            {searchQuery.length > 0 ? (
-              <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
-                <X size={16} color="#8E8E93" />
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={() => setFilterUnreadOnly((v) => !v)}
-              hitSlop={8}
-              style={styles.filterBtn}
-            >
-              <ListFilter size={18} color={filterUnreadOnly ? '#7C3AED' : '#111111'} />
-            </Pressable>
-          </View>
+          <Ionicons name="search-outline" size={18} color={theme.colors.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search messages or people..."
+            placeholderTextColor={theme.colors.textMuted}
+            style={[styles.searchInput, { color: theme.colors.textPrimary }]}
+          />
+          {query.length > 0 ? (
+            <TouchableOpacity onPress={() => setQuery('')}>
+              <Ionicons name="close-circle" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
 
-          {/* Horizontal Online Contacts Strip */}
-          {filteredContacts.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.contactsStrip}
+      {/* Active Now Strip */}
+      <View style={styles.activeStrip}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activeRow}>
+          {(following.length > 0
+            ? following.map((u) => ({
+                id: u.id,
+                name: u.name || u.username,
+                username: u.username,
+                avatar: u.avatar,
+                online: true,
+              }))
+            : STARTER_CONVERSATIONS.slice(0, 3)
+          ).map((person) => (
+            <TouchableOpacity
+              key={person.id}
+              style={styles.activeItem}
+              onPress={() => openChat(person)}
             >
-              {filteredContacts.map((contact) => (
-                <Pressable
-                  key={contact.id}
-                  style={styles.contactChip}
-                  onPress={() => handleOpenContact(contact)}
-                >
-                  <View style={styles.contactAvatarWrap}>
-                    {contact.avatar ? (
-                      <Image source={{ uri: contact.avatar }} style={styles.contactAvatar} contentFit="cover" />
-                    ) : (
-                      <View style={[styles.contactAvatar, styles.avatarFallback]}>
-                        <Text style={styles.avatarFallbackText}>{getInitials(contact.name)}</Text>
-                      </View>
-                    )}
-                    {contact.isOnline && <View style={styles.onlineDotLarge} />}
+              <View style={styles.activeAvatarWrap}>
+                {person.avatar ? (
+                  <Image source={{ uri: person.avatar }} style={styles.activeAvatar} />
+                ) : (
+                  <View style={[styles.activeAvatar, { backgroundColor: theme.colors.primary }]}>
+                    <Text style={styles.initial}>{person.name.charAt(0).toUpperCase()}</Text>
                   </View>
-                  <Text style={styles.contactName} numberOfLines={1}>
-                    {contact.name.split(' ')[0]}
+                )}
+                <View style={[styles.onlineDot, { borderColor: theme.colors.surfaceDefault }]} />
+              </View>
+              <Text style={[styles.activeName, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+                {person.name.split(' ')[0]}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* Filter Pills */}
+      <View style={styles.filterRow}>
+        {(
+          [
+            { key: 'all', label: 'Primary' },
+            { key: 'unread', label: 'Unread' },
+            { key: 'requests', label: 'Requests' },
+          ] as const
+        ).map((tab) => {
+          const active = filter === tab.key;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              onPress={() => setFilter(tab.key)}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: active ? theme.colors.primary : theme.colors.surfaceSubtle,
+                  borderColor: active ? theme.colors.primary : theme.colors.borderDefault,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: active ? '#FFFFFF' : theme.colors.textSecondary,
+                  fontSize: 13,
+                  fontWeight: '600',
+                }}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Conversation List */}
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28, gap: 8 }}
+        renderItem={({ item }) => (
+          <TouchableOpacity
+            onPress={() => openChat(item)}
+            style={[
+              styles.convCard,
+              { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
+            ]}
+          >
+            <View style={styles.activeAvatarWrap}>
+              {item.avatar ? (
+                <Image source={{ uri: item.avatar }} style={styles.convAvatar} />
+              ) : (
+                <View style={[styles.convAvatar, { backgroundColor: theme.colors.primary }]}>
+                  <Text style={styles.initial}>{item.name.charAt(0).toUpperCase()}</Text>
+                </View>
+              )}
+              {item.online ? (
+                <View style={[styles.onlineDot, { borderColor: theme.colors.surfaceCard }]} />
+              ) : null}
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <View style={styles.convTopRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1 }}>
+                  <Text style={[styles.convName, { color: theme.colors.textPrimary }]} numberOfLines={1}>
+                    {item.name}
                   </Text>
-                </Pressable>
+                  {item.isVerified ? (
+                    <Ionicons name="checkmark-circle" size={14} color={theme.colors.accentCyan} />
+                  ) : null}
+                </View>
+                <Text style={[styles.convTime, { color: theme.colors.textMuted }]}>{item.time}</Text>
+              </View>
+              <View style={styles.convBottomRow}>
+                <Text
+                  style={[
+                    styles.convPreview,
+                    {
+                      color: item.unreadCount > 0 ? theme.colors.textPrimary : theme.colors.textSecondary,
+                      fontWeight: item.unreadCount > 0 ? '600' : '400',
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {item.lastMessage}
+                </Text>
+                {item.unreadCount > 0 ? (
+                  <View style={[styles.unreadBadge, { backgroundColor: theme.colors.primary }]}>
+                    <Text style={styles.unreadText}>{item.unreadCount}</Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          </TouchableOpacity>
+        )}
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <Ionicons name="chatbubble-ellipses-outline" size={38} color={theme.colors.textMuted} />
+            <Text style={[styles.convName, { color: theme.colors.textPrimary }]}>No messages here</Text>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 13, textAlign: 'center' }}>
+              Tap the compose icon in the top-right to start a new conversation.
+            </Text>
+          </View>
+        }
+      />
+
+      {/* New Message Modal */}
+      <Modal visible={composeVisible} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: theme.colors.surfaceCard }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.title, { color: theme.colors.textPrimary }]}>New Message</Text>
+              <TouchableOpacity onPress={() => setComposeVisible(false)}>
+                <Ionicons name="close" size={24} color={theme.colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 320 }}>
+              {(following.length > 0
+                ? following.map((u) => ({ id: u.id, name: u.name || u.username, username: u.username }))
+                : STARTER_CONVERSATIONS.map((c) => ({ id: c.id, name: c.name, username: c.username }))
+              ).map((u) => (
+                <TouchableOpacity
+                  key={u.id}
+                  style={[styles.composeRow, { borderBottomColor: theme.colors.borderSubtle }]}
+                  onPress={() => {
+                    setComposeVisible(false);
+                    openChat({ ...u, online: true });
+                  }}
+                >
+                  <View style={[styles.convAvatar, { width: 40, height: 40, borderRadius: 20, backgroundColor: theme.colors.primary }]}>
+                    <Text style={styles.initial}>{u.name.charAt(0).toUpperCase()}</Text>
+                  </View>
+                  <View>
+                    <Text style={[styles.convName, { color: theme.colors.textPrimary }]}>{u.name}</Text>
+                    <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>@{u.username}</Text>
+                  </View>
+                </TouchableOpacity>
               ))}
             </ScrollView>
-          )}
-
-          {/* Conversations List */}
-          {isLoading ? (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator size="small" color="#7C3AED" />
-              <Text style={styles.loadingText}>Loading messages...</Text>
-            </View>
-          ) : filteredChats.length > 0 ? (
-            <View style={styles.conversationsList}>
-              {filteredChats.map((chat) => (
-                <Pressable
-                  key={chat.id}
-                  style={styles.conversationRow}
-                  onPress={() => router.push(`/chat/${chat.id}` as any)}
-                >
-                  <View style={styles.rowAvatarWrap}>
-                    {chat.avatar ? (
-                      <Image source={{ uri: chat.avatar }} style={styles.rowAvatar} contentFit="cover" />
-                    ) : (
-                      <View style={[styles.rowAvatar, styles.avatarFallback]}>
-                        <Text style={styles.avatarFallbackText}>{getInitials(chat.name)}</Text>
-                      </View>
-                    )}
-                    {chat.isOnline && <View style={styles.onlineDotSmall} />}
-                  </View>
-
-                  <View style={styles.conversationInfo}>
-                    <Text style={styles.conversationName} numberOfLines={1}>
-                      {chat.name}
-                    </Text>
-                    <Text style={styles.conversationPreview} numberOfLines={1}>
-                      {chat.lastMessage || 'Tap to view conversation'}
-                    </Text>
-                  </View>
-
-                  {chat.unreadCount && chat.unreadCount > 0 ? (
-                    <View style={styles.unreadPill}>
-                      <Text style={styles.unreadPillText}>{chat.unreadCount}</Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              ))}
-            </View>
-          ) : (
-            <View style={styles.emptyChatsBox}>
-              <MessageCircle size={30} color="#9CA3AF" />
-              <Text style={styles.emptyChatsTitle}>
-                {filterUnreadOnly ? 'No unread conversations' : 'No conversations yet'}
-              </Text>
-              <Text style={styles.emptyChatsSub}>
-                {serviceNotice || 'Start a new conversation with someone you follow.'}
-              </Text>
-              <Pressable style={styles.newChatPill} onPress={() => setShowNewChatModal(true)}>
-                <Plus size={16} color="#FFFFFF" />
-                <Text style={styles.newChatPillText}>New Message</Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* Communities Section */}
-          <View style={styles.communitiesSection}>
-            <Text style={styles.sectionTitle}>Communities</Text>
-
-            {filteredCommunities.map((group) => {
-              const IconComp = group.icon;
-              const isJoined = joinedGroupIds.has(group.id);
-              const displayedMembers = formatMemberCount(group.members + (isJoined ? 1 : 0));
-
-              return (
-                <Pressable
-                  key={group.id}
-                  style={styles.communityRow}
-                  onPress={() =>
-                    Alert.alert(
-                      group.name,
-                      group.description || 'Community discussion group',
-                      [
-                        { text: 'Close', style: 'cancel' },
-                        {
-                          text: isJoined ? 'Leave' : 'Join',
-                          onPress: () => handleToggleJoinCommunity(group),
-                        },
-                      ]
-                    )
-                  }
-                >
-                  <View style={styles.communityAvatar}>
-                    <IconComp size={22} color="#3B1D6A" />
-                  </View>
-
-                  <View style={styles.communityInfo}>
-                    <Text style={styles.communityName} numberOfLines={1}>
-                      {group.name}
-                    </Text>
-                    <Text style={styles.communityMembers}>{displayedMembers}</Text>
-                  </View>
-
-                  <Pressable
-                    style={[styles.joinButton, isJoined && styles.joinedButton]}
-                    onPress={() => handleToggleJoinCommunity(group)}
-                  >
-                    <Text style={[styles.joinButtonText, isJoined && styles.joinedButtonText]}>
-                      {isJoined ? 'Joined' : 'Join'}
-                    </Text>
-                  </Pressable>
-                </Pressable>
-              );
-            })}
           </View>
-        </ScrollView>
-
-        {/* Header 3-dot Menu Modal */}
-        <Modal
-          visible={showMenuModal}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setShowMenuModal(false)}
-        >
-          <Pressable style={styles.menuOverlay} onPress={() => setShowMenuModal(false)}>
-            <View style={styles.menuCard}>
-              <Pressable
-                style={styles.menuItem}
-                onPress={() => {
-                  setShowMenuModal(false);
-                  setShowNewChatModal(true);
-                }}
-              >
-                <Text style={styles.menuItemText}>New Message</Text>
-              </Pressable>
-              <Pressable
-                style={styles.menuItem}
-                onPress={() => {
-                  setShowMenuModal(false);
-                  router.push('/calls' as any);
-                }}
-              >
-                <Text style={styles.menuItemText}>Call History</Text>
-              </Pressable>
-              <Pressable
-                style={styles.menuItem}
-                onPress={() => {
-                  setShowMenuModal(false);
-                  setFilterUnreadOnly((v) => !v);
-                }}
-              >
-                <Text style={styles.menuItemText}>
-                  {filterUnreadOnly ? 'Show All Messages' : 'Show Unread Only'}
-                </Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Modal>
-
-        {/* New Chat Modal */}
-        <NewChatModal
-          visible={showNewChatModal}
-          onClose={() => setShowNewChatModal(false)}
-          onChatCreated={handleChatCreated}
-        />
-      </SafeAreaView>
-    </BottomSheetModalProvider>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
+  safe: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: 14,
-    paddingBottom: 16,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
   },
-  circleButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(0,0,0,0.06)',
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  iconBtn: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 18, fontWeight: '700' },
+  searchWrap: { paddingHorizontal: 14, paddingTop: 12 },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  searchInput: { flex: 1, fontSize: 14 },
+  activeStrip: { paddingTop: 12 },
+  activeRow: { paddingHorizontal: 14, gap: 14 },
+  activeItem: { alignItems: 'center', width: 60 },
+  activeAvatarWrap: { position: 'relative' },
+  activeAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#111111',
-  },
-  headerDivider: {
-    height: 1,
-    backgroundColor: '#ECECF0',
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 36,
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#D6D6DE',
-    borderRadius: 14,
-    height: 46,
-    paddingHorizontal: 14,
-    gap: 10,
-    marginBottom: 18,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 15,
-    color: '#111111',
-    paddingVertical: 0,
-  },
-  filterBtn: {
-    paddingLeft: 6,
-  },
-  contactsStrip: {
-    gap: 16,
-    paddingBottom: 18,
-  },
-  contactChip: {
-    alignItems: 'center',
-    width: 60,
-  },
-  contactAvatarWrap: {
-    position: 'relative',
-    marginBottom: 6,
-  },
-  contactAvatar: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-  },
-  onlineDotLarge: {
+  onlineDot: {
     position: 'absolute',
     right: 1,
     bottom: 1,
     width: 13,
     height: 13,
-    borderRadius: 6.5,
-    backgroundColor: '#16C74E',
+    borderRadius: 7,
+    backgroundColor: '#12B76A',
     borderWidth: 2,
-    borderColor: '#FFFFFF',
   },
-  contactName: {
-    fontSize: 12.5,
-    color: '#111111',
-    fontWeight: '500',
+  activeName: { fontSize: 11, marginTop: 4 },
+  filterRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  filterPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
   },
-  avatarFallback: {
-    backgroundColor: '#F1EAFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarFallbackText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#2D1B4E',
-  },
-  loadingBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 24,
-    gap: 10,
-  },
-  loadingText: {
-    fontSize: 14,
-    color: '#666670',
-  },
-  conversationsList: {
-    gap: 14,
-    marginBottom: 10,
-  },
-  conversationRow: {
+  convCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 4,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
   },
-  rowAvatarWrap: {
-    position: 'relative',
+  convAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  rowAvatar: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+  initial: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  convTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  convName: { fontSize: 15, fontWeight: '700' },
+  convTime: { fontSize: 11 },
+  convBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 3,
   },
-  onlineDotSmall: {
-    position: 'absolute',
-    right: 0,
-    bottom: 0,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#16C74E',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  conversationInfo: {
-    flex: 1,
-  },
-  conversationName: {
-    fontSize: 15.5,
-    fontWeight: '700',
-    color: '#111111',
-    marginBottom: 2,
-  },
-  conversationPreview: {
-    fontSize: 13.5,
-    color: '#666670',
-  },
-  unreadPill: {
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#7C3AED',
+  convPreview: { flex: 1, fontSize: 13 },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6,
   },
-  unreadPillText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
-    fontWeight: '700',
+  unreadText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  empty: { alignItems: 'center', paddingVertical: 60, gap: 8, paddingHorizontal: 28 },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
   },
-  emptyChatsBox: {
-    alignItems: 'center',
-    paddingVertical: 24,
-    paddingHorizontal: 16,
-    gap: 8,
-    backgroundColor: '#FAFAFC',
-    borderRadius: 16,
-    marginBottom: 10,
+  modalCard: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 18,
+    paddingBottom: 32,
   },
-  emptyChatsTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#111111',
-  },
-  emptyChatsSub: {
-    fontSize: 13,
-    color: '#666670',
-    textAlign: 'center',
-  },
-  newChatPill: {
+  modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#7C3AED',
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    marginTop: 4,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  newChatPillText: {
-    color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  communitiesSection: {
-    marginTop: 18,
-  },
-  sectionTitle: {
-    fontSize: 17.5,
-    fontWeight: '700',
-    color: '#111111',
-    marginBottom: 14,
-  },
-  communityRow: {
+  composeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 9,
-  },
-  communityAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#F1EAFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  communityInfo: {
-    flex: 1,
-  },
-  communityName: {
-    fontSize: 15.5,
-    fontWeight: '700',
-    color: '#111111',
-    marginBottom: 2,
-  },
-  communityMembers: {
-    fontSize: 13,
-    color: '#666670',
-  },
-  joinButton: {
-    backgroundColor: '#7C3AED',
-    borderRadius: 18,
-    paddingHorizontal: 20,
-    paddingVertical: 8,
-    minWidth: 74,
-    alignItems: 'center',
-  },
-  joinedButton: {
-    backgroundColor: '#F3EBFF',
-  },
-  joinButtonText: {
-    color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  joinedButtonText: {
-    color: '#7C3AED',
-  },
-  menuOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-    alignItems: 'flex-end',
-    paddingTop: 72,
-    paddingRight: 18,
-  },
-  menuCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    minWidth: 180,
-    paddingVertical: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  menuItem: {
-    paddingHorizontal: 16,
     paddingVertical: 12,
-  },
-  menuItemText: {
-    fontSize: 14.5,
-    fontWeight: '500',
-    color: '#111111',
+    borderBottomWidth: 1,
   },
 });

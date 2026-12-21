@@ -1,171 +1,358 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
-import { ArrowLeft, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, User, Video } from 'lucide-react-native';
-import { messagingAPI, realtime, type RealtimeCallRecord } from '../services/realtimeClient';
-import CallService from '../services/callService';
-import { useAuth } from '../hooks/useAuth';
+import React, { useEffect, useState } from 'react';
+import {
+  FlatList,
+  Modal,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useTheme } from '../theme';
 
-function formatDuration(totalSeconds: number): string {
-  const s = Math.max(0, Math.round(totalSeconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+interface CallRecord {
+  id: string;
+  peer: string;
+  username: string;
+  type: 'voice' | 'video';
+  direction: 'incoming' | 'outgoing' | 'missed';
+  time: string;
+  duration: string;
 }
 
-function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const days = Math.floor((now.getTime() - date.getTime()) / 86400000);
-  if (days < 7) return date.toLocaleDateString([], { weekday: 'short' });
-  return date.toLocaleDateString();
-}
+const INITIAL_CALLS: CallRecord[] = [
+  { id: 'c1', peer: 'Aarav Sharma', username: 'aarav_creates', type: 'video', direction: 'incoming', time: 'Today, 2:15 PM', duration: '14:22' },
+  { id: 'c2', peer: 'Maya Lin', username: 'mayalin.studio', type: 'voice', direction: 'missed', time: 'Today, 11:04 AM', duration: 'Missed' },
+  { id: 'c3', peer: 'INFLIQ Creators', username: 'infliq_official', type: 'video', direction: 'outgoing', time: 'Yesterday', duration: '08:45' },
+  { id: 'c4', peer: 'Rohan Verma', username: 'rohan_beats', type: 'voice', direction: 'incoming', time: '2 days ago', duration: '03:18' },
+];
 
-function describe(call: RealtimeCallRecord): string {
-  const kind = call.media === 'video' ? 'Video' : 'Voice';
-  if (call.missed) return `Missed ${kind.toLowerCase()} call`;
-  if (call.endReason === 'rejected') return call.direction === 'outgoing' ? `${kind} call declined` : `Declined ${kind.toLowerCase()} call`;
-  if (call.direction === 'outgoing' && ['missed', 'cancelled', 'busy'].includes(call.endReason || '')) return `${kind} call · No answer`;
-  if (call.endReason === 'failed') return `${kind} call failed`;
-  const label = call.direction === 'outgoing' ? `Outgoing ${kind.toLowerCase()} call` : `Incoming ${kind.toLowerCase()} call`;
-  return call.durationS ? `${label} · ${formatDuration(call.durationS)}` : label;
-}
-
-export default function CallHistoryScreen() {
+export default function CallsScreen() {
+  const { theme } = useTheme();
   const router = useRouter();
-  const { user } = useAuth();
-  const [calls, setCalls] = useState<RealtimeCallRecord[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const params = useLocalSearchParams<{ mode?: string; peer?: string }>();
 
-  const load = useCallback(async () => {
-    try {
-      const page = await messagingAPI.calls();
-      setCalls(page.items);
-      setCursor(page.nextCursor);
-      setError(null);
-    } catch (err: any) {
-      setError(err?.message || 'Could not load calls');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const [filter, setFilter] = useState<'all' | 'missed'>('all');
+  const [history, setHistory] = useState<CallRecord[]>(INITIAL_CALLS);
 
-  const loadMore = async () => {
-    if (!cursor) return;
-    const current = cursor;
-    setCursor(null);
-    try {
-      const page = await messagingAPI.calls(current);
-      setCalls((prev) => [...prev, ...page.items.filter((item) => !prev.some((p) => p.callId === item.callId))]);
-      setCursor(page.nextCursor);
-    } catch {
-      setCursor(current);
-    }
-  };
+  // Active call state
+  const [activeCall, setActiveCall] = useState<{ peer: string; type: 'voice' | 'video' } | null>(
+    params.peer ? { peer: params.peer, type: params.mode === 'voice' ? 'voice' : 'video' } : null
+  );
+  const [muted, setMuted] = useState(false);
+  const [speaker, setSpeaker] = useState(true);
+  const [videoOn, setVideoOn] = useState(params.mode !== 'voice');
+  const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
-    load();
-    return realtime.on('call:ended', () => load());
-  }, [load]);
-
-  const callBack = (call: RealtimeCallRecord) => {
-    if (!user) {
-      Alert.alert('Sign in required', 'Log in to place a call.', [
-        { text: 'Not now', style: 'cancel' },
-        { text: 'Log in', onPress: () => router.push('/login') },
-      ]);
+    if (!activeCall) {
+      setSeconds(0);
       return;
     }
-    CallService.getInstance().initiateCall({ id: call.peer.id, name: call.peer.name || call.peer.username, avatar: call.peer.avatar || '' }, call.media);
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [activeCall]);
+
+  const startCall = (peer: string, type: 'voice' | 'video') => {
+    setMuted(false);
+    setSpeaker(type === 'video');
+    setVideoOn(type === 'video');
+    setSeconds(0);
+    setActiveCall({ peer, type });
   };
 
-  const renderItem = ({ item }: { item: RealtimeCallRecord }) => {
-    const DirectionIcon = item.missed ? PhoneMissed : item.direction === 'outgoing' ? PhoneOutgoing : PhoneIncoming;
-    return (
-      <Pressable style={styles.row} onPress={() => router.push(`/chat/${item.conversationId}`)}>
-        {item.peer.avatar ? (
-          <Image source={{ uri: item.peer.avatar }} style={styles.avatar} contentFit="cover" />
-        ) : (
-          <View style={[styles.avatar, styles.avatarPlaceholder]}>
-            <User size={22} color="#ccc" />
-          </View>
-        )}
-        <View style={styles.info}>
-          <Text style={[styles.name, item.missed && styles.missed]} numberOfLines={1}>{item.peer.name || item.peer.username}</Text>
-          <View style={styles.detailRow}>
-            <DirectionIcon size={13} color={item.missed ? '#E53935' : '#888'} />
-            <Text style={styles.detail} numberOfLines={1}>{describe(item)}</Text>
-          </View>
-        </View>
-        <Text style={styles.when}>{formatWhen(item.createdAt)}</Text>
-        <Pressable style={styles.callButton} onPress={() => callBack(item)} hitSlop={8}>
-          {item.media === 'video' ? <Video size={20} color="#3b82f6" /> : <Phone size={20} color="#3b82f6" />}
-        </Pressable>
-      </Pressable>
-    );
+  const endCall = () => {
+    if (activeCall) {
+      const mins = String(Math.floor(seconds / 60)).padStart(2, '0');
+      const secs = String(seconds % 60).padStart(2, '0');
+      setHistory((prev) => [
+        {
+          id: `call-${Date.now()}`,
+          peer: activeCall.peer,
+          username: activeCall.peer.toLowerCase().replace(/\s+/g, '_'),
+          type: activeCall.type,
+          direction: 'outgoing',
+          time: 'Just now',
+          duration: `${mins}:${secs}`,
+        },
+        ...prev,
+      ]);
+    }
+    setActiveCall(null);
   };
+
+  const formatTimer = (total: number) => {
+    const m = String(Math.floor(total / 60)).padStart(2, '0');
+    const s = String(total % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  const visible = filter === 'missed' ? history.filter((c) => c.direction === 'missed') : history;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" />
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <ArrowLeft size={24} color="#000" />
-        </Pressable>
-        <Text style={styles.headerTitle}>Calls</Text>
-        <View style={styles.backButton} />
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
+      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
+          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Calls</Text>
+        <TouchableOpacity onPress={() => router.push('/live' as never)} style={styles.liveShortcut}>
+          <Ionicons name="radio" size={16} color="#FFFFFF" />
+          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Live</Text>
+        </TouchableOpacity>
       </View>
-      {loading ? (
-        <ActivityIndicator style={styles.center} size="large" color="#3b82f6" />
-      ) : (
-        <FlatList
-          data={calls}
-          keyExtractor={(item) => item.callId}
-          renderItem={renderItem}
-          onEndReached={loadMore}
-          onEndReachedThreshold={0.5}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <Phone size={40} color="#ccc" />
-              <Text style={styles.emptyText}>{error || 'No calls yet'}</Text>
+
+      {/* Filter Tabs */}
+      <View style={styles.filterRow}>
+        {(['all', 'missed'] as const).map((f) => {
+          const active = filter === f;
+          return (
+            <TouchableOpacity
+              key={f}
+              onPress={() => setFilter(f)}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: active ? theme.colors.primary : theme.colors.surfaceSubtle,
+                  borderColor: active ? theme.colors.primary : theme.colors.borderDefault,
+                },
+              ]}
+            >
+              <Text style={{ color: active ? '#FFF' : theme.colors.textSecondary, fontWeight: '700', fontSize: 13 }}>
+                {f === 'all' ? 'All Calls' : 'Missed'}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <FlatList
+        data={visible}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 32, gap: 10 }}
+        renderItem={({ item }) => (
+          <View
+            style={[
+              styles.rowCard,
+              { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
+            ]}
+          >
+            <View style={[styles.avatar, { backgroundColor: theme.colors.primary }]}>
+              <Text style={styles.initial}>{item.peer.charAt(0).toUpperCase()}</Text>
             </View>
-          }
-        />
-      )}
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.peerName,
+                  { color: item.direction === 'missed' ? theme.colors.danger : theme.colors.textPrimary },
+                ]}
+              >
+                {item.peer}
+              </Text>
+              <View style={styles.metaRow}>
+                <Ionicons
+                  name={
+                    item.direction === 'missed'
+                      ? 'call-outline'
+                      : item.direction === 'incoming'
+                        ? 'arrow-down-outline'
+                        : 'arrow-up-outline'
+                  }
+                  size={13}
+                  color={item.direction === 'missed' ? theme.colors.danger : theme.colors.success}
+                />
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
+                  {item.time} · {item.duration}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => startCall(item.peer, 'voice')}
+              style={[styles.callActionBtn, { backgroundColor: theme.colors.surfaceSubtle }]}
+            >
+              <Ionicons name="call-outline" size={18} color={theme.colors.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => startCall(item.peer, 'video')}
+              style={[styles.callActionBtn, { backgroundColor: theme.colors.surfaceSubtle }]}
+            >
+              <Ionicons name="videocam-outline" size={18} color={theme.colors.primary} />
+            </TouchableOpacity>
+          </View>
+        )}
+      />
+
+      {/* Active Call Fullscreen Modal */}
+      <Modal visible={Boolean(activeCall)} animationType="fade" transparent={false}>
+        <LinearGradient colors={theme.colors.brandGradient} style={styles.callModal}>
+          <SafeAreaView style={styles.callInner}>
+            <View style={styles.callTop}>
+              <View style={styles.encryptedBadge}>
+                <Ionicons name="lock-closed" size={12} color="#EAFF00" />
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '600' }}>
+                  End-to-End Encrypted {activeCall?.type === 'video' ? 'Video' : 'Voice'} Call
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.callCenter}>
+              <View style={styles.callAvatarRing}>
+                <View style={styles.callAvatar}>
+                  <Text style={styles.callInitial}>
+                    {(activeCall?.peer || 'I').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.callPeer}>{activeCall?.peer}</Text>
+              <Text style={styles.callStatus}>
+                {seconds < 2 ? 'Connecting...' : formatTimer(seconds)}
+              </Text>
+              {activeCall?.type === 'video' && videoOn ? (
+                <View style={styles.videoPreviewPill}>
+                  <Ionicons name="videocam" size={14} color="#EAFF00" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 12 }}>HD Camera Active</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.callControls}>
+              <TouchableOpacity
+                onPress={() => setMuted((v) => !v)}
+                style={[styles.ctrlBtn, muted && { backgroundColor: '#FFFFFF' }]}
+              >
+                <Ionicons name={muted ? 'mic-off' : 'mic'} size={24} color={muted ? '#101828' : '#FFFFFF'} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setVideoOn((v) => !v)}
+                style={[styles.ctrlBtn, !videoOn && { backgroundColor: '#FFFFFF' }]}
+              >
+                <Ionicons
+                  name={videoOn ? 'videocam' : 'videocam-off'}
+                  size={24}
+                  color={!videoOn ? '#101828' : '#FFFFFF'}
+                />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setSpeaker((v) => !v)}
+                style={[styles.ctrlBtn, speaker && { backgroundColor: 'rgba(255,255,255,0.32)' }]}
+              >
+                <Ionicons name={speaker ? 'volume-high' : 'volume-low'} size={24} color="#FFFFFF" />
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={endCall} style={styles.endBtn}>
+                <Ionicons name="call" size={26} color="#FFFFFF" style={{ transform: [{ rotate: '135deg' }] }} />
+              </TouchableOpacity>
+            </View>
+          </SafeAreaView>
+        </LinearGradient>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff' },
+  safe: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
   },
-  backButton: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center' },
-  headerTitle: { fontSize: 20, fontWeight: '700', color: '#000' },
-  center: { marginTop: 48 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
-  avatar: { width: 48, height: 48, borderRadius: 24 },
-  avatarPlaceholder: { backgroundColor: '#f0f0f0', justifyContent: 'center', alignItems: 'center' },
-  info: { flex: 1 },
-  name: { fontSize: 16, fontWeight: '600', color: '#000' },
-  missed: { color: '#E53935' },
-  detailRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
-  detail: { fontSize: 13, color: '#888', flexShrink: 1 },
-  when: { fontSize: 12, color: '#999' },
-  callButton: { width: 36, height: 36, justifyContent: 'center', alignItems: 'center' },
-  empty: { alignItems: 'center', marginTop: 80, gap: 12 },
-  emptyText: { color: '#999', fontSize: 15 },
+  iconBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 18, fontWeight: '700' },
+  liveShortcut: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F04438',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  filterRow: { flexDirection: 'row', gap: 10, padding: 14 },
+  filterPill: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, borderWidth: 1 },
+  rowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  avatar: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  initial: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  peerName: { fontSize: 15, fontWeight: '700' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 },
+  callActionBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  callModal: { flex: 1 },
+  callInner: { flex: 1, justifyContent: 'space-between', paddingVertical: 24, paddingHorizontal: 20 },
+  callTop: { alignItems: 'center' },
+  encryptedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  callCenter: { alignItems: 'center', gap: 12 },
+  callAvatarRing: {
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    borderWidth: 3,
+    borderColor: 'rgba(255,255,255,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callAvatar: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callInitial: { color: '#FFFFFF', fontSize: 44, fontWeight: '800' },
+  callPeer: { color: '#FFFFFF', fontSize: 26, fontWeight: '800' },
+  callStatus: { color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' },
+  videoPreviewPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  callControls: {
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    alignItems: 'center',
+    paddingBottom: 20,
+  },
+  ctrlBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  endBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#F04438',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

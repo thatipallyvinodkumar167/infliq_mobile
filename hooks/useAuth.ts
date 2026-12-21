@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import { authAPI } from '../services/api';
+import { authAPI, authApi, onAuthTokenChange, tokenStorage } from '../services/api';
 import { messagingAPI, realtime } from '../services/realtimeClient';
 import { otpService } from '../services/otpService';
 import type { LoginResponse, RegisterResponse } from '../types';
@@ -60,9 +60,67 @@ function useAuthState() {
     isAuthenticated: false,
   });
 
-  // Check if user is already logged in
+  // Check if user is already logged in (supports both Phase 1 tokenStorage and legacy AsyncStorage)
   const checkAuthStatus = useCallback(async () => {
     try {
+      const v1Token = await tokenStorage.getAccessToken();
+      if (v1Token) {
+        try {
+          const me = await authApi.getMe();
+          const u = me.user;
+          const mappedUser: User = {
+            id: u.id,
+            username: u.username,
+            email: u.email || '',
+            name: u.name || u.username,
+            avatar: u.avatar || '',
+            bio: u.bio || '',
+            followers: 0,
+            following: 0,
+            isVerified: Boolean(u.isVerified),
+            location: u.location || '',
+            isPrivate: Boolean(u.isPrivate),
+            phoneNumber: u.phone || undefined,
+            createdAt: u.createdAt,
+          };
+          await AsyncStorage.setItem('auth_token', v1Token).catch(() => {});
+          await AsyncStorage.setItem('user_data', JSON.stringify(mappedUser)).catch(() => {});
+          setAuthState({
+            user: mappedUser,
+            isLoading: false,
+            isAuthenticated: true,
+          });
+          return;
+        } catch {
+          // Fallback to cached user if offline while token is present
+          const cachedUser = await AsyncStorage.getItem('user_data');
+          if (cachedUser) {
+            setAuthState({
+              user: JSON.parse(cachedUser),
+              isLoading: false,
+              isAuthenticated: true,
+            });
+            return;
+          }
+          setAuthState({
+            user: {
+              id: 'session',
+              username: 'infliq_user',
+              email: '',
+              name: 'INFLIQ User',
+              avatar: '',
+              bio: '',
+              followers: 0,
+              following: 0,
+              isVerified: false,
+            },
+            isLoading: false,
+            isAuthenticated: true,
+          });
+          return;
+        }
+      }
+
       const token = await AsyncStorage.getItem('auth_token');
       const userData = await AsyncStorage.getItem('user_data');
       
@@ -108,6 +166,10 @@ function useAuthState() {
 
   useEffect(() => {
     checkAuthStatus();
+    const unsubscribe = onAuthTokenChange(() => {
+      checkAuthStatus();
+    });
+    return unsubscribe;
   }, [checkAuthStatus]);
 
   // Login function

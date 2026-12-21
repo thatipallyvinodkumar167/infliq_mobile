@@ -1,329 +1,293 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  TextInput,
-  ScrollView,
-  Pressable,
-  Dimensions,
-  FlatList,
   ActivityIndicator,
+  FlatList,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Image } from 'expo-image';
-import {
-  Search,
-  X,
-  ArrowLeft,
-  User,
-  Hash,
-  MapPin,
-  TrendingUp,
-  Clock,
-  ChevronRight,
-} from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { searchAPI } from '../services/api';
-import { useAuth } from '../hooks/useAuth';
-import { useTranslation } from '../hooks/useTranslation';
-import Animated, {
-  FadeIn,
-  SlideInRight,
-  SlideOutLeft,
-} from 'react-native-reanimated';
+import { useTheme } from '../theme';
+import { feedApi, socialApi } from '../services/api';
+import { FigmaPostCard, type FeedPostItem } from '../components/ui/FigmaPostCard';
 
-const { width } = Dimensions.get('window');
+type SearchTab = 'top' | 'posts' | 'hashtags' | 'communities';
 
-interface SearchResult {
-  id: string;
-  type: 'user' | 'post' | 'hashtag' | 'location';
-  title: string;
-  subtitle?: string;
-  avatar?: string;
-  image?: string;
-  followers?: number;
-  posts?: number;
-}
+const TRENDING_TAGS = [
+  { tag: 'infliq', count: '124K posts' },
+  { tag: 'creators', count: '89K posts' },
+  { tag: 'shorts', count: '64K posts' },
+  { tag: 'ghostnote', count: '41K posts' },
+  { tag: 'vision', count: '32K posts' },
+  { tag: 'techindia', count: '27K posts' },
+];
 
 export default function SearchScreen() {
-  const { t } = useTranslation();
+  const { theme } = useTheme();
   const router = useRouter();
-  const { user } = useAuth();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  const [trendingSearches, setTrendingSearches] = useState<string[]>([]);
-  const searchInputRef = useRef<TextInput>(null);
 
-  useEffect(() => {
-    // Focus search input on mount
-    searchInputRef.current?.focus();
-    
-    // Load recent searches
-    loadRecentSearches();
-    loadTrendingSearches();
-  }, []);
+  const [query, setQuery] = useState('');
+  const [tab, setTab] = useState<SearchTab>('top');
+  const [recent, setRecent] = useState<string[]>(['creators', 'ghostnote', 'music']);
+  const [loading, setLoading] = useState(false);
+  const [communities, setCommunities] = useState<Array<Record<string, unknown>>>([]);
+  const [posts, setPosts] = useState<FeedPostItem[]>([]);
+  const [joinedIds, setJoinedIds] = useState<Record<string, boolean>>({});
 
-  const loadRecentSearches = async () => {
+  const runSearch = useCallback(async (q: string) => {
+    setLoading(true);
     try {
-      // TODO: Load from AsyncStorage or API
-      const recent = ['Technology', 'AI', 'Climate Change'];
-      setRecentSearches(recent);
-    } catch (error) {
-      console.error('Error loading recent searches:', error);
-    }
-  };
-
-  const loadTrendingSearches = async () => {
-    try {
-      // TODO: Load from API
-      const trending = ['#Web3', '#AI', '#ClimateAction', '#TechNews'];
-      setTrendingSearches(trending);
-    } catch (error) {
-      console.error('Error loading trending searches:', error);
-    }
-  };
-
-  const handleSearch = useCallback(async (query: string) => {
-    if (!query.trim()) {
-      setResults([]);
-      return;
-    }
-
-    setIsSearching(true);
-    try {
-      // TODO: Replace with actual API call
-      // const searchResults = await searchAPI.search(query);
-      
-      // Mock results for now
-      const mockResults: SearchResult[] = [
-        {
-          id: '1',
-          type: 'user',
-          title: 'John Doe',
-          subtitle: '@johndoe',
-          avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=150',
-          followers: 12500,
-        },
-        {
-          id: '2',
-          type: 'hashtag',
-          title: '#Technology',
-          subtitle: '125K posts',
-        },
-        {
-          id: '3',
-          type: 'post',
-          title: 'Latest tech trends',
-          subtitle: 'Posted by @techguru',
-          image: 'https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=400',
-        },
-        {
-          id: '4',
-          type: 'location',
-          title: 'San Francisco, CA',
-          subtitle: '1.2K posts',
-        },
-      ].filter(item => 
-        item.title.toLowerCase().includes(query.toLowerCase()) ||
-        item.subtitle?.toLowerCase().includes(query.toLowerCase())
-      );
-
-      setResults(mockResults);
-      
-      // Save to recent searches
-      if (query.trim() && !recentSearches.includes(query.trim())) {
-        setRecentSearches(prev => [query.trim(), ...prev.slice(0, 9)]);
+      const [commRes, expRes] = await Promise.all([
+        socialApi.listCommunities(q.trim() ? { q: q.trim() } : undefined).catch(() => ({ communities: [] })),
+        feedApi.getExplore('all', undefined, 24, 0).catch(() => ({ posts: [] })),
+      ]);
+      setCommunities(commRes.communities || []);
+      const allPosts = (expRes.posts || []) as unknown as FeedPostItem[];
+      if (q.trim()) {
+        const lower = q.trim().toLowerCase();
+        setPosts(
+          allPosts.filter(
+            (p) =>
+              (p.caption || '').toLowerCase().includes(lower) ||
+              (p.title || '').toLowerCase().includes(lower) ||
+              (p.hashtags || []).some((h) => h.toLowerCase().includes(lower)) ||
+              (p.author?.username || '').toLowerCase().includes(lower)
+          )
+        );
+      } else {
+        setPosts(allPosts);
       }
-    } catch (error) {
-      console.error('Error searching:', error);
     } finally {
-      setIsSearching(false);
+      setLoading(false);
     }
-  }, [recentSearches]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      handleSearch(searchQuery);
-    }, 300); // Debounce search
-
-    return () => clearTimeout(timeoutId);
-  }, [searchQuery, handleSearch]);
-
-  const handleResultPress = useCallback((result: SearchResult) => {
-    switch (result.type) {
-      case 'user':
-        router.push(`/profile/${result.id}`);
-        break;
-      case 'hashtag':
-        router.push(`/hashtag/${result.title.replace('#', '')}`);
-        break;
-      case 'post':
-        router.push(`/post/${result.id}`);
-        break;
-      case 'location':
-        router.push(`/location/${result.id}`);
-        break;
-    }
-  }, [router]);
-
-  const handleTrendingPress = useCallback((trend: string) => {
-    setSearchQuery(trend);
-    handleSearch(trend);
-  }, [handleSearch]);
-
-  const clearSearch = useCallback(() => {
-    setSearchQuery('');
-    setResults([]);
-    searchInputRef.current?.focus();
   }, []);
 
-  const renderResult = useCallback(({ item }: { item: SearchResult }) => {
-    return (
-      <Pressable
-        style={styles.resultItem}
-        onPress={() => handleResultPress(item)}
-      >
-        {item.type === 'user' && item.avatar && (
-          <Image
-            source={{ uri: item.avatar }}
-            style={styles.resultAvatar}
-            contentFit="cover"
-          />
-        )}
-        {item.type === 'hashtag' && (
-          <View style={styles.hashtagIcon}>
-            <Hash size={20} color="#3B82F6" />
-          </View>
-        )}
-        {item.type === 'location' && (
-          <View style={styles.locationIcon}>
-            <MapPin size={20} color="#10B981" />
-          </View>
-        )}
-        {item.type === 'post' && item.image && (
-          <Image
-            source={{ uri: item.image }}
-            style={styles.resultImage}
-            contentFit="cover"
-          />
-        )}
-        <View style={styles.resultContent}>
-          <Text style={styles.resultTitle} numberOfLines={1}>
-            {item.title}
-          </Text>
-          {item.subtitle && (
-            <Text style={styles.resultSubtitle} numberOfLines={1}>
-              {item.subtitle}
-            </Text>
-          )}
-          {item.followers && (
-            <Text style={styles.resultMeta}>
-              {item.followers.toLocaleString()} followers
-            </Text>
-          )}
-        </View>
-        <ChevronRight size={20} color="#999" />
-      </Pressable>
-    );
-  }, [handleResultPress]);
+  useEffect(() => {
+    runSearch('');
+  }, [runSearch]);
+
+  const handleSubmit = () => {
+    const trimmed = query.trim();
+    if (trimmed && !recent.includes(trimmed)) {
+      setRecent((prev) => [trimmed, ...prev.slice(0, 6)]);
+    }
+    runSearch(trimmed);
+  };
+
+  const toggleJoin = async (id: string) => {
+    const isJoined = Boolean(joinedIds[id]);
+    setJoinedIds((prev) => ({ ...prev, [id]: !isJoined }));
+    try {
+      if (isJoined) await socialApi.leaveCommunity(id);
+      else await socialApi.joinCommunity(id);
+    } catch {
+      setJoinedIds((prev) => ({ ...prev, [id]: isJoined }));
+    }
+  };
+
+  const filteredTags = query.trim()
+    ? TRENDING_TAGS.filter((t) => t.tag.includes(query.trim().toLowerCase().replace(/^#/, '')))
+    : TRENDING_TAGS;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header - Simplified, no back button */}
-      <View style={styles.header}>
-        <View style={styles.searchContainer}>
-          <Search size={20} color="#999" style={styles.searchIcon} />
-          <TextInput
-            ref={searchInputRef}
-            style={styles.searchInput}
-            placeholder={t('search.placeholder')}
-            placeholderTextColor="#999"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            autoFocus
-            returnKeyType="search"
-          />
-          {searchQuery.length > 0 && (
-            <Pressable onPress={clearSearch} style={styles.clearButton}>
-              <X size={18} color="#999" />
-            </Pressable>
-          )}
-        </View>
-        <Pressable
-          onPress={() => router.back()}
-          style={styles.cancelButton}
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
+      {/* Search Bar Header */}
+      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <View
+          style={[
+            styles.searchBar,
+            { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.borderDefault },
+          ]}
         >
-          <Text style={styles.cancelText}>{t('common.cancel')}</Text>
-        </Pressable>
+          <Ionicons name="search-outline" size={18} color={theme.colors.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            onSubmitEditing={handleSubmit}
+            placeholder="Search posts, #hashtags, communities..."
+            placeholderTextColor={theme.colors.textMuted}
+            returnKeyType="search"
+            style={[styles.input, { color: theme.colors.textPrimary }]}
+          />
+          {query.length > 0 ? (
+            <TouchableOpacity
+              onPress={() => {
+                setQuery('');
+                runSearch('');
+              }}
+            >
+              <Ionicons name="close-circle" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+        <TouchableOpacity onPress={() => router.push('/map-feed' as never)} style={styles.backBtn}>
+          <Ionicons name="map-outline" size={20} color={theme.colors.primary} />
+        </TouchableOpacity>
       </View>
 
-      {/* Content */}
-      {isSearching ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#3B82F6" />
-        </View>
-      ) : searchQuery.length > 0 ? (
-        <FlatList
-          data={results}
-          renderItem={renderResult}
-          keyExtractor={(item) => item.id}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Search size={48} color="#ccc" />
-              <Text style={styles.emptyText}>{t('search.noResults')}</Text>
-              <Text style={styles.emptySubtext}>
-                {t('search.tryDifferent')}
+      {/* Tabs */}
+      <View style={[styles.tabsRow, { borderBottomColor: theme.colors.borderSubtle }]}>
+        {(
+          [
+            { key: 'top', label: 'Top' },
+            { key: 'posts', label: 'Posts' },
+            { key: 'hashtags', label: 'Hashtags' },
+            { key: 'communities', label: 'Communities' },
+          ] as const
+        ).map((t) => {
+          const active = tab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              onPress={() => setTab(t.key)}
+              style={[
+                styles.tabBtn,
+                active && { borderBottomWidth: 2, borderBottomColor: theme.colors.primary },
+              ]}
+            >
+              <Text
+                style={{
+                  color: active ? theme.colors.primary : theme.colors.textSecondary,
+                  fontSize: 13,
+                  fontWeight: '700',
+                }}
+              >
+                {t.label}
               </Text>
-            </View>
-          }
-          contentContainerStyle={styles.resultsList}
-        />
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
       ) : (
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
+        <ScrollView contentContainerStyle={{ padding: 14, gap: 16, paddingBottom: 36 }}>
           {/* Recent Searches */}
-          {recentSearches.length > 0 && (
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Clock size={18} color="#666" />
-                <Text style={styles.sectionTitle}>{t('search.recentSearches')}</Text>
+          {!query.trim() && recent.length > 0 && tab === 'top' && (
+            <View style={{ gap: 8 }}>
+              <View style={styles.rowBetween}>
+                <Text style={[styles.sectionLabel, { color: theme.colors.textSecondary }]}>RECENT</Text>
+                <TouchableOpacity onPress={() => setRecent([])}>
+                  <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '600' }}>Clear</Text>
+                </TouchableOpacity>
               </View>
-              {recentSearches.map((search, index) => (
-                <Pressable
-                  key={index}
-                  style={styles.recentItem}
-                  onPress={() => handleTrendingPress(search)}
+              <View style={styles.chipWrap}>
+                {recent.map((r) => (
+                  <TouchableOpacity
+                    key={r}
+                    onPress={() => {
+                      setQuery(r);
+                      runSearch(r);
+                    }}
+                    style={[
+                      styles.chip,
+                      { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.borderDefault },
+                    ]}
+                  >
+                    <Ionicons name="time-outline" size={14} color={theme.colors.textMuted} />
+                    <Text style={{ color: theme.colors.textPrimary, fontSize: 13 }}>{r}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Hashtags */}
+          {(tab === 'top' || tab === 'hashtags') && (
+            <View style={{ gap: 8 }}>
+              <Text style={[styles.sectionLabel, { color: theme.colors.textSecondary }]}>TRENDING HASHTAGS</Text>
+              {filteredTags.map((item) => (
+                <TouchableOpacity
+                  key={item.tag}
+                  onPress={() => router.push(`/hashtag/${encodeURIComponent(item.tag)}` as never)}
+                  style={[
+                    styles.card,
+                    { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
+                  ]}
                 >
-                  <Clock size={16} color="#999" />
-                  <Text style={styles.recentText}>{search}</Text>
-                </Pressable>
+                  <View style={[styles.hashBadge, { backgroundColor: `${theme.colors.primary}18` }]}>
+                    <Text style={{ color: theme.colors.primary, fontWeight: '800', fontSize: 16 }}>#</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.name, { color: theme.colors.textPrimary }]}>#{item.tag}</Text>
+                    <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>{item.count}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+                </TouchableOpacity>
               ))}
             </View>
           )}
 
-          {/* Trending Searches */}
-          {trendingSearches.length > 0 && (
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <TrendingUp size={18} color="#666" />
-                <Text style={styles.sectionTitle}>{t('search.trending')}</Text>
-              </View>
-              {trendingSearches.map((trend, index) => (
-                <Pressable
-                  key={index}
-                  style={styles.trendingItem}
-                  onPress={() => handleTrendingPress(trend)}
-                >
-                  <Hash size={16} color="#3B82F6" />
-                  <Text style={styles.trendingText}>{trend}</Text>
-                </Pressable>
-              ))}
+          {/* Communities */}
+          {(tab === 'top' || tab === 'communities') && (
+            <View style={{ gap: 8 }}>
+              <Text style={[styles.sectionLabel, { color: theme.colors.textSecondary }]}>COMMUNITIES</Text>
+              {communities.length === 0 ? (
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>No matching communities.</Text>
+              ) : (
+                communities.map((c, idx) => {
+                  const id = String(c.id ?? idx);
+                  const joined = Boolean(joinedIds[id]);
+                  return (
+                    <View
+                      key={id}
+                      style={[
+                        styles.card,
+                        { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.name, { color: theme.colors.textPrimary }]}>
+                          {String(c.name ?? 'Community')}
+                        </Text>
+                        <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }} numberOfLines={1}>
+                          {String(c.description ?? c.category ?? 'INFLIQ Community')}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => toggleJoin(id)}
+                        style={[
+                          styles.joinBtn,
+                          { backgroundColor: joined ? theme.colors.surfaceElevated : theme.colors.primary },
+                        ]}
+                      >
+                        <Text style={{ color: joined ? theme.colors.textPrimary : '#FFF', fontSize: 12, fontWeight: '700' }}>
+                          {joined ? 'Joined' : 'Join'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          )}
+
+          {/* Posts */}
+          {(tab === 'top' || tab === 'posts') && (
+            <View style={{ gap: 10 }}>
+              <Text style={[styles.sectionLabel, { color: theme.colors.textSecondary }]}>POSTS</Text>
+              {posts.length === 0 ? (
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>No matching posts found.</Text>
+              ) : (
+                <FlatList
+                  data={posts.slice(0, 12)}
+                  scrollEnabled={false}
+                  keyExtractor={(item) => item.id}
+                  contentContainerStyle={{ gap: 10 }}
+                  renderItem={({ item }) => <FigmaPostCard post={item} />}
+                />
+              )}
             </View>
           )}
         </ScrollView>
@@ -333,177 +297,57 @@ export default function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
+  safe: { flex: 1 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-    gap: 12,
-  },
-  cancelButton: {
-    paddingVertical: 8,
-    paddingLeft: 8,
-  },
-  cancelText: {
-    fontSize: 16,
-    color: '#3B82F6',
-    fontWeight: '500',
-  },
-  searchContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f8f9fa',
-    borderRadius: 20,
+    gap: 8,
     paddingHorizontal: 12,
-    height: 40,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 16,
-    color: '#000',
-    padding: 0,
-  },
-  clearButton: {
-    padding: 4,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  resultsList: {
-    padding: 16,
-  },
-  resultItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-    gap: 12,
   },
-  resultAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-  },
-  hashtagIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#eff6ff',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  locationIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#ecfdf5',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  resultImage: {
-    width: 48,
-    height: 48,
-    borderRadius: 8,
-  },
-  resultContent: {
+  backBtn: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  searchBar: {
     flex: 1,
-  },
-  resultTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#000',
-    marginBottom: 4,
-  },
-  resultSubtitle: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 2,
-  },
-  resultMeta: {
-    fontSize: 12,
-    color: '#999',
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 80,
-  },
-  emptyText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#666',
-    marginTop: 16,
-  },
-  emptySubtext: {
-    fontSize: 14,
-    color: '#999',
-    marginTop: 8,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 16,
-  },
-  section: {
-    marginBottom: 32,
-  },
-  sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 16,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
   },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#000',
-  },
-  recentItem: {
+  input: { flex: 1, fontSize: 14 },
+  tabsRow: { flexDirection: 'row', borderBottomWidth: 1 },
+  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 12 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    backgroundColor: '#f8f9fa',
-    borderRadius: 12,
-    marginBottom: 8,
-    gap: 12,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
   },
-  recentText: {
-    flex: 1,
-    fontSize: 16,
-    color: '#000',
-  },
-  trendingItem: {
+  card: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    backgroundColor: '#f8f9fa',
-    borderRadius: 12,
-    marginBottom: 8,
     gap: 12,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
   },
-  trendingText: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#3B82F6',
+  hashBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  name: { fontSize: 15, fontWeight: '700' },
+  joinBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8 },
 });
-

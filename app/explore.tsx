@@ -1,3 +1,1 @@
-import { ExploreScreen } from './(tabs)/explore-screen';
-
-export default ExploreScreen;
+export { default } from './(tabs)/explore-screen';

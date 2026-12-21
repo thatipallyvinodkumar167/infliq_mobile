@@ -1392,3 +1392,6 @@ export const getImageUrl = (imagePath: string | undefined | null): string => {
 };
 
 export default apiClient;
+
+// Re-export Phase 1 microservice API modules (authApi, socialApi, postsApi, feedApi, engagementApi, paymentApi, ApiError)
+export * from './api/index';

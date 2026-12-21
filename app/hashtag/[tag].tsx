@@ -1,146 +1,103 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MapPin } from 'lucide-react-native';
-import { exploreAPI } from '../../services/api';
-import { MOCK_HASHTAGS } from '../../data/mockHashtags';
-import { MOCK_FEED_POSTS } from '../../data/mockFeed';
-import { MOCK_VERIFIED_VOICE } from '../../data/mockVerifiedVoice';
+import { useTheme } from '../../theme';
+import { feedApi } from '../../services/api';
+import { FigmaPostCard, type FeedPostItem } from '../../components/ui/FigmaPostCard';
 
-type TagPost = {
-  id: string;
-  name: string;
-  text: string;
-  place?: string;
-  latitude?: number;
-  longitude?: number;
-};
-
-function formatCount(num: number): string {
-  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-  return String(num);
-}
-
-export default function HashtagScreen() {
+export default function HashtagFeedScreen() {
+  const { theme } = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ tag?: string }>();
-  const rawTag = decodeURIComponent(params.tag || '');
-  const hashtag = rawTag.startsWith('#') ? rawTag : `#${rawTag}`;
-  const needle = hashtag.toLowerCase();
+  const tag = String(params.tag || 'infliq').replace(/^#/, '');
 
-  const [remotePosts, setRemotePosts] = useState<TagPost[]>([]);
+  const [followingTag, setFollowingTag] = useState(false);
+  const [posts, setPosts] = useState<FeedPostItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  const trend = useMemo(
-    () => MOCK_HASHTAGS.find((item) => item.tag.toLowerCase() === needle),
-    [needle]
-  );
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await feedApi.getExplore('all', undefined, 40, 0);
+      const all = (res.posts || []) as unknown as FeedPostItem[];
+      const lower = tag.toLowerCase();
+      const matched = all.filter(
+        (p) =>
+          (p.hashtags || []).some((h) => h.toLowerCase().replace(/^#/, '') === lower) ||
+          (p.caption || '').toLowerCase().includes(`#${lower}`)
+      );
+      setPosts(matched.length > 0 ? matched : all.slice(0, 10));
+    } catch {
+      setPosts([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [tag]);
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    exploreAPI
-      .getPosts({ hashtag: rawTag, limit: '30' })
-      .then((posts) => {
-        if (!active || !Array.isArray(posts)) return;
-        setRemotePosts(
-          posts.map((post: any) => ({
-            id: String(post.id || post._id || post.content?.text || Math.random()),
-            name: post.user?.name || post.name || 'Infliq',
-            text: post.content?.text || post.content?.caption || (typeof post.content === 'string' ? post.content : '') || post.caption || '',
-            place: [post.location?.city, post.location?.country].filter(Boolean).join(', ') || undefined,
-            latitude: post.location?.latitude,
-            longitude: post.location?.longitude,
-          })).filter((post) => post.text)
-        );
-      })
-      .catch(() => {
-        if (active) setError('Live posts are unavailable.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [rawTag]);
-
-  const posts = useMemo(() => {
-    const local = [
-      ...MOCK_FEED_POSTS.filter((post) => `${post.caption} ${post.hashtags.join(' ')} ${post.location || ''}`.toLowerCase().includes(needle)).map((post) => ({
-        id: post.id,
-        name: post.name,
-        text: post.caption,
-        place: post.location,
-        latitude: undefined,
-        longitude: undefined,
-      })),
-      ...MOCK_VERIFIED_VOICE.filter((post) => `${post.text} ${post.city}`.toLowerCase().includes(needle)).map((post) => ({
-        id: post.id,
-        name: post.name,
-        text: post.text,
-        place: `${post.city}, ${post.country}`,
-        latitude: post.latitude,
-        longitude: post.longitude,
-      })),
-    ];
-    const merged = [...remotePosts];
-    local.forEach((post) => {
-      if (!merged.some((item) => item.id === post.id)) merged.push(post);
-    });
-    return merged;
-  }, [needle, remotePosts]);
+    load();
+  }, [load]);
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.back} accessibilityLabel="Go back">
-          <ArrowLeft size={22} color="#111" />
-        </Pressable>
-        <View style={styles.headerText}>
-          <Text style={styles.title}>{hashtag}</Text>
-          <Text style={styles.subtitle}>
-            {trend ? `${formatCount(trend.posts)} posts · ${trend.country}` : 'Trending discussion'}
-          </Text>
-        </View>
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
+      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>#{tag}</Text>
+        <View style={{ width: 36 }} />
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+
       {loading ? (
-        <ActivityIndicator color="#111" style={styles.loader} />
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
       ) : (
         <FlatList
           data={posts}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={posts.length === 0 ? styles.emptyWrap : styles.list}
-          ListEmptyComponent={<Text style={styles.empty}>No posts for this hashtag yet.</Text>}
-          renderItem={({ item }) => (
-            <Pressable
-              style={styles.card}
-              onPress={() => {
-                if (item.latitude === undefined || item.longitude === undefined) return;
-                router.push({
-                  pathname: '/explore',
-                  params: {
-                    category: 'global-pulse',
-                    lat: String(item.latitude),
-                    lng: String(item.longitude),
-                  },
-                });
-              }}
+          contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 32 }}
+          ListHeaderComponent={
+            <View
+              style={[
+                styles.hero,
+                { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
+              ]}
             >
-              <Text style={styles.name}>{item.name}</Text>
-              <Text style={styles.body}>{item.text}</Text>
-              {item.place ? (
-                <View style={styles.placeRow}>
-                  <MapPin size={14} color="#3B82F6" />
-                  <Text style={styles.place}>{item.place}</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          )}
+              <View style={[styles.hashCircle, { backgroundColor: `${theme.colors.primary}18` }]}>
+                <Text style={{ color: theme.colors.primary, fontSize: 26, fontWeight: '800' }}>#</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.heroTag, { color: theme.colors.textPrimary }]}>#{tag}</Text>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+                  {posts.length} trending posts
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setFollowingTag((v) => !v)}
+                style={[
+                  styles.followBtn,
+                  {
+                    backgroundColor: followingTag ? theme.colors.surfaceElevated : theme.colors.primary,
+                  },
+                ]}
+              >
+                <Text style={{ color: followingTag ? theme.colors.textPrimary : '#FFF', fontWeight: '700', fontSize: 13 }}>
+                  {followingTag ? 'Following' : 'Follow'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          }
+          renderItem={({ item }) => <FigmaPostCard post={item} />}
         />
       )}
     </SafeAreaView>
@@ -148,84 +105,34 @@ export default function HashtagScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#FFF',
-  },
+  safe: { flex: 1 },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingBottom: 12,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
   },
-  back: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerText: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#111',
-  },
-  subtitle: {
-    marginTop: 2,
-    color: '#6B7280',
-    fontSize: 13,
-  },
-  error: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    color: '#991B1B',
-  },
-  loader: {
-    marginTop: 32,
-  },
-  list: {
-    paddingHorizontal: 16,
-    paddingBottom: 32,
-  },
-  emptyWrap: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  empty: {
-    textAlign: 'center',
-    color: '#6B7280',
-    fontSize: 15,
-  },
-  card: {
-    borderWidth: 1,
-    borderColor: '#EFEFEF',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
-  },
-  name: {
-    fontWeight: '700',
-    color: '#111',
-    fontSize: 15,
-  },
-  body: {
-    marginTop: 8,
-    color: '#1F2937',
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  placeRow: {
+  backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 17, fontWeight: '700' },
+  hero: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 10,
+    gap: 12,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 4,
   },
-  place: {
-    color: '#3B82F6',
-    fontSize: 13,
-    fontWeight: '600',
+  hashCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  heroTag: { fontSize: 18, fontWeight: '800' },
+  followBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10 },
 });
