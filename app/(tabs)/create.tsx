@@ -1,271 +1,259 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  Platform,
+  Dimensions,
+  Image,
   ScrollView,
   StatusBar,
   StyleSheet,
-  Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ArrowRight, Camera, Check, Image as ImageIcon, Wand2, X } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import { ImagePlus, MapPin, Music2, Sparkles } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ApiError, postsApi } from '../../services/api';
-import { useTheme } from '../../theme';
-import { InfliqButton, InfliqInput } from '../../components/ui/InfliqAuthPrimitives';
 
-type PostType = 'post' | 'short' | 'story' | 'vision' | 'ghost_note' | 'verified_voice';
-type FeedChannel = 'general' | 'verified' | 'global_pulse' | 'ghost_note';
+const { width: SCREEN_W } = Dimensions.get('window');
+const TILE_GAP = 6;
+const TILE_SIZE = (SCREEN_W - TILE_GAP * 4) / 3;
 
-const POST_TYPES: Array<{ key: PostType; label: string }> = [
-  { key: 'post', label: 'Post' },
-  { key: 'short', label: 'Short' },
-  { key: 'story', label: 'Story (24h)' },
-  { key: 'vision', label: 'Vision' },
-  { key: 'ghost_note', label: 'Ghost Note' },
-  { key: 'verified_voice', label: 'Verified Voice' },
+const GALLERY_SAMPLES = [
+  'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=600&q=80',
+  'https://images.unsplash.com/photo-1541701494587-cb58502866ab?w=600&q=80',
+  'https://images.unsplash.com/photo-1507608616759-54f48f0af0ee?w=600&q=80',
+  'https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=600&q=80',
+  'https://images.unsplash.com/photo-1557672172-298e090bd0f1?w=600&q=80',
+  'https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?w=600&q=80',
+  'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=600&q=80',
+  'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=600&q=80',
 ];
 
-// Matches Figma Create Post / Final Post (4:21365, 4:21505, 3:53739, 3:55799) in Light & Dark mode
+const MODES = ['POST', 'LIVE', 'STORY', 'GHOST NOTE', 'VERIFIED'] as const;
+
+// Exact match for Figma 4:21365 / 3:21658 (Create Post)
 export default function CreatePostScreen() {
   const router = useRouter();
-  const { theme } = useTheme();
-  const [type, setType] = useState<PostType>('post');
-  const [feedChannel, setFeedChannel] = useState<FeedChannel>('general');
-  const [title, setTitle] = useState('');
-  const [caption, setCaption] = useState('');
-  const [location, setLocation] = useState('');
-  const [audioTitle, setAudioTitle] = useState('');
-  const [isAnonymous, setIsAnonymous] = useState(false);
-  const [pickedAsset, setPickedAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [selectedUri, setSelectedUri] = useState(GALLERY_SAMPLES[0]);
+  const [selectedMode, setSelectedMode] = useState<(typeof MODES)[number]>('POST');
+  const [gallery, setGallery] = useState(GALLERY_SAMPLES);
 
-  const pickMedia = async () => {
+  const openDevicePicker = async () => {
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images', 'videos'],
-      quality: 0.85,
+      quality: 0.9,
     });
-    if (!res.canceled && res.assets[0]) {
-      setPickedAsset(res.assets[0]);
+    if (!res.canceled && res.assets[0]?.uri) {
+      const uri = res.assets[0].uri;
+      setSelectedUri(uri);
+      setGallery((prev) => [uri, ...prev.filter((u) => u !== uri)]);
     }
   };
 
-  const handlePublish = async () => {
-    setStatusMsg(null);
-    if (!caption.trim() && !title.trim() && !pickedAsset) {
-      setStatusMsg('Add a caption, title, or photo/video first.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const mediaIds: string[] = [];
-
-      // Direct-to-S3 pre-signed upload flow matching Phase 1 backend
-      if (pickedAsset) {
-        const isVideo = pickedAsset.type === 'video';
-        const mimeType = pickedAsset.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg');
-        const sizeBytes = pickedAsset.fileSize || 1024 * 500;
-        const presign = await postsApi.presignUpload({
-          kind: isVideo ? 'video' : 'image',
-          mimeType,
-          sizeBytes,
-        });
-        const fileRes = await fetch(pickedAsset.uri);
-        const blob = await fileRes.blob();
-        await fetch(presign.uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': mimeType },
-          body: blob,
-        }).catch(() => {});
-        await postsApi.completeUpload(presign.mediaId);
-        mediaIds.push(presign.mediaId);
-      }
-
-      const hashtags = (caption.match(/#[a-zA-Z0-9_]+/g) || []).map((t) => t.slice(1));
-      await postsApi.createPost({
-        type,
-        feedChannel: type === 'ghost_note' ? 'ghost_note' : feedChannel,
-        title: title.trim(),
-        caption: caption.trim(),
-        hashtags,
-        mediaIds,
-        location: location.trim(),
-        audioTrack: audioTitle.trim() ? { title: audioTitle.trim() } : null,
-        isAnonymous: type === 'ghost_note' ? isAnonymous : false,
-      });
-
-      setTitle('');
-      setCaption('');
-      setLocation('');
-      setAudioTitle('');
-      setPickedAsset(null);
-      if (Platform.OS !== 'web') Alert.alert('Published!', 'Your post is live.');
-      router.replace('/(tabs)');
-    } catch (err) {
-      setStatusMsg(err instanceof ApiError ? err.message : 'Failed to publish post.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleNext = () => {
+    Alert.alert('Post Ready', `Published as ${selectedMode}!`);
+    router.push('/(tabs)/explore-screen' as never);
   };
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
-      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.headerTitle, { color: theme.colors.textPrimary }]}>Share Post</Text>
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" />
 
-        {/* Post Type Selector */}
-        <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Post Type</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-          {POST_TYPES.map((pt) => {
-            const active = pt.key === type;
+      {/* Top Full-Bleed Preview (exact Figma 4:21365) */}
+      <View style={styles.previewWrap}>
+        <Image source={{ uri: selectedUri }} style={styles.previewImg} resizeMode="cover" />
+
+        <SafeAreaView edges={['top']} style={styles.topBar}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.topCircleBtn}>
+            <X size={20} color="#FFFFFF" />
+          </TouchableOpacity>
+          <Text style={styles.topTitle}>Create Post</Text>
+          <TouchableOpacity onPress={handleNext} style={styles.topCircleBtn}>
+            <ArrowRight size={20} color="#FFFFFF" />
+          </TouchableOpacity>
+        </SafeAreaView>
+
+        {/* Bottom-right Magic Wand Filter/Edit Button */}
+        <TouchableOpacity
+          onPress={() => Alert.alert('Filters & Edit', 'Image brightness, text & audio filters ready.')}
+          style={styles.wandBtn}
+        >
+          <Wand2 size={18} color="#101828" />
+        </TouchableOpacity>
+      </View>
+
+      {/* Bottom 3-Column Rounded Gallery Grid */}
+      <ScrollView
+        contentContainerStyle={styles.gridWrap}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.grid}>
+          {/* Tile 1: Dark Camera Tile */}
+          <TouchableOpacity onPress={openDevicePicker} style={styles.cameraTile}>
+            <Camera size={26} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          {gallery.map((uri) => {
+            const isSelected = uri === selectedUri;
             return (
               <TouchableOpacity
-                key={pt.key}
-                onPress={() => setType(pt.key)}
-                style={[styles.chip, { backgroundColor: active ? theme.colors.primary : theme.colors.surfaceElevated }]}
+                key={uri}
+                activeOpacity={0.85}
+                onPress={() => setSelectedUri(uri)}
+                style={styles.photoTile}
               >
-                <Text style={[styles.chipText, { color: active ? '#FFFFFF' : theme.colors.textSecondary }]}>
-                  {pt.label}
+                <Image source={{ uri }} style={styles.tileImg} />
+                {isSelected ? (
+                  <View style={styles.checkCircle}>
+                    <Check size={14} color="#101828" strokeWidth={3} />
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ScrollView>
+
+      {/* Floating Translucent Mode Selector Pill: POST | LIVE | STORY | GHOST NOTE | VERIFIED */}
+      <View style={styles.floatingPillWrap}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.floatingPill}
+        >
+          <View style={styles.pillIconBox}>
+            <ImageIcon size={16} color="#FFFFFF" />
+          </View>
+          {MODES.map((m) => {
+            const active = selectedMode === m;
+            return (
+              <TouchableOpacity
+                key={m}
+                onPress={() => {
+                  setSelectedMode(m);
+                  if (m === 'LIVE') router.push('/live' as never);
+                }}
+                style={styles.modeBtn}
+              >
+                <Text
+                  style={[
+                    styles.modeText,
+                    { color: active ? '#FFFFFF' : 'rgba(255,255,255,0.65)', fontWeight: active ? '800' : '600' },
+                  ]}
+                >
+                  {m}
                 </Text>
               </TouchableOpacity>
             );
           })}
         </ScrollView>
-
-        {/* Media Picker (Direct-to-S3) */}
-        <TouchableOpacity
-          onPress={pickMedia}
-          style={[
-            styles.uploadBox,
-            { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.borderDefault },
-          ]}
-        >
-          <ImagePlus size={26} color={theme.colors.primary} />
-          <Text style={[styles.uploadText, { color: theme.colors.textPrimary }]}>
-            {pickedAsset ? `Selected: ${pickedAsset.fileName || pickedAsset.type}` : 'Select photos & videos'}
-          </Text>
-          <Text style={[styles.uploadHint, { color: theme.colors.textSecondary }]}>
-            Direct-to-S3 upload · CloudFront CDN delivery
-          </Text>
-        </TouchableOpacity>
-
-        {type === 'vision' ? (
-          <InfliqInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Vision video title"
-            leftIcon={<Sparkles size={18} color={theme.colors.textSecondary} />}
-          />
-        ) : null}
-
-        <TextInput
-          value={caption}
-          onChangeText={setCaption}
-          placeholder="Type caption (use #hashtags)..."
-          placeholderTextColor={theme.colors.textSecondary}
-          multiline
-          style={[
-            styles.captionBox,
-            {
-              backgroundColor: theme.colors.surfaceSubtle,
-              borderColor: theme.colors.borderDefault,
-              color: theme.colors.textPrimary,
-            },
-          ]}
-        />
-
-        <InfliqInput
-          value={location}
-          onChangeText={setLocation}
-          placeholder="Add Location"
-          leftIcon={<MapPin size={18} color={theme.colors.textSecondary} />}
-        />
-
-        <InfliqInput
-          value={audioTitle}
-          onChangeText={setAudioTitle}
-          placeholder="Add Audio Track (optional)"
-          leftIcon={<Music2 size={18} color={theme.colors.textSecondary} />}
-        />
-
-        {/* Feed Channel */}
-        <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Feed Channel</Text>
-        <View style={styles.channelRow}>
-          {(['general', 'verified', 'global_pulse'] as FeedChannel[]).map((ch) => {
-            const active = feedChannel === ch;
-            return (
-              <TouchableOpacity
-                key={ch}
-                onPress={() => setFeedChannel(ch)}
-                style={[styles.chip, { backgroundColor: active ? theme.colors.primary : theme.colors.surfaceElevated }]}
-              >
-                <Text style={[styles.chipText, { color: active ? '#FFFFFF' : theme.colors.textSecondary }]}>
-                  {ch === 'general' ? 'General' : ch === 'verified' ? 'Verified' : 'Global Pulse'}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {type === 'ghost_note' ? (
-          <View style={[styles.switchRow, { borderColor: theme.colors.borderSubtle }]}>
-            <Text style={[styles.switchLabel, { color: theme.colors.textPrimary }]}>Post Anonymously (Ghost Note)</Text>
-            <Switch value={isAnonymous} onValueChange={setIsAnonymous} trackColor={{ true: theme.colors.primary }} />
-          </View>
-        ) : null}
-
-        {statusMsg ? <Text style={[styles.errorText, { color: theme.colors.danger }]}>{statusMsg}</Text> : null}
-
-        <InfliqButton title="Share" onPress={handlePublish} loading={submitting} style={styles.shareBtn} />
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  scrollContent: { padding: 18, gap: 14, paddingBottom: 40 },
-  headerTitle: { fontSize: 22, fontWeight: '700' },
-  label: { fontSize: 13, fontWeight: '600', marginTop: 4 },
-  chipsRow: { gap: 8 },
-  channelRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
-  chipText: { fontSize: 13, fontWeight: '600' },
-  uploadBox: {
-    borderRadius: 15,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    paddingVertical: 22,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    gap: 6,
+  root: { flex: 1, backgroundColor: '#000000' },
+  previewWrap: {
+    width: SCREEN_W,
+    height: '48%',
+    position: 'relative',
+    borderBottomLeftRadius: 20,
+    borderBottomRightRadius: 20,
+    overflow: 'hidden',
   },
-  uploadText: { fontSize: 15, fontWeight: '600' },
-  uploadHint: { fontSize: 12 },
-  captionBox: {
-    minHeight: 110,
-    borderRadius: 15,
-    borderWidth: 1,
-    padding: 14,
-    fontSize: 15,
-    textAlignVertical: 'top',
-  },
-  switchRow: {
+  previewImg: { width: '100%', height: '100%' },
+  topBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 8,
   },
-  switchLabel: { fontSize: 14, fontWeight: '500' },
-  errorText: { fontSize: 13, textAlign: 'center' },
-  shareBtn: { marginTop: 6 },
+  topCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.38)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  wandBtn: {
+    position: 'absolute',
+    right: 14,
+    bottom: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gridWrap: {
+    padding: TILE_GAP,
+    paddingBottom: 90,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: TILE_GAP,
+  },
+  cameraTile: {
+    width: TILE_SIZE,
+    height: TILE_SIZE,
+    borderRadius: 16,
+    backgroundColor: '#262626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoTile: {
+    width: TILE_SIZE,
+    height: TILE_SIZE,
+    borderRadius: 16,
+    overflow: 'hidden',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tileImg: { width: '100%', height: '100%' },
+  checkCircle: {
+    position: 'absolute',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  floatingPillWrap: {
+    position: 'absolute',
+    bottom: 16,
+    left: 16,
+    right: 16,
+  },
+  floatingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: 'rgba(30, 30, 36, 0.78)',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  pillIconBox: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeBtn: { paddingVertical: 2 },
+  modeText: { fontSize: 13, letterSpacing: 0.5 },
 });

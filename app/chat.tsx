@@ -1,355 +1,133 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
-  Modal,
-  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ChevronLeft, ListFilter, MoreVertical, Search } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
-import { authApi, socialApi, type UserSummary } from '../services/api';
 
-type ChatFilter = 'all' | 'unread' | 'requests';
-
-interface ConversationItem {
-  id: string;
-  name: string;
-  username: string;
-  avatar: string | null;
-  isVerified: boolean;
-  online: boolean;
-  lastMessage: string;
-  time: string;
-  unreadCount: number;
-  isRequest?: boolean;
-}
-
-const STARTER_CONVERSATIONS: ConversationItem[] = [
-  {
-    id: 'conv-infliq-team',
-    name: 'INFLIQ Creators',
-    username: 'infliq_official',
-    avatar: null,
-    isVerified: true,
-    online: true,
-    lastMessage: 'Welcome to INFLIQ Messages! Start a chat or call anytime.',
-    time: 'Just now',
-    unreadCount: 1,
-  },
-  {
-    id: 'conv-aarav',
-    name: 'Aarav Sharma',
-    username: 'aarav_creates',
-    avatar: null,
-    isVerified: true,
-    online: true,
-    lastMessage: 'Loved your new Vision upload — collab this week?',
-    time: '12m',
-    unreadCount: 2,
-  },
-  {
-    id: 'conv-maya',
-    name: 'Maya Lin',
-    username: 'mayalin.studio',
-    avatar: null,
-    isVerified: false,
-    online: false,
-    lastMessage: 'Sent you the raw reel clips on cloud.',
-    time: '2h',
-    unreadCount: 0,
-  },
-  {
-    id: 'conv-req-1',
-    name: 'Rohan Verma',
-    username: 'rohan_beats',
-    avatar: null,
-    isVerified: false,
-    online: false,
-    lastMessage: 'Hey! Would love to share an audio track for your next Short.',
-    time: '1d',
-    unreadCount: 1,
-    isRequest: true,
-  },
+const ACTIVE_USERS = [
+  { id: 'u1', name: 'Liam', avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=140&q=80' },
+  { id: 'u2', name: 'Ava', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=140&q=80' },
+  { id: 'u3', name: 'Noah', avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=140&q=80' },
+  { id: 'u4', name: 'Satva', avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=140&q=80' },
+  { id: 'u5', name: 'Mason', avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=140&q=80' },
 ];
 
+const CHATS = [
+  { id: 'c1', name: 'Max', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=140&q=80' },
+  { id: 'c2', name: 'Liam', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=140&q=80' },
+  { id: 'c3', name: 'Ethan', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=140&q=80' },
+  { id: 'c4', name: 'Noah', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=140&q=80' },
+  { id: 'c5', name: 'Aiden', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=140&q=80' },
+  { id: 'c6', name: 'Lucas', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=140&q=80' },
+  { id: 'c7', name: 'Mason', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=140&q=80' },
+];
+
+// Exact match for Figma 4:23715 (Chat / Messages)
 export default function ChatInboxScreen() {
-  const { theme } = useTheme();
   const router = useRouter();
-
+  const { theme } = useTheme();
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<ChatFilter>('all');
-  const [conversations, setConversations] = useState<ConversationItem[]>(STARTER_CONVERSATIONS);
-  const [following, setFollowing] = useState<UserSummary[]>([]);
-  const [composeVisible, setComposeVisible] = useState(false);
-
-  const loadFollowing = useCallback(async () => {
-    try {
-      const me = await authApi.getMe();
-      const res = await socialApi.getFollowing(me.user.id, 30, 0);
-      setFollowing(res.following || []);
-    } catch {
-      setFollowing([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadFollowing();
-  }, [loadFollowing]);
 
   const filtered = useMemo(() => {
-    return conversations.filter((c) => {
-      if (filter === 'unread' && c.unreadCount === 0) return false;
-      if (filter === 'requests' && !c.isRequest) return false;
-      if (filter === 'all' && c.isRequest) return false;
-      if (query.trim()) {
-        const q = query.toLowerCase();
-        return (
-          c.name.toLowerCase().includes(q) ||
-          c.username.toLowerCase().includes(q) ||
-          c.lastMessage.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [conversations, filter, query]);
+    if (!query.trim()) return CHATS;
+    const q = query.toLowerCase();
+    return CHATS.filter((c) => c.name.toLowerCase().includes(q) || c.preview.toLowerCase().includes(q));
+  }, [query]);
 
-  const openChat = (item: { id: string; name: string; username: string; online?: boolean }) => {
-    setConversations((prev) =>
-      prev.map((c) => (c.id === item.id ? { ...c, unreadCount: 0, isRequest: false } : c))
-    );
-    router.push(
-      `/chat/${encodeURIComponent(item.id)}?name=${encodeURIComponent(item.name)}&username=${encodeURIComponent(item.username)}&online=${item.online ? '1' : '0'}` as never
-    );
+  const openRoom = (id: string, name: string) => {
+    router.push(`/chat/${id}?name=${encodeURIComponent(name)}&username=${name.toLowerCase()}&online=1` as never);
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
-      {/* Top Bar */}
-      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]} edges={['top']}>
+      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
+
+      {/* Header: Back circle | Messages | ⋮ circle */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
+        >
+          <ChevronLeft size={20} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Messages</Text>
-        <View style={styles.headerRight}>
-          <TouchableOpacity onPress={() => router.push('/calls' as never)} style={styles.iconBtn}>
-            <Ionicons name="videocam-outline" size={22} color={theme.colors.textPrimary} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setComposeVisible(true)} style={styles.iconBtn}>
-            <Ionicons name="create-outline" size={22} color={theme.colors.primary} />
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          onPress={() => router.push('/calls' as never)}
+          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
+        >
+          <MoreVertical size={19} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
       </View>
 
-      {/* Search */}
+      {/* Rounded Search Input with Filter Icon */}
       <View style={styles.searchWrap}>
         <View
           style={[
-            styles.searchBar,
-            { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.borderDefault },
+            styles.searchBox,
+            {
+              backgroundColor: theme.colors.surfaceCard,
+              borderColor: theme.colors.borderDefault,
+            },
           ]}
         >
-          <Ionicons name="search-outline" size={18} color={theme.colors.textMuted} />
+          <Search size={19} color={theme.colors.textSecondary} />
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Search messages or people..."
-            placeholderTextColor={theme.colors.textMuted}
+            placeholder="Search"
+            placeholderTextColor={theme.colors.textSecondary}
             style={[styles.searchInput, { color: theme.colors.textPrimary }]}
           />
-          {query.length > 0 ? (
-            <TouchableOpacity onPress={() => setQuery('')}>
-              <Ionicons name="close-circle" size={18} color={theme.colors.textMuted} />
-            </TouchableOpacity>
-          ) : null}
+          <ListFilter size={19} color={theme.colors.textPrimary} />
         </View>
       </View>
 
-      {/* Active Now Strip */}
+      {/* Active Online Avatars Strip */}
       <View style={styles.activeStrip}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activeRow}>
-          {(following.length > 0
-            ? following.map((u) => ({
-                id: u.id,
-                name: u.name || u.username,
-                username: u.username,
-                avatar: u.avatar,
-                online: true,
-              }))
-            : STARTER_CONVERSATIONS.slice(0, 3)
-          ).map((person) => (
-            <TouchableOpacity
-              key={person.id}
-              style={styles.activeItem}
-              onPress={() => openChat(person)}
-            >
-              <View style={styles.activeAvatarWrap}>
-                {person.avatar ? (
-                  <Image source={{ uri: person.avatar }} style={styles.activeAvatar} />
-                ) : (
-                  <View style={[styles.activeAvatar, { backgroundColor: theme.colors.primary }]}>
-                    <Text style={styles.initial}>{person.name.charAt(0).toUpperCase()}</Text>
-                  </View>
-                )}
-                <View style={[styles.onlineDot, { borderColor: theme.colors.surfaceDefault }]} />
+          {ACTIVE_USERS.map((u) => (
+            <TouchableOpacity key={u.id} onPress={() => openRoom(u.id, u.name)} style={styles.activeItem}>
+              <View style={styles.avatarWrap}>
+                <Image source={{ uri: u.avatar }} style={styles.activeAvatar} />
+                <View style={[styles.greenDot, { borderColor: theme.colors.surfaceDefault }]} />
               </View>
-              <Text style={[styles.activeName, { color: theme.colors.textSecondary }]} numberOfLines={1}>
-                {person.name.split(' ')[0]}
-              </Text>
+              <Text style={[styles.activeName, { color: theme.colors.textPrimary }]}>{u.name}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
       </View>
 
-      {/* Filter Pills */}
-      <View style={styles.filterRow}>
-        {(
-          [
-            { key: 'all', label: 'Primary' },
-            { key: 'unread', label: 'Unread' },
-            { key: 'requests', label: 'Requests' },
-          ] as const
-        ).map((tab) => {
-          const active = filter === tab.key;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              onPress={() => setFilter(tab.key)}
-              style={[
-                styles.filterPill,
-                {
-                  backgroundColor: active ? theme.colors.primary : theme.colors.surfaceSubtle,
-                  borderColor: active ? theme.colors.primary : theme.colors.borderDefault,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: active ? '#FFFFFF' : theme.colors.textSecondary,
-                  fontSize: 13,
-                  fontWeight: '600',
-                }}
-              >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* Conversation List */}
+      {/* Messages List */}
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28, gap: 8 }}
+        contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 32 }}
         renderItem={({ item }) => (
-          <TouchableOpacity
-            onPress={() => openChat(item)}
-            style={[
-              styles.convCard,
-              { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
-            ]}
-          >
-            <View style={styles.activeAvatarWrap}>
-              {item.avatar ? (
-                <Image source={{ uri: item.avatar }} style={styles.convAvatar} />
-              ) : (
-                <View style={[styles.convAvatar, { backgroundColor: theme.colors.primary }]}>
-                  <Text style={styles.initial}>{item.name.charAt(0).toUpperCase()}</Text>
-                </View>
-              )}
-              {item.online ? (
-                <View style={[styles.onlineDot, { borderColor: theme.colors.surfaceCard }]} />
-              ) : null}
+          <TouchableOpacity onPress={() => openRoom(item.id, item.name)} style={styles.chatRow}>
+            <View style={styles.avatarWrap}>
+              <Image source={{ uri: item.avatar }} style={styles.chatAvatar} />
+              <View style={[styles.greenDotSmall, { borderColor: theme.colors.surfaceDefault }]} />
             </View>
-
             <View style={{ flex: 1 }}>
-              <View style={styles.convTopRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1 }}>
-                  <Text style={[styles.convName, { color: theme.colors.textPrimary }]} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  {item.isVerified ? (
-                    <Ionicons name="checkmark-circle" size={14} color={theme.colors.accentCyan} />
-                  ) : null}
-                </View>
-                <Text style={[styles.convTime, { color: theme.colors.textMuted }]}>{item.time}</Text>
-              </View>
-              <View style={styles.convBottomRow}>
-                <Text
-                  style={[
-                    styles.convPreview,
-                    {
-                      color: item.unreadCount > 0 ? theme.colors.textPrimary : theme.colors.textSecondary,
-                      fontWeight: item.unreadCount > 0 ? '600' : '400',
-                    },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {item.lastMessage}
-                </Text>
-                {item.unreadCount > 0 ? (
-                  <View style={[styles.unreadBadge, { backgroundColor: theme.colors.primary }]}>
-                    <Text style={styles.unreadText}>{item.unreadCount}</Text>
-                  </View>
-                ) : null}
-              </View>
+              <Text style={[styles.chatName, { color: theme.colors.textPrimary }]}>{item.name}</Text>
+              <Text style={[styles.chatPreview, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+                {item.preview}
+              </Text>
             </View>
           </TouchableOpacity>
         )}
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Ionicons name="chatbubble-ellipses-outline" size={38} color={theme.colors.textMuted} />
-            <Text style={[styles.convName, { color: theme.colors.textPrimary }]}>No messages here</Text>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13, textAlign: 'center' }}>
-              Tap the compose icon in the top-right to start a new conversation.
-            </Text>
-          </View>
-        }
       />
-
-      {/* New Message Modal */}
-      <Modal visible={composeVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: theme.colors.surfaceCard }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.title, { color: theme.colors.textPrimary }]}>New Message</Text>
-              <TouchableOpacity onPress={() => setComposeVisible(false)}>
-                <Ionicons name="close" size={24} color={theme.colors.textPrimary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={{ maxHeight: 320 }}>
-              {(following.length > 0
-                ? following.map((u) => ({ id: u.id, name: u.name || u.username, username: u.username }))
-                : STARTER_CONVERSATIONS.map((c) => ({ id: c.id, name: c.name, username: c.username }))
-              ).map((u) => (
-                <TouchableOpacity
-                  key={u.id}
-                  style={[styles.composeRow, { borderBottomColor: theme.colors.borderSubtle }]}
-                  onPress={() => {
-                    setComposeVisible(false);
-                    openChat({ ...u, online: true });
-                  }}
-                >
-                  <View style={[styles.convAvatar, { width: 40, height: 40, borderRadius: 20, backgroundColor: theme.colors.primary }]}>
-                    <Text style={styles.initial}>{u.name.charAt(0).toUpperCase()}</Text>
-                  </View>
-                  <View>
-                    <Text style={[styles.convName, { color: theme.colors.textPrimary }]}>{u.name}</Text>
-                    <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>@{u.username}</Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -360,112 +138,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  iconBtn: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 18, fontWeight: '700' },
-  searchWrap: { paddingHorizontal: 14, paddingTop: 12 },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-  },
-  searchInput: { flex: 1, fontSize: 14 },
-  activeStrip: { paddingTop: 12 },
-  activeRow: { paddingHorizontal: 14, gap: 14 },
-  activeItem: { alignItems: 'center', width: 60 },
-  activeAvatarWrap: { position: 'relative' },
-  activeAvatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  circleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  onlineDot: {
+  title: { fontSize: 18, fontWeight: '700' },
+  searchWrap: { paddingHorizontal: 18, paddingTop: 6 },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    height: 50,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+  },
+  searchInput: { flex: 1, fontSize: 15 },
+  activeStrip: { paddingTop: 18, paddingBottom: 8 },
+  activeRow: { paddingHorizontal: 18, gap: 18 },
+  activeItem: { alignItems: 'center', gap: 6 },
+  avatarWrap: { position: 'relative' },
+  activeAvatar: { width: 58, height: 58, borderRadius: 29 },
+  greenDot: {
     position: 'absolute',
-    right: 1,
-    bottom: 1,
+    right: 0,
+    bottom: 0,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#22C55E',
+    borderWidth: 2,
+  },
+  greenDotSmall: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
     width: 13,
     height: 13,
     borderRadius: 7,
-    backgroundColor: '#12B76A',
+    backgroundColor: '#22C55E',
     borderWidth: 2,
   },
-  activeName: { fontSize: 11, marginTop: 4 },
-  filterRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
-  filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  convCard: {
+  activeName: { fontSize: 13, fontWeight: '500' },
+  chatRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  convAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  initial: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
-  convTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  convName: { fontSize: 15, fontWeight: '700' },
-  convTime: { fontSize: 11 },
-  convBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 3,
-  },
-  convPreview: { flex: 1, fontSize: 13 },
-  unreadBadge: {
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  unreadText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  empty: { alignItems: 'center', paddingVertical: 60, gap: 8, paddingHorizontal: 28 },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 18,
-    paddingBottom: 32,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  composeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+    gap: 14,
     paddingVertical: 12,
-    borderBottomWidth: 1,
   },
+  chatAvatar: { width: 52, height: 52, borderRadius: 26 },
+  chatName: { fontSize: 15, fontWeight: '700' },
+  chatPreview: { fontSize: 13, marginTop: 2 },
 });

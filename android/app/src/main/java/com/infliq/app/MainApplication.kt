@@ -29,6 +29,22 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    try {
+      val appCls = Class.forName("com.google.firebase.FirebaseApp")
+      val apps = appCls.getMethod("getApps", android.content.Context::class.java).invoke(null, this) as? List<*>
+      if (apps.isNullOrEmpty()) {
+        val builderCls = Class.forName("com.google.firebase.FirebaseOptions\$Builder")
+        val builder = builderCls.getDeclaredConstructor().newInstance()
+        builderCls.getMethod("setApplicationId", String::class.java).invoke(builder, "1:000000000000:android:0000000000000000")
+        builderCls.getMethod("setApiKey", String::class.java).invoke(builder, "local-dev-placeholder")
+        builderCls.getMethod("setProjectId", String::class.java).invoke(builder, "infliq-local-dev")
+        val options = builderCls.getMethod("build").invoke(builder)
+        val optionsCls = Class.forName("com.google.firebase.FirebaseOptions")
+        appCls.getMethod("initializeApp", android.content.Context::class.java, optionsCls).invoke(null, this, options)
+      }
+    } catch (_: Throwable) {
+      // Ignore if Firebase SDK is not present
+    }
     DefaultNewArchitectureEntryPoint.releaseLevel = try {
       ReleaseLevel.valueOf(BuildConfig.REACT_NATIVE_RELEASE_LEVEL.uppercase())
     } catch (e: IllegalArgumentException) {
