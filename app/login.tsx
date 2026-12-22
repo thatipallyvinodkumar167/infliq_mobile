@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -7,30 +8,35 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Eye, EyeOff, KeyRound, Mail, Moon, Sun } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { authApi, ApiError } from '../services/api';
-import { useTheme } from '../theme';
-import { InfliqButton, InfliqInput, InfliqWordmark } from '../components/ui/InfliqAuthPrimitives';
+import { infliqFonts, useTheme } from '../theme';
+
+const bgPhoto = require('../assets/figma/login/bg-photo.png');
+const logoRing = require('../assets/figma/login/logo-ring.svg');
+const logoSparkle = require('../assets/figma/login/logo-sparkle.svg');
+const logoWordmark = require('../assets/figma/login/logo-wordmark.svg');
+const iconMail = require('../assets/figma/login/icon-mail.svg');
+const iconKey = require('../assets/figma/login/icon-key.svg');
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { theme, toggleTheme } = useTheme();
+  const { theme } = useTheme();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleLogin = async () => {
     setErrorMsg(null);
     if (!identifier.trim() || !password) {
-      setErrorMsg('Please enter your email, username, or mobile number and password.');
+      setErrorMsg('Please enter your email and password.');
       return;
     }
     setLoading(true);
@@ -40,7 +46,7 @@ export default function LoginScreen() {
         password,
         rememberMe: true,
       });
-      router.replace('/(tabs)');
+      router.replace('/(tabs)' as never);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Unable to sign in. Please try again.';
       setErrorMsg(msg);
@@ -51,194 +57,332 @@ export default function LoginScreen() {
   };
 
   return (
-    <LinearGradient
-      colors={theme.colors.heroGradient}
-      start={{ x: 0.1, y: 0 }}
-      end={{ x: 0.9, y: 1 }}
-      style={styles.root}
-    >
-      <StatusBar barStyle="light-content" />
-      <SafeAreaView style={styles.safeArea}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+
+      {/* Background photo from Figma 4:19318 + linear-gradient(145.89deg, rgb(0,20,135) 6.3%, rgb(112,64,189) 112.6%) multiply overlay */}
+      <ExpoImage
+        source={bgPhoto}
+        style={styles.bgPhoto}
+        contentFit="cover"
+        contentPosition={{ left: '68%', top: '50%' }}
+      />
+      <LinearGradient
+        colors={
+          Platform.OS === 'web'
+            ? ['rgb(0, 20, 135)', 'rgb(112, 64, 189)']
+            : ['rgba(0, 20, 135, 0.80)', 'rgba(112, 64, 189, 0.82)']
+        }
+        locations={[0.063, 1]}
+        start={{ x: 0.22, y: 0.04 }}
+        end={{ x: 0.78, y: 0.96 }}
+        style={[
+          styles.bgOverlay,
+          Platform.OS === 'web' ? ({ mixBlendMode: 'multiply' } as object) : null,
+        ]}
+      />
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+          {/* Top Brand + Headline Block (Figma top: 129px, left: 15px) */}
+          <View style={styles.heroSection}>
+            {/* Figma INFLIQ Logo Assembly */}
+            <View style={styles.logoRow}>
+              <View style={styles.logoMarkBox}>
+                <ExpoImage
+                  source={logoRing}
+                  style={styles.logoRing}
+                  contentFit="contain"
+                />
+                <ExpoImage
+                  source={logoSparkle}
+                  style={styles.logoSparkle}
+                  contentFit="contain"
+                />
+              </View>
+              <ExpoImage
+                source={logoWordmark}
+                style={styles.logoWordmark}
+                contentFit="contain"
+              />
+            </View>
+
+            {/* Figma Headline: 44px, Medium + Bold on "connects instant,", drop shadow 0 4 4 rgba(0,0,0,0.25) */}
+            <Text style={styles.headline}>
+              <Text style={styles.headlineMedium}>{'Redefines how the world '}</Text>
+              <Text style={styles.headlineBold}>{'connects instant, '}</Text>
+              <Text style={styles.headlineMedium}>intelligent, and infinitely inspiring.</Text>
+            </Text>
+          </View>
+
+          {/* Bottom White Card: 398 x 348, radius 32, shadow 0 4 14 rgba(0,0,0,0.3) */}
+          <View
+            style={[
+              styles.card,
+              theme.isDark && { backgroundColor: theme.colors.surfaceCard },
+            ]}
           >
-            {/* Top Bar: Brand Wordmark + Theme Toggle */}
-            <View style={styles.topRow}>
-              <InfliqWordmark />
-              <TouchableOpacity
-                onPress={toggleTheme}
-                accessibilityLabel="Toggle Light or Dark theme"
-                style={styles.themePill}
+            <View style={styles.formStack}>
+              {/* Email Input: 55px tall, radius 15, border 1px #D0D5DD, px 14, gap 8, 20px mail icon */}
+              <View
+                style={[
+                  styles.inputWrap,
+                  theme.isDark && {
+                    backgroundColor: theme.colors.surfaceSubtle,
+                    borderColor: theme.colors.borderDefault,
+                  },
+                ]}
               >
-                {theme.isDark ? (
-                  <Sun size={18} color="#FFFFFF" />
+                <ExpoImage source={iconMail} style={styles.mailIcon} contentFit="contain" />
+                <TextInput
+                  value={identifier}
+                  onChangeText={setIdentifier}
+                  placeholder="olivia@email.com"
+                  placeholderTextColor="#667085"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  style={[
+                    styles.input,
+                    theme.isDark && { color: theme.colors.textPrimary },
+                  ]}
+                />
+              </View>
+
+              {/* Password Input: 55px tall, radius 15, border 1px #D0D5DD, px 14, gap 8, 24px key icon */}
+              <View
+                style={[
+                  styles.inputWrap,
+                  theme.isDark && {
+                    backgroundColor: theme.colors.surfaceSubtle,
+                    borderColor: theme.colors.borderDefault,
+                  },
+                ]}
+              >
+                <ExpoImage source={iconKey} style={styles.keyIcon} contentFit="contain" />
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Password"
+                  placeholderTextColor="#667085"
+                  secureTextEntry
+                  autoCapitalize="none"
+                  style={[
+                    styles.input,
+                    theme.isDark && { color: theme.colors.textPrimary },
+                  ]}
+                  onSubmitEditing={handleLogin}
+                />
+              </View>
+
+              {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
+
+              {/* Login Button: 55px tall, radius 10, #5F03FF, Medium 16px white */}
+              <TouchableOpacity
+                activeOpacity={0.88}
+                disabled={loading}
+                onPress={handleLogin}
+                style={[styles.loginBtn, loading && { opacity: 0.7 }]}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Moon size={18} color="#FFFFFF" />
+                  <Text style={styles.loginBtnText}>Login</Text>
                 )}
               </TouchableOpacity>
             </View>
 
-            {/* Figma Hero Headline */}
-            <View style={styles.heroBlock}>
-              <Text style={styles.heroText}>
-                Redefines how the{'\n'}
-                world <Text style={styles.heroBold}>connects</Text>
-                {'\n'}
-                <Text style={styles.heroBold}>instant</Text>, intelligent,{'\n'}
-                and infinitely{'\n'}
-                inspiring.
-              </Text>
-            </View>
-
-            {/* Bottom Auth Card (Light: #FFFFFF, Dark: #111827 — exact Figma 4:19263 & 3:19790) */}
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: theme.colors.surfaceCard,
-                  borderColor: theme.isDark ? theme.colors.borderSubtle : 'transparent',
-                  borderWidth: theme.isDark ? 1 : 0,
-                },
-              ]}
+            {/* Create a New Account: 16px Regular black, underlined */}
+            <TouchableOpacity
+              onPress={() => router.push('/signup' as never)}
+              style={styles.createAccountBtn}
             >
-              <InfliqInput
-                value={identifier}
-                onChangeText={setIdentifier}
-                placeholder="Email, username, or mobile"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                leftIcon={<Mail size={20} color={theme.colors.textSecondary} />}
-              />
-
-              <InfliqInput
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Password"
-                secureTextEntry={!showPassword}
-                leftIcon={<KeyRound size={20} color={theme.colors.textSecondary} />}
-                rightElement={
-                  <TouchableOpacity onPress={() => setShowPassword((prev) => !prev)} hitSlop={8}>
-                    {showPassword ? (
-                      <EyeOff size={20} color={theme.colors.textSecondary} />
-                    ) : (
-                      <Eye size={20} color={theme.colors.textSecondary} />
-                    )}
-                  </TouchableOpacity>
-                }
-              />
-
-              {errorMsg ? (
-                <Text style={[styles.errorText, { color: theme.colors.danger }]}>{errorMsg}</Text>
-              ) : null}
-
-              <InfliqButton title="Login" onPress={handleLogin} loading={loading} style={styles.loginBtn} />
-
-              <TouchableOpacity
-                onPress={() => router.push('/otp/ForgotPasswordScreen')}
-                style={styles.forgotWrap}
+              <Text
+                style={[
+                  styles.createAccountText,
+                  theme.isDark && { color: theme.colors.textPrimary },
+                ]}
               >
-                <Text style={[styles.forgotText, { color: theme.colors.textSecondary }]}>
-                  Forgot Password?
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => router.push('/signup')}
-                style={styles.createAccountWrap}
-              >
-                <Text style={[styles.createAccountText, { color: theme.colors.textPrimary }]}>
-                  Create a New Account
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </LinearGradient>
+                Create a New Account
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  safeArea: { flex: 1 },
-  flex: { flex: 1 },
+  root: {
+    flex: 1,
+    backgroundColor: '#001487',
+  },
+  flex: {
+    flex: 1,
+  },
+  bgPhoto: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  bgOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: 14,
-    paddingBottom: 24,
+    paddingHorizontal: 16,
+    paddingTop: 129,
+    paddingBottom: 16,
   },
-  topRow: {
+  heroSection: {
+    width: '100%',
+    maxWidth: 399,
+    alignSelf: 'center',
+  },
+  logoRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    height: 45,
+    marginBottom: 31,
+  },
+  logoMarkBox: {
+    width: 44,
+    height: 45,
+    position: 'relative',
+  },
+  logoRing: {
+    position: 'absolute',
+    left: 0,
+    top: 12.5,
+    width: 32.6,
+    height: 32.8,
+  },
+  logoSparkle: {
+    position: 'absolute',
+    left: 21.2,
+    top: 0,
+    width: 19.1,
+    height: 20.3,
+  },
+  logoWordmark: {
+    width: 82.9,
+    height: 21.4,
+    marginLeft: 3,
     marginTop: 8,
   },
-  themePill: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroBlock: {
-    marginTop: 28,
-    marginBottom: 28,
-  },
-  heroText: {
+  headline: {
+    fontSize: 44,
+    lineHeight: 53,
     color: '#FFFFFF',
-    fontSize: 38,
-    lineHeight: 46,
-    fontWeight: '400',
-    letterSpacing: -0.5,
+    textShadowColor: 'rgba(0, 0, 0, 0.25)',
+    textShadowOffset: { width: 0, height: 4 },
+    textShadowRadius: 4,
   },
-  heroBold: {
-    fontWeight: '700',
+  headlineMedium: {
+    fontFamily: infliqFonts.medium,
+  },
+  headlineBold: {
+    fontFamily: infliqFonts.bold,
   },
   card: {
+    width: '100%',
+    maxWidth: 398,
+    minHeight: 348,
+    alignSelf: 'center',
+    backgroundColor: '#FFFFFF',
     borderRadius: 32,
-    paddingHorizontal: 22,
-    paddingTop: 26,
-    paddingBottom: 28,
-    gap: 14,
+    paddingTop: 30,
+    paddingBottom: 34,
+    paddingHorizontal: 34,
+    justifyContent: 'space-between',
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 14,
     elevation: 10,
   },
+  formStack: {
+    width: '100%',
+    gap: 13,
+  },
+  inputWrap: {
+    width: '100%',
+    height: 55,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D0D5DD',
+    borderRadius: 15,
+    paddingHorizontal: 14,
+    gap: 8,
+    shadowColor: '#101828',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  mailIcon: {
+    width: 20,
+    height: 20,
+  },
+  keyIcon: {
+    width: 24,
+    height: 24,
+  },
+  input: {
+    flex: 1,
+    height: 53,
+    fontFamily: infliqFonts.regular,
+    fontSize: 16,
+    lineHeight: 24,
+    color: '#101828',
+    paddingVertical: 0,
+  },
   errorText: {
+    fontFamily: infliqFonts.medium,
     fontSize: 13,
-    lineHeight: 18,
+    color: '#F04438',
     textAlign: 'center',
   },
   loginBtn: {
-    marginTop: 4,
-  },
-  forgotWrap: {
+    width: '100%',
+    height: 55,
+    backgroundColor: '#5F03FF',
+    borderRadius: 10,
     alignItems: 'center',
-    marginTop: 4,
+    justifyContent: 'center',
   },
-  forgotText: {
-    fontSize: 14,
-    fontWeight: '500',
+  loginBtnText: {
+    fontFamily: infliqFonts.medium,
+    fontSize: 16,
+    color: '#FFFFFF',
   },
-  createAccountWrap: {
-    alignItems: 'center',
-    marginTop: 14,
+  createAccountBtn: {
+    alignSelf: 'center',
+    marginTop: 42,
+    paddingVertical: 4,
   },
   createAccountText: {
-    fontSize: 15,
-    fontWeight: '500',
+    fontFamily: infliqFonts.regular,
+    fontSize: 16,
+    lineHeight: 24,
+    color: '#000000',
     textDecorationLine: 'underline',
   },
 });

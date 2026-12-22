@@ -1,7 +1,15 @@
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+export const infliqFonts = {
+  regular: 'DMSans_400Regular',
+  medium: 'DMSans_500Medium',
+  semiBold: 'DMSans_600SemiBold',
+  bold: 'DMSans_700Bold',
+} as const;
+
 export interface InfliqTheme {
   isDark: boolean;
+  fonts: typeof infliqFonts;
   colors: {
     // Surfaces (exact Figma Mobile-Light & Mobile-Dark tokens)
     surfaceDefault: string;
@@ -64,6 +72,7 @@ const sharedSpacing = {
 
 export const lightTheme: InfliqTheme = {
   isDark: false,
+  fonts: infliqFonts,
   colors: {
     surfaceDefault: '#FFFFFF',
     surfaceSubtle: '#F9FAFB',
@@ -91,13 +100,14 @@ export const lightTheme: InfliqTheme = {
 
 export const darkTheme: InfliqTheme = {
   isDark: true,
+  fonts: infliqFonts,
   colors: {
-    surfaceDefault: '#0B0F1A',
-    surfaceSubtle: '#111827',
-    surfaceCard: '#111827',
-    surfaceElevated: '#1F2937',
-    borderDefault: '#374151',
-    borderSubtle: '#1F2937',
+    surfaceDefault: '#0B0D18',
+    surfaceSubtle: '#131829',
+    surfaceCard: '#111526',
+    surfaceElevated: '#1C2237',
+    borderDefault: '#2D354C',
+    borderSubtle: '#1E2438',
     textPrimary: '#F8FAFC',
     textSecondary: '#9CA3AF',
     textMuted: '#6B7280',

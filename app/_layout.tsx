@@ -1,22 +1,28 @@
 import React, { Component, type ReactNode, useEffect, useState } from 'react';
-import { Stack, useRouter, useSegments, SplashScreen } from 'expo-router';
+import { Stack, useRouter, useSegments, useRootNavigationState, SplashScreen } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useFonts, Inter_400Regular, Inter_600SemiBold } from '@expo-google-fonts/inter';
+import {
+  useFonts,
+  DMSans_400Regular,
+  DMSans_500Medium,
+  DMSans_600SemiBold,
+  DMSans_700Bold,
+} from '@expo-google-fonts/dm-sans';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StyleSheet, LogBox, View, Text, TouchableOpacity } from 'react-native';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
 import { ThemeProvider, useTheme } from '../theme';
 import { backgroundService } from '../services/backgroundService';
 import { realtime } from '../services/realtimeClient';
-import { registerPush, notificationConversationId } from '../services/pushRegistration';
+import { registerPush, addNotificationOpenedListener } from '../services/pushRegistration';
 import CallService from '../services/callService';
 import CallManager from '../components/CallManager';
-import * as Notifications from 'expo-notifications';
 import initI18n from '../i18n/config';
 import LanguageService from '../services/languageService';
 import * as ScreenOrientation from 'expo-screen-orientation';
 
 LogBox.ignoreLogs(['expo-notifications: Custom sound']);
+SplashScreen.preventAutoHideAsync().catch(() => undefined);
 ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined);
 
 export const unstable_settings = {
@@ -84,17 +90,17 @@ function RootLayoutInner() {
   }, []);
 
   const [fontsLoaded, fontError] = useFonts({
-    Inter_400Regular,
-    Inter_600SemiBold,
+    DMSans_400Regular,
+    DMSans_500Medium,
+    DMSans_600SemiBold,
+    DMSans_700Bold,
   });
 
-  const navigationReady = Boolean(fontsLoaded || fontError) && !isLoading && i18nInitialized;
-
   useEffect(() => {
-    if (navigationReady) {
-      SplashScreen.hideAsync();
+    if ((fontsLoaded || fontError) && !isLoading) {
+      SplashScreen.hideAsync().catch(() => {});
     }
-  }, [navigationReady]);
+  }, [fontsLoaded, fontError, isLoading]);
 
   useEffect(() => {
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined);
@@ -115,17 +121,18 @@ function RootLayoutInner() {
     realtime.connect(user.id).catch(() => {});
     CallService.getInstance().initialize(user.id).catch(() => {});
     registerPush().catch(() => {});
-    const opened = Notifications.addNotificationResponseReceivedListener((response) => {
-      const conversationId = notificationConversationId(response);
-      if (conversationId) router.push(`/chat/${conversationId}` as never);
+    return addNotificationOpenedListener((conversationId) => {
+      router.push(`/chat/${conversationId}` as never);
     });
-    return () => opened.remove();
   }, [isAuthenticated, isLoading, user?.id, router]);
 
   const segments = useSegments();
+  const rootNavState = useRootNavigationState();
 
+  // Guest browsing enabled: users can open and explore Home, Explore, Shorts, and Live without logging in.
+  // Only redirect away from auth screens once the user signs in.
   useEffect(() => {
-    if (isLoading || !navigationReady) return;
+    if (isLoading || !rootNavState?.key) return;
     const first = segments[0];
     const inAuthGroup =
       first === 'login' ||
@@ -133,16 +140,10 @@ function RootLayoutInner() {
       first === 'register' ||
       first === 'forgot-password' ||
       first === 'otp';
-    if (!isAuthenticated && !inAuthGroup) {
-      router.replace('/login' as never);
-    } else if (isAuthenticated && inAuthGroup) {
+    if (isAuthenticated && inAuthGroup) {
       router.replace('/(tabs)' as never);
     }
-  }, [isAuthenticated, isLoading, navigationReady, segments, router]);
-
-  if (!navigationReady) {
-    return null;
-  }
+  }, [isAuthenticated, isLoading, rootNavState?.key, segments, router]);
 
   return (
     <GestureHandlerRootView style={[styles.container, { backgroundColor: theme.colors.surfaceDefault }]}>
