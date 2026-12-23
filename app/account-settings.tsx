@@ -1,263 +1,141 @@
-import React, { useState } from 'react';
-import {
-  Alert,
-  Image,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Switch,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import {
-  Accessibility,
-  AlertCircle,
-  BadgeCheck,
-  Bell,
-  ChevronLeft,
-  HelpCircle,
-  KeyRound,
-  Languages,
-  MoreVertical,
-  Settings,
-  ShieldQuestion,
-  User,
-  UserPlus,
-  Users,
-} from 'lucide-react-native';
+import React, { useEffect } from 'react';
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useTheme, type ThemeMode } from '../theme';
-import { InfliqButton, InfliqInput } from '../components/ui/InfliqAuthPrimitives';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { authFonts, fx, infliqFonts, useTheme } from '../theme';
 
-type SectionKey =
-  | 'hub'
-  | 'personal'
-  | 'security'
-  | 'notifications'
-  | 'social'
-  | 'faq'
-  | 'help'
-  | 'about'
-  | 'verified'
-  | 'tools'
-  | 'language'
-  | 'accessibility';
+/* Profile Settings — Figma 4:25142. Numbers are Figma px (430 × 932 frame). */
 
-// Exact match for Figma 4:20907 / 3:21196 (Profile Settings) + all 12 sub-screens
-export default function AccountSettingsScreen() {
+const A = {
+  avatar: require('../assets/figma/settings/avatar.png'),
+  back: require('../assets/figma/settings/back.svg'),
+  more: require('../assets/figma/settings/more.svg'),
+  dash: require('../assets/figma/settings/line-dash.svg'),
+  full: require('../assets/figma/settings/line-full.svg'),
+};
+
+type Item = { label: string; route: string; icon: number; ix: number; iy: number; w: number; h: number; ty: number };
+
+// ix/iy: icon position, w/h: icon size, ty: text top. Text starts at x 58.
+const ITEMS: Item[] = [
+  { label: 'Personal Information', route: '/settings/personal', icon: require('../assets/figma/settings/i-personal.svg'), ix: 23, iy: 203.18, w: 16.54, h: 20.67, ty: 206 },
+  { label: 'Password & Security', route: '/settings/password', icon: require('../assets/figma/settings/i-password.svg'), ix: 23, iy: 245.2, w: 20.68, h: 20.67, ty: 246 },
+  { label: 'Notification Preferences', route: '/settings/notifications', icon: require('../assets/figma/settings/i-notif.svg'), ix: 23, iy: 284, w: 20.69, h: 20.7, ty: 286 },
+  { label: 'Friends & Social', route: '/settings/friends', icon: require('../assets/figma/settings/i-friends.svg'), ix: 24.04, iy: 399, w: 20.67, h: 18.61, ty: 400 },
+  { label: 'Following List', route: '/following-list', icon: require('../assets/figma/settings/i-following.svg'), ix: 24, iy: 440, w: 20.66, h: 19.65, ty: 442 },
+  { label: 'FAQ', route: '/settings/faq', icon: require('../assets/figma/settings/i-faq.svg'), ix: 23, iy: 524, w: 18.61, h: 20.68, ty: 527 },
+  { label: 'Help', route: '/settings/help', icon: require('../assets/figma/settings/i-help.svg'), ix: 23, iy: 569, w: 24, h: 24, ty: 570 },
+  { label: 'About', route: '/settings/about', icon: require('../assets/figma/settings/i-about.svg'), ix: 23, iy: 665, w: 20.69, h: 20.69, ty: 667 },
+  { label: 'Verified', route: '/settings/verified', icon: require('../assets/figma/settings/i-verified.svg'), ix: 23, iy: 707, w: 20.68, h: 20.68, ty: 707 },
+  { label: 'Tools', route: '/settings/tools', icon: require('../assets/figma/settings/i-tools.svg'), ix: 23, iy: 745, w: 19.64, h: 20.67, ty: 747 },
+  { label: 'Language', route: '/settings/language', icon: require('../assets/figma/settings/i-language.svg'), ix: 23, iy: 787, w: 20, h: 20, ty: 787 },
+  { label: 'Accessibility', route: '/settings/accessibility', icon: require('../assets/figma/settings/i-access.svg'), ix: 23, iy: 825, w: 20.68, h: 20.68, ty: 827 },
+];
+
+const HEADINGS = [
+  { label: 'Account Settings', y: 158 },
+  { label: 'Community Settings', y: 354 },
+  { label: 'Other', y: 494 },
+  { label: 'More info & Support', y: 634 },
+];
+
+const DASHES = [
+  { x: 23, y: 333 },
+  { x: 24, y: 481 },
+  { x: 20, y: 610 },
+  { x: 20, y: 870 },
+];
+
+// Old links used /account-settings?section=…; send them to the matching page.
+const SECTION_ROUTES: Record<string, string> = {
+  personal: '/settings/personal',
+  security: '/settings/password',
+  notifications: '/settings/notifications',
+  social: '/settings/friends',
+  faq: '/settings/faq',
+  help: '/settings/help',
+  about: '/settings/about',
+  verified: '/settings/verified',
+  tools: '/settings/tools',
+  language: '/settings/language',
+  accessibility: '/settings/accessibility',
+};
+
+const HEADER_Y = 56; // top of the avatar, the highest header element
+
+export default function ProfileSettings() {
   const router = useRouter();
-  const { theme, mode, setMode, toggleTheme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { toggleTheme } = useTheme();
   const params = useLocalSearchParams<{ section?: string }>();
-  const [section, setSection] = useState<SectionKey>((params.section as SectionKey) || 'hub');
+  const shift = Math.max(insets.top + fx(8), fx(HEADER_Y)) - fx(HEADER_Y);
+  const y = (fy: number) => shift + fx(fy);
 
-  // Interactive states
-  const [name, setName] = useState('John Doe');
-  const [email, setEmail] = useState('Johndesign@gmail.com');
-  const [bio, setBio] = useState("UI designer | Product designer | Product Manager\nAvailable For New projects, Let's Chat");
-  const [toggles, setToggles] = useState<Record<string, boolean>>({
-    twoFa: true,
-    alerts: true,
-    likes: true,
-    comments: true,
-    followers: true,
-    privateAcc: false,
-    activity: true,
-    captions: true,
-  });
-
-  const flip = (k: string) => setToggles((p) => ({ ...p, [k]: !p[k] }));
-
-  const goBack = () => {
-    if (section !== 'hub') setSection('hub');
-    else router.back();
-  };
-
-  const renderSettingRow = (
-    Icon: React.ComponentType<{ size?: number; color?: string }>,
-    label: string,
-    onPress: () => void
-  ) => (
-    <TouchableOpacity key={label} onPress={onPress} style={styles.settingRow}>
-      <View style={styles.iconBox}>
-        <Icon size={20} color={theme.isDark ? '#B197FC' : '#3B364C'} />
-      </View>
-      <Text style={[styles.settingLabel, { color: theme.colors.textPrimary }]}>{label}</Text>
-    </TouchableOpacity>
-  );
+  useEffect(() => {
+    const target = params.section ? SECTION_ROUTES[params.section] : undefined;
+    if (target) router.replace(target as never);
+  }, [params.section, router]);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]} edges={['top']}>
-      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
+    <View style={styles.root}>
+      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
+      <ScrollView contentContainerStyle={{ height: y(932) + insets.bottom }} showsVerticalScrollIndicator={false} bounces={false}>
+        {/* Grey header fade: 462 × 329 at (−17, −66), #E4E4E4 30.98% → transparent 93.86%, 90% opacity */}
+        <LinearGradient
+          colors={['#E4E4E4', 'rgba(255,255,255,0)']}
+          locations={[0.30978, 0.93857]}
+          style={{ position: 'absolute', left: fx(-17), top: y(-66) - shift, width: fx(462), height: fx(329) + shift, opacity: 0.9 }}
+        />
 
-      {/* Exact Figma Header: Back Circle | Avatar + John Doe | ⋮ Circle (toggles theme) */}
-      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
-        <TouchableOpacity
-          onPress={goBack}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <ChevronLeft size={20} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
+        <Pressable accessibilityLabel="Back" onPress={() => router.back()} style={[styles.abs, { left: fx(24), top: y(61) }]}>
+          <Image source={A.back} style={styles.btn48} />
+        </Pressable>
+        <Pressable accessibilityLabel="More" onPress={toggleTheme} style={[styles.abs, { left: fx(358.67), top: y(61) }]}>
+          <Image source={A.more} style={styles.btn48} />
+        </Pressable>
 
-        {section === 'hub' ? (
-          <View style={styles.centerProfile}>
-            <Image
-              source={{ uri: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=140&q=80' }}
-              style={styles.headerAvatar}
-            />
-            <Text style={[styles.headerName, { color: theme.colors.textPrimary }]}>John Doe</Text>
-          </View>
-        ) : (
-          <Text style={[styles.headerName, { color: theme.colors.textPrimary }]}>
-            {section.charAt(0).toUpperCase() + section.slice(1)}
+        <Pressable onPress={() => router.push('/settings/personal' as never)} style={[styles.abs, { left: fx(146.67), top: y(56), flexDirection: 'row' }]}>
+          <Image source={A.avatar} style={{ width: fx(57), height: fx(57), borderRadius: fx(28.5) }} />
+        </Pressable>
+        <Text style={[styles.name, { left: fx(211), top: y(73) }]}>John Doe</Text>
+
+        <Image source={A.full} style={{ position: 'absolute', left: fx(-17), top: y(143) - 0.5, width: fx(462), height: 1 }} contentFit="fill" />
+
+        {HEADINGS.map((h) => (
+          <Text key={h.label} style={[styles.label, { left: fx(22), top: y(h.y) }]}>
+            {h.label}
           </Text>
-        )}
+        ))}
 
-        <TouchableOpacity
-          onPress={toggleTheme}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <MoreVertical size={19} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-      </View>
+        {ITEMS.map((it) => (
+          <Pressable
+            key={it.label}
+            onPress={() => router.push(it.route as never)}
+            style={({ pressed }) => [styles.abs, { left: 0, right: 0, top: y(it.iy - 8), height: fx(Math.max(it.h, 17) + 16), opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Image source={it.icon} style={{ position: 'absolute', left: fx(it.ix), top: fx(8), width: fx(it.w), height: fx(it.h) }} contentFit="contain" />
+            <Text style={[styles.label, { left: fx(58), top: fx(it.ty - it.iy + 8) }]}>{it.label}</Text>
+          </Pressable>
+        ))}
 
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        {section === 'hub' && (
-          <View>
-            <Text style={[styles.groupTitle, { color: theme.colors.textPrimary }]}>Account Settings</Text>
-            {renderSettingRow(User, 'Personal Information', () => setSection('personal'))}
-            {renderSettingRow(KeyRound, 'Password & Security', () => setSection('security'))}
-            {renderSettingRow(Bell, 'Notification Preferences', () => setSection('notifications'))}
+        {DASHES.map((d) => (
+          <Image key={d.y} source={A.dash} style={{ position: 'absolute', left: fx(d.x), top: y(d.y) - 0.5, width: fx(382), height: 1 }} contentFit="fill" />
+        ))}
 
-            <View style={[styles.divider, { borderBottomColor: theme.colors.borderDefault }]} />
-
-            <Text style={[styles.groupTitle, { color: theme.colors.textPrimary }]}>Community Settings</Text>
-            {renderSettingRow(Users, 'Friends & Social', () => setSection('social'))}
-            {renderSettingRow(UserPlus, 'Following List', () => router.push('/following-list' as never))}
-
-            <Text style={[styles.groupTitle, { color: theme.colors.textPrimary, marginTop: 18 }]}>Other</Text>
-            {renderSettingRow(HelpCircle, 'FAQ', () => setSection('faq'))}
-            {renderSettingRow(ShieldQuestion, 'Help', () => setSection('help'))}
-
-            <View style={[styles.divider, { borderBottomColor: theme.colors.borderDefault }]} />
-
-            <Text style={[styles.groupTitle, { color: theme.colors.textPrimary }]}>More info & Support</Text>
-            {renderSettingRow(AlertCircle, 'About', () => setSection('about'))}
-            {renderSettingRow(BadgeCheck, 'Verified', () => setSection('verified'))}
-            {renderSettingRow(Settings, 'Tools', () => setSection('tools'))}
-            {renderSettingRow(Languages, 'Language', () => setSection('language'))}
-            {renderSettingRow(Accessibility, 'Accessibility', () => setSection('accessibility'))}
-            {renderSettingRow(User, 'Sign In / Switch Account', () => router.push('/login' as never))}
-
-            <View style={[styles.divider, { borderBottomColor: theme.colors.borderDefault }]} />
-            <Text style={[styles.versionText, { color: theme.colors.textPrimary }]}>Version V.01</Text>
-          </View>
-        )}
-
-        {section === 'personal' && (
-          <View style={{ gap: 14 }}>
-            <InfliqInput label="Name" value={name} onChangeText={setName} />
-            <InfliqInput label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" />
-            <InfliqInput label="Bio" value={bio} onChangeText={setBio} multiline />
-            <InfliqButton title="Save Changes" onPress={() => Alert.alert('Saved', 'Profile updated!')} />
-          </View>
-        )}
-
-        {section === 'accessibility' && (
-          <View style={{ gap: 16 }}>
-            <Text style={[styles.groupTitle, { color: theme.colors.textPrimary }]}>Theme Mode</Text>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              {(['light', 'dark', 'system'] as ThemeMode[]).map((m) => (
-                <TouchableOpacity
-                  key={m}
-                  onPress={() => setMode(m)}
-                  style={[
-                    styles.modeChip,
-                    {
-                      backgroundColor: mode === m ? '#5F03FF' : theme.colors.surfaceElevated,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: mode === m ? '#FFF' : theme.colors.textPrimary, fontWeight: '700' }}>
-                    {m.toUpperCase()}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            <View style={styles.toggleRow}>
-              <Text style={[styles.settingLabel, { color: theme.colors.textPrimary }]}>Auto Captions</Text>
-              <Switch value={toggles.captions} onValueChange={() => flip('captions')} trackColor={{ true: '#5F03FF' }} />
-            </View>
-          </View>
-        )}
-
-        {section !== 'hub' && section !== 'personal' && section !== 'accessibility' && (
-          <View style={{ gap: 14 }}>
-            <View style={styles.toggleRow}>
-              <Text style={[styles.settingLabel, { color: theme.colors.textPrimary }]}>Enable {section} alerts</Text>
-              <Switch value={toggles.likes} onValueChange={() => flip('likes')} trackColor={{ true: '#5F03FF' }} />
-            </View>
-            <View style={styles.toggleRow}>
-              <Text style={[styles.settingLabel, { color: theme.colors.textPrimary }]}>Private Mode</Text>
-              <Switch value={toggles.privateAcc} onValueChange={() => flip('privateAcc')} trackColor={{ true: '#5F03FF' }} />
-            </View>
-            <InfliqButton title="Back to Settings" onPress={() => setSection('hub')} />
-          </View>
-        )}
+        <Text style={[styles.label, { left: 0, right: 0, top: y(887), textAlign: 'center' }]}>Version V.01</Text>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-  },
-  circleBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  centerProfile: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  headerAvatar: { width: 48, height: 48, borderRadius: 24 },
-  headerName: { fontSize: 18, fontWeight: '700' },
-  body: { paddingHorizontal: 22, paddingTop: 18, paddingBottom: 40 },
-  groupTitle: { fontSize: 15, fontWeight: '600', marginBottom: 12 },
-  settingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 11,
-  },
-  iconBox: { width: 26, alignItems: 'center' },
-  settingLabel: { fontSize: 15, fontWeight: '500' },
-  divider: {
-    borderBottomWidth: 1,
-    borderStyle: 'dashed',
-    marginVertical: 16,
-    opacity: 0.6,
-  },
-  versionText: { textAlign: 'center', fontSize: 14, fontWeight: '600', marginTop: 4 },
-  modeChip: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-  },
+  root: { flex: 1, backgroundColor: '#FFFFFF' },
+  abs: { position: 'absolute' },
+  btn48: { width: fx(48), height: fx(48) },
+  // Figma name is centred on x 251.5; at 18px SemiBold "John Doe" is ~81 wide, so it starts at ~211.
+  name: { position: 'absolute', width: fx(140), fontFamily: infliqFonts.semiBold, fontSize: fx(18), color: '#000000' },
+  // Neue Montreal Medium 14, −2% tracking (Inter substitute)
+  label: { position: 'absolute', right: fx(20), fontFamily: authFonts.medium, fontSize: fx(14), letterSpacing: fx(-0.28), color: '#000000' },
 });

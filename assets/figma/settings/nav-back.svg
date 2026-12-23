@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Icon control / back / Default">
+<rect width="48" height="48" rx="24" fill="#EFEFEF"/>
+<mask id="stroke0_0_63" fill="white">
+<path d="M28 17L20 24L28 31"/>
+</mask>
+<path id="back icon" d="M28 17L20 24L28 31" stroke-width="4" stroke-linecap="round" stroke="black" mask="url(#stroke0_0_63)"/>
+</g>
+</svg>

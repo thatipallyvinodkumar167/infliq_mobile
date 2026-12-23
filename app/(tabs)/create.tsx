@@ -1,259 +1,244 @@
-import React, { useState } from 'react';
-import {
-  Alert,
-  Dimensions,
-  Image,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { ArrowRight, Camera, Check, Image as ImageIcon, Wand2, X } from 'lucide-react-native';
+import React, { useState, useEffect } from 'react';
+import { Alert, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fx, infliqFonts } from '../../theme';
 
-const { width: SCREEN_W } = Dimensions.get('window');
-const TILE_GAP = 6;
-const TILE_SIZE = (SCREEN_W - TILE_GAP * 4) / 3;
+/* Create Post — Figma 4:21365. Numbers are Figma px (430 × 932 frame). */
 
-const GALLERY_SAMPLES = [
-  'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=600&q=80',
-  'https://images.unsplash.com/photo-1541701494587-cb58502866ab?w=600&q=80',
-  'https://images.unsplash.com/photo-1507608616759-54f48f0af0ee?w=600&q=80',
-  'https://images.unsplash.com/photo-1513364776144-60967b0f800f?w=600&q=80',
-  'https://images.unsplash.com/photo-1557672172-298e090bd0f1?w=600&q=80',
-  'https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?w=600&q=80',
-  'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=600&q=80',
-  'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=600&q=80',
+const A = {
+  preview: require('../../assets/figma/create/preview.png'),
+  camera: require('../../assets/figma/create/camera.svg'),
+  check: require('../../assets/figma/create/check.svg'),
+  next: require('../../assets/figma/create/next.svg'),
+  close: require('../../assets/figma/create/close.svg'),
+  postIcon: require('../../assets/figma/create/post-icon.svg'),
+  wand: require('../../assets/figma/create/wand.svg'),
+};
+
+/** Gallery columns from Figma (column 0 starts with the camera tile). */
+const COLS: number[][] = [
+  [
+    require('../../assets/figma/create/g0-1.png'),
+    require('../../assets/figma/create/g0-2.png'),
+    require('../../assets/figma/create/g0-3.png'),
+    require('../../assets/figma/create/g0-4.png'),
+    require('../../assets/figma/create/g0-5.png'),
+    require('../../assets/figma/create/g0-6.png'),
+    require('../../assets/figma/create/g0-7.png'),
+    require('../../assets/figma/create/g0-8.png'),
+  ],
+  [
+    require('../../assets/figma/create/g1-0.png'),
+    require('../../assets/figma/create/g1-1.png'),
+    require('../../assets/figma/create/g1-2.png'),
+    require('../../assets/figma/create/g1-3.png'),
+    require('../../assets/figma/create/g1-4.png'),
+    require('../../assets/figma/create/g1-5.png'),
+    require('../../assets/figma/create/g1-6.png'),
+    require('../../assets/figma/create/g1-7.png'),
+    require('../../assets/figma/create/g1-8.png'),
+  ],
+  [
+    require('../../assets/figma/create/g2-0.png'),
+    require('../../assets/figma/create/g2-1.png'),
+    require('../../assets/figma/create/g2-2.png'),
+    require('../../assets/figma/create/g2-3.png'),
+    require('../../assets/figma/create/g2-4.png'),
+    require('../../assets/figma/create/g2-5.png'),
+    require('../../assets/figma/create/g2-6.png'),
+    require('../../assets/figma/create/g2-7.png'),
+    require('../../assets/figma/create/g2-8.png'),
+  ],
 ];
 
-const MODES = ['POST', 'LIVE', 'STORY', 'GHOST NOTE', 'VERIFIED'] as const;
+const COL_X = [0, 140.37, 279.79];
+const COL_W = [136.553, 135.598, 136.553];
+const ROW_Y = [0, 156.61, 313.21, 470, 626.61, 783.21, 940, 1096.61, 1253.21];
+const TILE_H = 152.787;
 
-// Exact match for Figma 4:21365 / 3:21658 (Create Post)
+type Mode = 'POST' | 'LIVE' | 'STORY' | 'GHOST NOTE' | 'VERIFIED';
+const MODES: { m: Mode; x: number }[] = [
+  { m: 'POST', x: 65.83 },
+  { m: 'LIVE', x: 116 },
+  { m: 'STORY', x: 163 },
+  { m: 'GHOST NOTE', x: 225 },
+  { m: 'VERIFIED', x: 332 },
+];
+
+const PARAM_MODE: Record<string, Mode> = { post: 'POST', short: 'POST', hashtag: 'POST', live: 'LIVE', story: 'STORY', ghost: 'GHOST NOTE', verified: 'VERIFIED' };
+
+type Source = number | { uri: string };
+
 export default function CreatePostScreen() {
   const router = useRouter();
-  const [selectedUri, setSelectedUri] = useState(GALLERY_SAMPLES[0]);
-  const [selectedMode, setSelectedMode] = useState<(typeof MODES)[number]>('POST');
-  const [gallery, setGallery] = useState(GALLERY_SAMPLES);
+  const insets = useSafeAreaInsets();
+  const [selected, setSelected] = useState<string>('1-1'); // column-row key; Figma selects the hills photo
+  const [preview, setPreview] = useState<Source>(A.preview);
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const [mode, setMode] = useState<Mode>('POST');
+  // The create menu (Figma 4:21321) opens this screen in a given mode.
+  useEffect(() => {
+    const m = PARAM_MODE[params.mode ?? ''];
+    if (m) setMode(m);
+  }, [params.mode]);
+  const shift = Math.max(insets.top, fx(28)) - fx(28);
+
+  const pick = (key: string, src: Source) => {
+    setSelected(key);
+    setPreview(key === '1-1' ? A.preview : src);
+  };
 
   const openDevicePicker = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images', 'videos'],
-      quality: 0.9,
-    });
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.9 });
     if (!res.canceled && res.assets[0]?.uri) {
-      const uri = res.assets[0].uri;
-      setSelectedUri(uri);
-      setGallery((prev) => [uri, ...prev.filter((u) => u !== uri)]);
+      setSelected('device');
+      setPreview({ uri: res.assets[0].uri });
     }
   };
 
   const handleNext = () => {
-    Alert.alert('Post Ready', `Published as ${selectedMode}!`);
+    Alert.alert('Post Ready', `Published as ${mode}!`);
     router.push('/(tabs)/explore-screen' as never);
+  };
+
+  const onMode = (m: Mode) => {
+    setMode(m);
+    if (m === 'LIVE') router.push('/live' as never);
   };
 
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" />
 
-      {/* Top Full-Bleed Preview (exact Figma 4:21365) */}
-      <View style={styles.previewWrap}>
-        <Image source={{ uri: selectedUri }} style={styles.previewImg} resizeMode="cover" />
-
-        <SafeAreaView edges={['top']} style={styles.topBar}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.topCircleBtn}>
-            <X size={20} color="#FFFFFF" />
-          </TouchableOpacity>
-          <Text style={styles.topTitle}>Create Post</Text>
-          <TouchableOpacity onPress={handleNext} style={styles.topCircleBtn}>
-            <ArrowRight size={20} color="#FFFFFF" />
-          </TouchableOpacity>
-        </SafeAreaView>
-
-        {/* Bottom-right Magic Wand Filter/Edit Button */}
-        <TouchableOpacity
-          onPress={() => Alert.alert('Filters & Edit', 'Image brightness, text & audio filters ready.')}
-          style={styles.wandBtn}
-        >
-          <Wand2 size={18} color="#101828" />
-        </TouchableOpacity>
+      {/* Gallery: x6.83 y451, 416 × 470, radius 25 */}
+      <View style={[styles.galleryClip, { top: shift + fx(451) }]}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ height: fx(ROW_Y[8] + TILE_H) + fx(120) }}>
+          <Pressable onPress={openDevicePicker} style={[styles.tile, styles.cameraTile, tileBox(0, 0)]} accessibilityLabel="Open camera roll">
+            <Image source={A.camera} style={{ position: 'absolute', left: fx(55.17 + 1), top: fx(69 + 2), width: fx(22), height: fx(20) }} />
+          </Pressable>
+          {COLS.map((col, c) =>
+            col.map((src, i) => {
+              const r = c === 0 ? i + 1 : i;
+              const key = `${c}-${r}`;
+              return (
+                <Pressable key={key} onPress={() => pick(key, src)} style={[styles.tile, tileBox(c, r)]}>
+                  <Image source={src} style={StyleSheet.absoluteFill} contentFit="cover" />
+                  {selected === key && (
+                    <Image
+                      source={A.check}
+                      style={{ position: 'absolute', left: fx(199.17 - 140.37), top: fx(223 - 156.61), width: fx(24), height: fx(24) }}
+                    />
+                  )}
+                </Pressable>
+              );
+            }),
+          )}
+        </ScrollView>
       </View>
 
-      {/* Bottom 3-Column Rounded Gallery Grid */}
-      <ScrollView
-        contentContainerStyle={styles.gridWrap}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.grid}>
-          {/* Tile 1: Dark Camera Tile */}
-          <TouchableOpacity onPress={openDevicePicker} style={styles.cameraTile}>
-            <Camera size={26} color="#FFFFFF" />
-          </TouchableOpacity>
+      {/* Preview 430 × 445 */}
+      <View style={[styles.preview, { height: shift + fx(445) }]}>
+        <Image source={preview} style={StyleSheet.absoluteFill} contentFit="cover" />
+      </View>
+      <LinearGradient
+        colors={['#000000', 'rgba(0,0,0,0)']}
+        locations={[0.167, 0.942]}
+        style={{ position: 'absolute', left: fx(-12), top: fx(-5), width: fx(442), height: shift + fx(224), opacity: 0.8 }}
+        pointerEvents="none"
+      />
 
-          {gallery.map((uri) => {
-            const isSelected = uri === selectedUri;
-            return (
-              <TouchableOpacity
-                key={uri}
-                activeOpacity={0.85}
-                onPress={() => setSelectedUri(uri)}
-                style={styles.photoTile}
-              >
-                <Image source={{ uri }} style={styles.tileImg} />
-                {isSelected ? (
-                  <View style={styles.checkCircle}>
-                    <Check size={14} color="#101828" strokeWidth={3} />
-                  </View>
-                ) : null}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </ScrollView>
+      <Text style={[styles.title, { top: shift + fx(46) }]}>Create Post</Text>
+      <Pressable onPress={() => router.back()} style={{ position: 'absolute', left: fx(6), top: shift + fx(10) }} accessibilityLabel="Close">
+        <Image source={A.close} style={{ width: fx(84), height: fx(84) }} />
+      </Pressable>
+      <Pressable onPress={handleNext} style={{ position: 'absolute', left: fx(341.67), top: shift + fx(10) }} accessibilityLabel="Next">
+        <Image source={A.next} style={{ width: fx(84), height: fx(84) }} />
+      </Pressable>
 
-      {/* Floating Translucent Mode Selector Pill: POST | LIVE | STORY | GHOST NOTE | VERIFIED */}
-      <View style={styles.floatingPillWrap}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.floatingPill}
-        >
-          <View style={styles.pillIconBox}>
-            <ImageIcon size={16} color="#FFFFFF" />
-          </View>
-          {MODES.map((m) => {
-            const active = selectedMode === m;
-            return (
-              <TouchableOpacity
-                key={m}
-                onPress={() => {
-                  setSelectedMode(m);
-                  if (m === 'LIVE') router.push('/live' as never);
-                }}
-                style={styles.modeBtn}
-              >
-                <Text
-                  style={[
-                    styles.modeText,
-                    { color: active ? '#FFFFFF' : 'rgba(255,255,255,0.65)', fontWeight: active ? '800' : '600' },
-                  ]}
-                >
-                  {m}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+      {/* Magic wand tab at the bottom-right of the preview */}
+      <Pressable style={[styles.wandTab, { top: shift + fx(406) }]} accessibilityLabel="Edit image">
+        <Image source={A.wand} style={{ position: 'absolute', left: fx(12), top: fx(11), width: fx(18), height: fx(18) }} />
+      </Pressable>
+
+      {/* Mode pill: x23 y835, 384 × 60 */}
+      <View style={[styles.modePill, { top: shift + fx(835) }]}>
+        <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(217,217,217,0.2)' }]} />
+        {mode === 'POST' && <Image source={A.postIcon} style={{ position: 'absolute', left: fx(15), top: fx(20), width: fx(19.8), height: fx(19.85) }} />}
+        {MODES.map(({ m, x }) => (
+          <Pressable key={m} onPress={() => onMode(m)} hitSlop={8} style={{ position: 'absolute', left: fx(x - 23), top: fx(19) }}>
+            <Text style={mode === m ? styles.modeOn : styles.modeOff}>{m}</Text>
+          </Pressable>
+        ))}
       </View>
     </View>
   );
 }
 
+const tileBox = (c: number, r: number) => ({
+  left: fx(COL_X[c]),
+  top: fx(ROW_Y[r]),
+  width: fx(COL_W[c]),
+  height: fx(TILE_H),
+});
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000' },
-  previewWrap: {
-    width: SCREEN_W,
-    height: '48%',
-    position: 'relative',
-    borderBottomLeftRadius: 20,
-    borderBottomRightRadius: 20,
+  galleryClip: {
+    position: 'absolute',
+    left: fx(6.83),
+    width: fx(416),
+    bottom: 0,
+    borderTopLeftRadius: fx(25),
+    borderTopRightRadius: fx(25),
     overflow: 'hidden',
   },
-  previewImg: { width: '100%', height: '100%' },
-  topBar: {
+  tile: { position: 'absolute', borderRadius: fx(26), overflow: 'hidden', backgroundColor: '#D9D9D9' },
+  cameraTile: { backgroundColor: '#373737', borderWidth: 1, borderColor: '#565656' },
+  preview: {
     position: 'absolute',
-    top: 0,
     left: 0,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 8,
-  },
-  topCircleBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(0,0,0,0.38)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  topTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
-  wandBtn: {
-    position: 'absolute',
-    right: 14,
-    bottom: 14,
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gridWrap: {
-    padding: TILE_GAP,
-    paddingBottom: 90,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: TILE_GAP,
-  },
-  cameraTile: {
-    width: TILE_SIZE,
-    height: TILE_SIZE,
-    borderRadius: 16,
-    backgroundColor: '#262626',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photoTile: {
-    width: TILE_SIZE,
-    height: TILE_SIZE,
-    borderRadius: 16,
+    top: 0,
+    width: fx(430),
+    borderBottomLeftRadius: fx(19),
+    borderBottomRightRadius: fx(19),
     overflow: 'hidden',
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: '#D9D9D9',
   },
-  tileImg: { width: '100%', height: '100%' },
-  checkCircle: {
+  title: {
     position: 'absolute',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    left: fx(155),
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(20),
+    lineHeight: fx(24),
+    color: '#FFFFFF',
   },
-  floatingPillWrap: {
+  wandTab: {
     position: 'absolute',
-    bottom: 16,
-    left: 16,
-    right: 16,
+    left: fx(364),
+    width: fx(43),
+    height: fx(39),
+    borderTopLeftRadius: fx(9),
+    borderTopRightRadius: fx(9),
+    backgroundColor: 'rgba(217,217,217,0.9)',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: fx(12),
+    shadowOffset: { width: 0, height: fx(-4) },
   },
-  floatingPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: 'rgba(30, 30, 36, 0.78)',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+  modePill: {
+    position: 'absolute',
+    left: fx(23),
+    width: fx(384),
+    height: fx(60),
+    borderRadius: fx(50),
+    overflow: 'hidden',
   },
-  pillIconBox: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeBtn: { paddingVertical: 2 },
-  modeText: { fontSize: 13, letterSpacing: 0.5 },
+  modeOn: { fontFamily: infliqFonts.bold, fontSize: fx(16), lineHeight: fx(24), color: '#FFFFFF' },
+  modeOff: { fontFamily: infliqFonts.regular, fontSize: fx(14), lineHeight: fx(24), color: '#FFFFFF' },
 });

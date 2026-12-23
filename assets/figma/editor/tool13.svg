@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="61" height="61" viewBox="0 0 61 61" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Group 1000004271">
+<circle id="Ellipse 469" data-figma-bg-blur-radius="4" cx="30.5" cy="30.5" r="30.5" fill="#D9D9D9" fill-opacity="0.5"/>
+<path id="Vector" d="M30 40L41 21L19 21M30 36L22.47 23L37.53 23" fill="black"/>
+</g>
+<defs>
+<clipPath id="bgblur_0_0_24_clip_path" transform="translate(4 4)"><circle cx="30.5" cy="30.5" r="30.5"/>
+</clipPath></defs>
+</svg>

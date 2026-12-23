@@ -7,7 +7,8 @@ const config = getDefaultConfig(__dirname);
 config.resolver = {
   ...config.resolver,
   sourceExts: [...config.resolver.sourceExts, 'mjs', 'cjs', 'json'],
-  assetExts: config.resolver.assetExts.filter((ext) => ext !== 'json'), // Remove json from assets so it can be imported
+  // Remove json from assets so it can be imported; add svg so Figma SVG icons load as image files (expo-image renders them)
+  assetExts: [...config.resolver.assetExts.filter((ext) => ext !== 'json' && ext !== 'svg'), 'svg'],
   resolverMainFields: ['react-native', 'browser', 'main'],
 };
 

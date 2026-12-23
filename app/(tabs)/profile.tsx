@@ -1,333 +1,358 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  Dimensions,
-  Image,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  type ImageSourcePropType,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import {
-  Bell,
-  Bookmark,
-  ChevronDown,
-  Heart,
-  LayoutGrid,
-  Menu,
-  PlayCircle,
-  Tag,
-} from 'lucide-react-native';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useTheme } from '../../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fx, infliqFonts, useTheme } from '../../theme';
+import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
 
-const { width: SCREEN_W } = Dimensions.get('window');
-const COL_W = (SCREEN_W - 44) / 2;
+// Figma: Mobile-Light Theme / Profile (4:20824). All values are Figma px, scaled with fx().
+const A = {
+  avatar: require('../../assets/figma/profile/avatar.png'),
+  avatarRing: require('../../assets/figma/profile/avatar-ring.svg'),
+  bell: require('../../assets/figma/profile/icon-bell.svg'),
+  menu: require('../../assets/figma/profile/icon-menu.svg'),
+  redDot: require('../../assets/figma/profile/red-dot.svg'),
+  chevron: require('../../assets/figma/profile/chevron-down.svg'),
+  tabGrid: require('../../assets/figma/profile/tab-grid.svg'),
+  tabPlay: require('../../assets/figma/profile/tab-play.svg'),
+  tabSaved: require('../../assets/figma/profile/tab-saved.svg'),
+  tabLiked: require('../../assets/figma/profile/tab-liked.svg'),
+  tabTagged: require('../../assets/figma/profile/tab-tagged.svg'),
+};
 
-const LEFT_MASONRY = [
-  { id: 'm1', h: 170, uri: 'https://images.unsplash.com/photo-1541701494587-cb58502866ab?w=500&q=80' },
-  { id: 'm2', h: 175, uri: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?w=500&q=80' },
-  { id: 'm3', h: 150, uri: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=500&q=80' },
+type Tile = { src: ImageSourcePropType; mirrored?: boolean };
+
+// Masonry blocks exactly as laid out in Figma (4:20825 "Scroll").
+// Block type A: left column = 2 short tiles (190w), right column = 1 tall tile (184w).
+// Block type B: left column = 1 tall tile (184w, x+3), right column = 2 short tiles (190w).
+const BLOCKS: { type: 'A' | 'B'; tall: Tile; short: [Tile, Tile] }[] = [
+  {
+    type: 'A',
+    short: [
+      { src: require('../../assets/figma/profile/grid-01.png') },
+      { src: require('../../assets/figma/profile/grid-02.png') },
+    ],
+    tall: { src: require('../../assets/figma/profile/grid-tall-r1.png') },
+  },
+  {
+    type: 'B',
+    tall: { src: require('../../assets/figma/profile/grid-tall-l2.png'), mirrored: true },
+    short: [
+      { src: require('../../assets/figma/profile/grid-r2.png'), mirrored: true },
+      { src: require('../../assets/figma/profile/grid-r3.png'), mirrored: true },
+    ],
+  },
+  {
+    type: 'A',
+    short: [
+      { src: require('../../assets/figma/profile/grid-l4.png') },
+      { src: require('../../assets/figma/profile/grid-l5.png') },
+    ],
+    tall: { src: require('../../assets/figma/profile/grid-tall-r4.png') },
+  },
+  {
+    type: 'B',
+    tall: { src: require('../../assets/figma/profile/grid-tall-l6.png'), mirrored: true },
+    short: [
+      { src: require('../../assets/figma/profile/grid-r6.png'), mirrored: true },
+      { src: require('../../assets/figma/profile/grid-r7.png'), mirrored: true },
+    ],
+  },
 ];
 
-const RIGHT_MASONRY = [
-  { id: 'm4', h: 356, uri: 'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=600&q=80' },
-  { id: 'm5', h: 150, uri: 'https://images.unsplash.com/photo-1557672172-298e090bd0f1?w=500&q=80' },
+type ProfileTab = 'grid' | 'shorts' | 'saved' | 'liked' | 'tagged';
+
+// Icon x-centers and sizes from Figma (frame width 430).
+const TABS: { key: ProfileTab; src: number; w: number; h: number; cx: number }[] = [
+  { key: 'grid', src: A.tabGrid, w: 19.12, h: 19.12, cx: 52.5 },
+  { key: 'shorts', src: A.tabPlay, w: 19.14, h: 19.14, cx: 138.7 },
+  { key: 'saved', src: A.tabSaved, w: 15.3, h: 19.12, cx: 222.9 },
+  { key: 'liked', src: A.tabLiked, w: 18.95, h: 18.0, cx: 307.0 },
+  { key: 'tagged', src: A.tabTagged, w: 21, h: 20, cx: 392.3 },
 ];
 
-type ProfileIconTab = 'grid' | 'shorts' | 'saved' | 'liked' | 'tagged';
+// Stat columns: right edge x and width in Figma.
+const STATS = [
+  { value: '364', label: 'Following', right: 187.5, w: 53, route: '/following-list' },
+  { value: '20.5k', label: 'Followers', right: 274, w: 54 },
+  { value: '189', label: 'Posts', right: 339.67, w: 33 },
+  { value: '45', label: 'Shorts', right: 410, w: 37 },
+];
 
-// Exact match for Figma 4:20824 / 3:21113 (Profile)
+const FIGMA_TOP = 41; // y of the header buttons in the Figma frame
+
+function GridTile({ tile, w, h }: { tile: Tile; w: number; h: number }) {
+  return (
+    <View style={[styles.tile, { width: fx(w), height: fx(h) }]}>
+      <Image
+        source={tile.src}
+        style={[StyleSheet.absoluteFill, tile.mirrored && styles.mirror]}
+        contentFit="cover"
+      />
+    </View>
+  );
+}
+
 export default function ProfileScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const [activeTab, setActiveTab] = useState<ProfileIconTab>('grid');
+  const insets = useSafeAreaInsets();
+  const [activeTab, setActiveTab] = useState<ProfileTab>('grid');
+  const tabBarHeight = useTabBarHeight();
+
+  // Everything below is positioned relative to Figma y=41 (header row).
+  const topOffset = Math.max(insets.top, fx(FIGMA_TOP));
+  const y = (figmaY: number) => topOffset + fx(figmaY - FIGMA_TOP);
+
+  const textPrimary = theme.isDark ? theme.colors.textPrimary : '#000000';
+  const circleBg = theme.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)';
+  const activeTabCx = TABS.find((t) => t.key === activeTab)?.cx ?? 52.5;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]} edges={['top']}>
+    <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
       <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
 
-      {/* Exact Figma Header: Bell Circle (left) | John Doe ⌄ (center) | Hamburger Menu Circle (right) */}
-      <View style={styles.header}>
+      {/* Top fade 4:20838: #E4E4E4 (31%) → transparent (94%), opacity 0.9, spans Figma y -66…263 */}
+      {!theme.isDark && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(228,228,228,0.9)', 'rgba(228,228,228,0.9)', 'rgba(255,255,255,0)']}
+          locations={[0, y(36) / y(243), 1]}
+          style={[styles.topFade, { height: y(243) }]}
+        />
+      )}
+
+      {/* Header row: bell (left) · John Doe ⌄ (center) · menu (right) */}
+      <View style={[styles.header, { top: topOffset }]}>
         <TouchableOpacity
+          accessibilityLabel="Notifications"
           onPress={() => router.push('/notifications' as never)}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
+          style={[styles.circleBtn, { backgroundColor: circleBg }]}
         >
-          <Bell size={19} color={theme.colors.textPrimary} fill={theme.colors.textPrimary} />
-          <View style={styles.redDot} />
+          <Image
+            source={A.bell}
+            style={[styles.bellIcon, styles.mirror, theme.isDark && { tintColor: '#FFFFFF' }]}
+            contentFit="contain"
+          />
+          <Image source={A.redDot} style={styles.redDot} />
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => router.push('/login' as never)} style={styles.nameDrop}>
-          <Text style={[styles.headerName, { color: theme.colors.textPrimary }]}>John Doe</Text>
-          <ChevronDown size={18} color={theme.colors.textPrimary} />
+        <TouchableOpacity style={styles.nameDrop} activeOpacity={0.7}>
+          <Text style={[styles.headerName, { color: textPrimary }]}>John Doe</Text>
+          <Image
+            source={A.chevron}
+            style={[styles.chevron, theme.isDark && { tintColor: '#FFFFFF' }]}
+            contentFit="contain"
+          />
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityLabel="Settings"
           onPress={() => router.push('/account-settings' as never)}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
+          style={[styles.circleBtn, { backgroundColor: circleBg }]}
         >
-          <Menu size={20} color={theme.colors.textPrimary} />
+          <Image
+            source={A.menu}
+            style={[styles.menuIcon, theme.isDark && { tintColor: '#FFFFFF' }]}
+            contentFit="contain"
+          />
         </TouchableOpacity>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
-        {/* Avatar with Lime-Purple Gradient Ring + 4 Inline Stats */}
-        <View style={styles.profileTop}>
-          <LinearGradient
-            colors={['#B4F000', '#5F03FF']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.avatarRing}
-          >
-            <View style={[styles.avatarGap, { backgroundColor: theme.colors.surfaceDefault }]}>
-              <Image
-                source={{ uri: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=240&q=80' }}
-                style={styles.avatarImg}
-              />
-            </View>
-          </LinearGradient>
+      {/* Avatar 4:20872: 69px photo at (30,120) inside 75px gradient ring at (27,117) */}
+      <View style={[styles.avatarBox, { top: y(117) }]}>
+        <Image source={A.avatar} style={styles.avatarImg} contentFit="cover" />
+        <Image source={A.avatarRing} style={styles.avatarRing} />
+      </View>
 
-          <View style={styles.statsRow}>
-            <TouchableOpacity onPress={() => router.push('/following-list' as never)} style={styles.statCol}>
-              <Text style={[styles.statNum, { color: theme.colors.textPrimary }]}>364</Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>Following</Text>
-            </TouchableOpacity>
-            <View style={styles.statCol}>
-              <Text style={[styles.statNum, { color: theme.colors.textPrimary }]}>20.5k</Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>Followers</Text>
-            </View>
-            <View style={styles.statCol}>
-              <Text style={[styles.statNum, { color: theme.colors.textPrimary }]}>189</Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>Posts</Text>
-            </View>
-            <View style={styles.statCol}>
-              <Text style={[styles.statNum, { color: theme.colors.textPrimary }]}>45</Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>Shorts</Text>
-            </View>
-          </View>
-        </View>
+      {/* Stats: number DM Sans Bold 20, label DM Sans Medium 12 #939393, right-aligned */}
+      {STATS.map((s) => (
+        <TouchableOpacity
+          key={s.label}
+          disabled={!s.route}
+          onPress={() => s.route && router.push(s.route as never)}
+          style={[styles.statCol, { top: y(134), left: fx(s.right - s.w - 20), width: fx(s.w + 20) }]}
+        >
+          <Text style={[styles.statNum, { color: textPrimary }]}>{s.value}</Text>
+          <Text style={styles.statLabel}>{s.label}</Text>
+        </TouchableOpacity>
+      ))}
 
-        {/* Bio Block */}
-        <View style={styles.bioBlock}>
-          <Text style={[styles.bioTitle, { color: theme.colors.textPrimary }]}>
-            John Doe | Designer
-          </Text>
-          <Text style={[styles.bioText, { color: theme.colors.textSecondary }]}>
-            UI designer | Product designer | Product Manager{'\n'}
-            Available For New projects, Let's Chat
-          </Text>
-          <Text style={[styles.bioEmail, { color: theme.isDark ? '#A78BFA' : theme.colors.primary }]}>
-            Johndesign@gmail.com
-          </Text>
-        </View>
+      {/* Name + bio 4:20876–4:20880 */}
+      <View style={[styles.bioBlock, { top: y(206) }]}>
+        <Text style={[styles.bioTitle, { color: textPrimary }]}>John Doe | Designer</Text>
+        <Text style={styles.bioLine}>UI designer | Product designer| Product Manager</Text>
+        <Text style={styles.bioLine}>Avaialble For New projects, Let’s Chat</Text>
+        <Text style={[styles.bioLine, styles.bioEmail]}>Johndesign@gmail.com</Text>
+      </View>
 
-        {/* Exact Figma Action Pills: Light (Grey + Charcoal), Dark (Navy bordered + Vibrant Purple #5F03FF) */}
-        <View style={styles.btnRow}>
+      {/* Buttons 4:20884 / 4:20882: 175 × 44, radius 50, gap 35 */}
+      <View style={[styles.btnRow, { top: y(308) }]}>
+        <TouchableOpacity
+          onPress={() => router.push('/account-settings?section=personal' as never)}
+          style={[
+            styles.pill,
+            { backgroundColor: theme.isDark ? '#161B2E' : '#EFEFEF' },
+          ]}
+        >
+          <Text style={[styles.pillText, { color: textPrimary }]}>Edit Profile</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => Alert.alert('Contact', 'Johndesign@gmail.com')}
+          style={[styles.pill, { backgroundColor: theme.isDark ? '#5F03FF' : '#313131' }]}
+        >
+          <Text style={[styles.pillText, { color: '#FFFFFF' }]}>Contact</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Icon tabs at y=387, active bar 34 × 2 at y=422, divider at y=424 */}
+      <View style={[styles.tabsRow, { top: y(377) }]}>
+        {TABS.map((t) => (
           <TouchableOpacity
-            onPress={() => router.push('/account-settings?section=personal' as never)}
-            style={[
-              styles.editPill,
-              theme.isDark
-                ? { backgroundColor: '#161B2E', borderWidth: 1, borderColor: '#2D354C' }
-                : { backgroundColor: '#EFEFEF' },
-            ]}
+            key={t.key}
+            accessibilityLabel={t.key}
+            onPress={() => setActiveTab(t.key)}
+            style={[styles.tabHit, { left: fx(t.cx - 24) }]}
           >
-            <Text style={[styles.editPillText, { color: theme.colors.textPrimary }]}>
-              Edit Profile
-            </Text>
+            <Image
+              source={t.src}
+              style={{ width: fx(t.w), height: fx(t.h), marginTop: fx(10) }}
+              contentFit="contain"
+            />
           </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => Alert.alert('Contact', 'Johndesign@gmail.com')}
-            style={[
-              styles.contactPill,
-              { backgroundColor: theme.isDark ? '#5F03FF' : '#262626' },
-            ]}
-          >
-            <Text style={[styles.contactPillText, { color: '#FFFFFF' }]}>
-              Contact
-            </Text>
-          </TouchableOpacity>
-        </View>
+        ))}
+        <View style={[styles.activeBar, { left: fx(activeTabCx - 17) }]} />
+      </View>
+      <View
+        style={[
+          styles.divider,
+          { top: y(424), backgroundColor: theme.isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' },
+        ]}
+      />
 
-        {/* 5 Icon Tabs: Grid | Play | Bookmark | Heart | Tag */}
-        <View style={[styles.iconTabsRow, { borderBottomColor: theme.colors.borderSubtle }]}>
-          {(
-            [
-              { key: 'grid', Icon: LayoutGrid },
-              { key: 'shorts', Icon: PlayCircle },
-              { key: 'saved', Icon: Bookmark },
-              { key: 'liked', Icon: Heart },
-              { key: 'tagged', Icon: Tag },
-            ] as const
-          ).map(({ key, Icon }) => {
-            const active = activeTab === key;
-            return (
-              <TouchableOpacity
-                key={key}
-                onPress={() => setActiveTab(key)}
-                style={styles.iconTabBtn}
-              >
-                <Icon
-                  size={22}
-                  color={active ? '#5F03FF' : theme.colors.textSecondary}
-                  fill={active && key === 'grid' ? '#5F03FF' : 'transparent'}
-                />
-                {active ? <View style={styles.activeIndicator} /> : null}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Exact Figma 2-Column Masonry Photo Grid (borderRadius: 20) */}
-        <View style={styles.masonryRow}>
-          <View style={styles.masonryCol}>
-            {LEFT_MASONRY.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                activeOpacity={0.9}
-                onPress={() => router.push('/(tabs)/explore-screen' as never)}
-              >
-                <Image
-                  source={{ uri: item.uri }}
-                  style={[styles.masonryImg, { height: item.h }]}
-                  resizeMode="cover"
-                />
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={styles.masonryCol}>
-            {RIGHT_MASONRY.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                activeOpacity={0.9}
-                onPress={() => router.push('/(tabs)/shorts' as never)}
-              >
-                <Image
-                  source={{ uri: item.uri }}
-                  style={[styles.masonryImg, { height: item.h }]}
-                  resizeMode="cover"
-                />
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      {/* Masonry grid 4:20825: x=23, y=442, width 385, radius 18, scrolls under the tab bar */}
+      <View style={[styles.gridClip, { top: y(442), bottom: tabBarHeight - fx(34) }]}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: fx(34) }}
+        >
+          {BLOCKS.map((b, i) => (
+            <View key={i} style={[styles.block, b.type === 'B' && { paddingLeft: fx(3) }]}>
+              {b.type === 'A' ? (
+                <>
+                  <View style={styles.col}>
+                    <GridTile tile={b.short[0]} w={190} h={162} />
+                    <GridTile tile={b.short[1]} w={190} h={162} />
+                  </View>
+                  <GridTile tile={b.tall} w={184} h={332} />
+                </>
+              ) : (
+                <>
+                  <GridTile tile={b.tall} w={184} h={332} />
+                  <View style={styles.col}>
+                    <GridTile tile={b.short[0]} w={190} h={162} />
+                    <GridTile tile={b.short[1]} w={190} h={162} />
+                  </View>
+                </>
+              )}
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
+  root: { flex: 1 },
+  mirror: { transform: [{ scaleX: -1 }] },
+  topFade: { position: 'absolute', top: 0, left: 0, right: 0 },
   header: {
+    position: 'absolute',
+    left: fx(23),
+    right: fx(22),
+    height: fx(48),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 10,
   },
   circleBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: fx(48),
+    height: fx(48),
+    borderRadius: fx(24),
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
-  redDot: {
+  bellIcon: { width: fx(17.88), height: fx(21.81) },
+  redDot: { position: 'absolute', left: fx(28), top: fx(12), width: fx(5), height: fx(5) },
+  menuIcon: { width: fx(14.87), height: fx(15.9), marginTop: fx(2.6) },
+  nameDrop: { flexDirection: 'row', alignItems: 'center', gap: fx(5) },
+  headerName: { fontFamily: infliqFonts.semiBold, fontSize: fx(18) },
+  chevron: { width: fx(12), height: fx(7), marginTop: fx(2) },
+  avatarBox: { position: 'absolute', left: fx(27), width: fx(75), height: fx(75) },
+  avatarImg: {
     position: 'absolute',
-    top: 9,
-    right: 10,
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#F04438',
+    left: fx(3),
+    top: fx(3),
+    width: fx(69),
+    height: fx(69),
+    borderRadius: fx(34.5),
   },
-  nameDrop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  headerName: { fontSize: 17, fontWeight: '700' },
-  profileTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    gap: 14,
-  },
-  avatarRing: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    padding: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarGap: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    padding: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarImg: { width: 72, height: 72, borderRadius: 36 },
-  statsRow: { flex: 1, flexDirection: 'row', justifyContent: 'space-between' },
-  statCol: { alignItems: 'center' },
-  statNum: { fontSize: 17, fontWeight: '800' },
-  statLabel: { fontSize: 11, marginTop: 2 },
-  bioBlock: { paddingHorizontal: 18, paddingTop: 14, gap: 4 },
-  bioTitle: { fontSize: 16, fontWeight: '800' },
-  bioText: { fontSize: 13, lineHeight: 19 },
-  bioEmail: { fontSize: 13, fontWeight: '600', marginTop: 2 },
+  avatarRing: { position: 'absolute', left: fx(-3), top: fx(-3), width: fx(81), height: fx(81) },
+  statCol: { position: 'absolute', alignItems: 'flex-end' },
+  statNum: { fontFamily: infliqFonts.bold, fontSize: fx(20), lineHeight: fx(26) },
+  statLabel: { fontFamily: infliqFonts.medium, fontSize: fx(12), lineHeight: fx(16), color: '#939393' },
+  bioBlock: { position: 'absolute', left: fx(23), right: fx(23) },
+  bioTitle: { fontFamily: infliqFonts.semiBold, fontSize: fx(18), lineHeight: fx(23), marginBottom: fx(5) },
+  bioLine: { fontFamily: infliqFonts.medium, fontSize: fx(14), lineHeight: fx(20), color: '#7B7B7B' },
+  bioEmail: { color: '#5F03FF' },
   btnRow: {
-    flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 18,
-    paddingTop: 16,
-  },
-  editPill: {
-    flex: 1,
-    height: 46,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  editPillText: { fontSize: 14, fontWeight: '700' },
-  contactPill: {
-    flex: 1,
-    height: 46,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  contactPillText: { fontSize: 14, fontWeight: '700' },
-  iconTabsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginTop: 18,
-    borderBottomWidth: 1,
-  },
-  iconTabBtn: {
-    alignItems: 'center',
-    paddingVertical: 12,
-    width: 48,
-    position: 'relative',
-  },
-  activeIndicator: {
     position: 'absolute',
-    bottom: 0,
-    width: 32,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: '#5F03FF',
-  },
-  masonryRow: {
+    left: fx(23),
+    right: fx(22),
     flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    gap: 12,
+    gap: fx(35),
   },
-  masonryCol: { width: COL_W, gap: 12 },
-  masonryImg: { width: '100%', borderRadius: 20 },
+  pill: {
+    flex: 1,
+    height: fx(44),
+    borderRadius: fx(50),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillText: { fontFamily: infliqFonts.medium, fontSize: fx(16) },
+  tabsRow: { position: 'absolute', left: 0, right: 0, height: fx(47) },
+  tabHit: { position: 'absolute', top: 0, width: fx(48), height: fx(45), alignItems: 'center' },
+  activeBar: {
+    position: 'absolute',
+    top: fx(45),
+    width: fx(34),
+    height: fx(2),
+    backgroundColor: '#5F03FF',
+    borderTopLeftRadius: fx(20),
+    borderTopRightRadius: fx(20),
+  },
+  divider: { position: 'absolute', left: 0, right: 0, height: 1 },
+  gridClip: {
+    position: 'absolute',
+    left: fx(23),
+    width: fx(385),
+    borderTopLeftRadius: fx(18),
+    borderTopRightRadius: fx(18),
+    overflow: 'hidden',
+  },
+  block: { flexDirection: 'row', gap: fx(12), marginBottom: fx(9) },
+  col: { gap: fx(9) },
+  tile: { borderRadius: fx(23), overflow: 'hidden', backgroundColor: '#D9D9D9' },
 });

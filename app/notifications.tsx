@@ -1,148 +1,174 @@
 import React, { useState } from 'react';
-import {
-  Image,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { Check, ChevronLeft, ListFilter } from 'lucide-react-native';
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useTheme } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { authFonts, fx, infliqFonts } from '../theme';
 
-const TODAY_ITEMS = [
-  { id: 'n1', name: 'Milky', time: '1h', accepted: true, avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=120&q=80' },
-  { id: 'n2', name: 'Seth', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=120&q=80' },
-  { id: 'n3', name: 'Yame', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=120&q=80' },
-  { id: 'n4', name: 'Rosy', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&q=80' },
+/* Notifications — Figma 4:21797. Numbers are Figma px (430 × 932 frame). */
+
+const A = {
+  back: require('../assets/figma/notifications/back.svg'),
+  filter: require('../assets/figma/notifications/filter.svg'),
+  headerLine: require('../assets/figma/notifications/header-line.svg'),
+  divider: require('../assets/figma/notifications/divider.svg'),
+  on: require('../assets/figma/notifications/circle-on.svg'),
+  off: require('../assets/figma/notifications/circle-off.svg'),
+  tick: require('../assets/figma/notifications/tick.svg'),
+};
+
+type Item = { id: string; name: string; time: string; avatar: number; y: number };
+
+const ITEMS: Item[] = [
+  { id: 'n1', name: 'Milky', time: '1h', y: 191, avatar: require('../assets/figma/notifications/avatar-1.png') },
+  { id: 'n2', name: 'Seth', time: '1h', y: 276, avatar: require('../assets/figma/notifications/avatar-2.png') },
+  { id: 'n3', name: 'Yame', time: '1h', y: 361, avatar: require('../assets/figma/notifications/avatar-3.png') },
+  { id: 'n4', name: 'Rosy', time: '1h', y: 446, avatar: require('../assets/figma/notifications/avatar-4.png') },
+  { id: 'n5', name: 'Arak', time: '1h', y: 581, avatar: require('../assets/figma/notifications/avatar-5.png') },
+  { id: 'n6', name: 'Jobin', time: '1h', y: 666, avatar: require('../assets/figma/notifications/avatar-6.png') },
+  { id: 'n7', name: 'Vicky', time: '1h', y: 751, avatar: require('../assets/figma/notifications/avatar-7.png') },
+  { id: 'n8', name: 'Sima', time: '1h', y: 836, avatar: require('../assets/figma/notifications/avatar-8.png') },
 ];
 
-const YESTERDAY_ITEMS = [
-  { id: 'n5', name: 'Arak', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&q=80' },
-  { id: 'n6', name: 'Jobin', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80' },
-  { id: 'n7', name: 'Vicky', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=120&q=80' },
-  { id: 'n8', name: 'Sima', time: '1h', accepted: false, avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&q=80' },
+const DIVIDERS = [176, 263, 345, 432, 512, 572, 652, 735, 818];
+const PILLS = [
+  { label: 'Today', y: 127, textX: 180 },
+  { label: 'Yesterday', y: 525, textX: 169 },
 ];
 
-// Exact match for Figma 4:21797 / 3:22090 (Notifications)
+const HEADER_Y = 35; // top of the back button in Figma
+const LIST_TOP = 119; // header divider
+
 export default function NotificationsScreen() {
   const router = useRouter();
-  const { theme } = useTheme();
-  const [acceptedMap, setAcceptedMap] = useState<Record<string, boolean>>({ n1: true });
-
-  const toggleAccept = (id: string) => {
-    setAcceptedMap((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const renderRow = (item: { id: string; name: string; time: string; avatar: string }) => {
-    const accepted = Boolean(acceptedMap[item.id]);
-    return (
-      <View
-        key={item.id}
-        style={[styles.row, { borderBottomColor: theme.colors.borderSubtle }]}
-      >
-        <Image source={{ uri: item.avatar }} style={styles.avatar} />
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Text style={[styles.name, { color: theme.colors.textPrimary }]}>{item.name}</Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 13 }}>{item.time}</Text>
-          </View>
-          <Text style={[styles.sub, { color: theme.colors.textSecondary }]}>
-            has requested to follow you
-          </Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => toggleAccept(item.id)}
-          style={[
-            styles.checkCircle,
-            { backgroundColor: accepted ? '#5F03FF' : theme.isDark ? '#374151' : '#C4C4C4' },
-          ]}
-        >
-          <Check size={16} color="#FFFFFF" strokeWidth={2.8} />
-        </TouchableOpacity>
-      </View>
-    );
-  };
+  const insets = useSafeAreaInsets();
+  const [accepted, setAccepted] = useState<Record<string, boolean>>({ n1: true });
+  const shift = Math.max(insets.top, fx(HEADER_Y)) - fx(HEADER_Y);
+  const y = (fy: number) => shift + fx(fy);
+  const ly = (fy: number) => fx(fy - LIST_TOP); // y inside the list
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]} edges={['top']}>
-      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
+    <View style={styles.root}>
+      <StatusBar barStyle="dark-content" />
 
-      {/* Exact Figma Header */}
-      <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <ChevronLeft size={20} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Notifications</Text>
-        <TouchableOpacity
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <ListFilter size={19} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-      </View>
+      {/* Grey header fade */}
+      <LinearGradient
+        colors={['#E4E4E4', 'rgba(255,255,255,0)']}
+        locations={[0.30978, 0.93857]}
+        style={[styles.fade, { top: y(-66), height: fx(329) }]}
+      />
 
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        <View style={styles.pillWrap}>
-          <View style={[styles.datePill, { backgroundColor: theme.colors.surfaceElevated }]}>
-            <Text style={[styles.datePillText, { color: theme.colors.textPrimary }]}>Today</Text>
+      <ScrollView
+        style={{ position: 'absolute', left: 0, right: 0, top: y(LIST_TOP), bottom: 0 }}
+        contentContainerStyle={{ height: fx(893 - LIST_TOP) + insets.bottom + fx(24) }}
+        showsVerticalScrollIndicator={false}
+      >
+        {PILLS.map((p) => (
+          <View key={p.label} style={[styles.pill, { top: ly(p.y) }]}>
+            <Text style={[styles.pillText, { left: fx(p.textX - 158) }]}>{p.label}</Text>
           </View>
-        </View>
-        {TODAY_ITEMS.map(renderRow)}
+        ))}
 
-        <View style={[styles.pillWrap, { marginTop: 18 }]}>
-          <View style={[styles.datePill, { backgroundColor: theme.colors.surfaceElevated }]}>
-            <Text style={[styles.datePillText, { color: theme.colors.textPrimary }]}>Yesterday</Text>
-          </View>
-        </View>
-        {YESTERDAY_ITEMS.map(renderRow)}
+        {DIVIDERS.map((d) => (
+          <Image key={d} source={A.divider} style={[styles.divider, { top: ly(d) - 1 }]} />
+        ))}
+
+        {ITEMS.map((it) => {
+          const on = !!accepted[it.id];
+          return (
+            <View key={it.id} style={{ position: 'absolute', left: 0, right: 0, top: ly(it.y), height: fx(57) }}>
+              <Image source={it.avatar} style={styles.avatar} contentFit="cover" />
+              <Text style={[styles.name, { top: fx(1) }]}>{it.name}</Text>
+              <Text style={[styles.time, { top: fx(1) }]}>{it.time}</Text>
+              <Text style={[styles.desc, { top: fx(25) }]} numberOfLines={1}>
+                has requested to follow you
+              </Text>
+              <Pressable
+                onPress={() => setAccepted((m) => ({ ...m, [it.id]: !m[it.id] }))}
+                hitSlop={8}
+                accessibilityLabel={on ? `Undo accept ${it.name}` : `Accept ${it.name}`}
+                style={styles.check}
+              >
+                <Image source={on ? A.on : A.off} style={{ width: fx(36), height: fx(36) }} />
+                <Image source={A.tick} style={styles.tick} />
+              </Pressable>
+            </View>
+          );
+        })}
       </ScrollView>
-    </SafeAreaView>
+
+      {/* Header */}
+      <Text style={[styles.title, { top: y(47) }]}>Notifications</Text>
+      <Pressable onPress={() => router.back()} style={{ position: 'absolute', left: fx(24), top: y(35) }} accessibilityLabel="Back">
+        <Image source={A.back} style={{ width: fx(48), height: fx(48) }} />
+      </Pressable>
+      <Pressable style={{ position: 'absolute', left: fx(341.67), top: y(17) }} accessibilityLabel="Filter">
+        <Image source={A.filter} style={{ width: fx(84), height: fx(84) }} />
+      </Pressable>
+      <Image source={A.headerLine} style={{ position: 'absolute', left: 0, top: y(LIST_TOP) - 1, width: fx(430), height: 1 }} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+  root: { flex: 1, backgroundColor: '#FFFFFF' },
+  fade: {
+    position: 'absolute',
+    left: fx(-17),
+    width: fx(462),
+    opacity: 0.9,
   },
-  circleBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
+  title: {
+    position: 'absolute',
+    left: 0,
+    width: fx(424),
+    textAlign: 'center',
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(20),
+    lineHeight: fx(24),
+    color: '#000000',
   },
-  title: { fontSize: 18, fontWeight: '700' },
-  body: { paddingHorizontal: 18, paddingBottom: 32 },
-  pillWrap: { alignItems: 'center', paddingVertical: 14 },
-  datePill: { paddingHorizontal: 18, paddingVertical: 7, borderRadius: 999 },
-  datePillText: { fontSize: 13, fontWeight: '600' },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
+  pill: {
+    position: 'absolute',
+    left: fx(158),
+    width: fx(83),
+    height: fx(34),
+    borderRadius: fx(30),
+    backgroundColor: '#EFEFEF',
   },
-  avatar: { width: 48, height: 48, borderRadius: 24 },
-  name: { fontSize: 15, fontWeight: '700' },
-  sub: { fontSize: 13, marginTop: 2 },
-  checkCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
+  pillText: { position: 'absolute', top: fx(8), fontFamily: authFonts.regular, fontSize: fx(15), color: '#000000' },
+  divider: { position: 'absolute', left: fx(23), width: fx(384), height: 1 },
+  avatar: { position: 'absolute', left: fx(24), top: 0, width: fx(57), height: fx(57), borderRadius: fx(28.5) },
+  name: {
+    position: 'absolute',
+    left: fx(100),
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(18),
+    lineHeight: fx(24),
+    color: '#000000',
   },
+  time: {
+    position: 'absolute',
+    left: fx(167),
+    width: fx(40),
+    textAlign: 'center',
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(17),
+    lineHeight: fx(24),
+    color: '#000000',
+    opacity: 0.3,
+  },
+  desc: {
+    position: 'absolute',
+    left: fx(100),
+    width: fx(307),
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(17),
+    lineHeight: fx(24),
+    color: '#000000',
+    opacity: 0.6,
+  },
+  check: { position: 'absolute', left: fx(371), top: fx(13), width: fx(36), height: fx(36) },
+  tick: { position: 'absolute', left: fx(8), top: fx(7), width: fx(19), height: fx(19) },
 });

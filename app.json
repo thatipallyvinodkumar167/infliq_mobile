@@ -4,7 +4,7 @@
     "slug": "infliq",
     "version": "1.0.0",
     "orientation": "default",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/brand/icon.png",
     "scheme": "infliq",
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
@@ -25,8 +25,9 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/icon.png",
-        "backgroundColor": "#ffffff"
+        "foregroundImage": "./assets/brand/adaptive-foreground.png",
+        "backgroundImage": "./assets/brand/adaptive-background.png",
+        "backgroundColor": "#13197D"
       },
       "package": "com.infliq.app",
       "permissions": [
@@ -71,7 +72,8 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/icon.png",
+          "image": "./assets/brand/splash-logo.png",
+          "imageWidth": 96,
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
         }

@@ -1,198 +1,216 @@
 import React, { useMemo, useState } from 'react';
-import {
-  FlatList,
-  Image,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { ChevronLeft, ListFilter, MoreVertical, Search } from 'lucide-react-native';
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useTheme } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { authFonts, fx, infliqFonts } from '../theme';
 
-const ACTIVE_USERS = [
-  { id: 'u1', name: 'Liam', avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=140&q=80' },
-  { id: 'u2', name: 'Ava', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=140&q=80' },
-  { id: 'u3', name: 'Noah', avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=140&q=80' },
-  { id: 'u4', name: 'Satva', avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=140&q=80' },
-  { id: 'u5', name: 'Mason', avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=140&q=80' },
-];
+/* Messages — Figma 4:23715 ("Chat"). Numbers are Figma px (430 × 932 frame). */
+
+const A = {
+  back: require('../assets/figma/chat/back.svg'),
+  more: require('../assets/figma/chat/more.svg'),
+  search: require('../assets/figma/chat/search.svg'),
+  filter: require('../assets/figma/chat/filter.svg'),
+  dotRow: require('../assets/figma/chat/dot-row.svg'),
+  dotStory: require('../assets/figma/chat/dot-story.svg'),
+};
+
+const STORIES = [
+  ['Liam', require('../assets/figma/chat/story-1.png')],
+  ['Ava', require('../assets/figma/chat/story-2.png')],
+  ['Noah', require('../assets/figma/chat/story-3.png')],
+  ['Satya', require('../assets/figma/chat/story-4.png')],
+  ['Mason', require('../assets/figma/chat/story-5.png')],
+  ['Isabella', require('../assets/figma/chat/story-6.png')],
+  ['Ethan', require('../assets/figma/chat/story-7.png')],
+  ['Mia', require('../assets/figma/chat/story-8.png')],
+  ['Lucas', require('../assets/figma/chat/story-9.png')],
+  ['Olivia', require('../assets/figma/chat/story-10.png')],
+  ['James', require('../assets/figma/chat/story-11.png')],
+  ['Charle', require('../assets/figma/chat/story-12.png')],
+  ['Benjamin', require('../assets/figma/chat/story-13.png')],
+] as const;
+
+const PREVIEW = 'Check out my portfolio at https://www.';
 
 const CHATS = [
-  { id: 'c1', name: 'Max', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=140&q=80' },
-  { id: 'c2', name: 'Liam', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=140&q=80' },
-  { id: 'c3', name: 'Ethan', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=140&q=80' },
-  { id: 'c4', name: 'Noah', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=140&q=80' },
-  { id: 'c5', name: 'Aiden', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=140&q=80' },
-  { id: 'c6', name: 'Lucas', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=140&q=80' },
-  { id: 'c7', name: 'Mason', preview: 'Check out my portfolio at https://www.', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=140&q=80' },
-];
+  ['c1', 'Max', require('../assets/figma/chat/row-max.png')],
+  ['c2', 'Liam', require('../assets/figma/chat/row-liam.png')],
+  ['c3', 'Ethan', require('../assets/figma/chat/row-ethan.png')],
+  ['c4', 'Noah', require('../assets/figma/chat/row-noah.png')],
+  ['c5', 'Aiden', require('../assets/figma/chat/row-aiden.png')],
+  ['c6', 'Lucas', require('../assets/figma/chat/row-lucas.png')],
+  ['c7', 'Mason', require('../assets/figma/chat/row-mason.png')],
+  ['c8', 'Logan', require('../assets/figma/chat/row-logan.png')],
+  ['c9', 'James', require('../assets/figma/chat/row-james.png')],
+  ['c10', 'Jackson', require('../assets/figma/chat/row-jackson.png')],
+  ['c11', 'Henry', require('../assets/figma/chat/row-henry.png')],
+  ['c12', 'Sebastian', require('../assets/figma/chat/row-sebastian.png')],
+].map(([id, name, avatar]) => ({ id: id as string, name: name as string, avatar: avatar as number }));
 
-// Exact match for Figma 4:23715 (Chat / Messages)
+const HEADER_Y = 35;
+const LIST_TOP = 310;
+
 export default function ChatInboxScreen() {
   const router = useRouter();
-  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
+  const shift = Math.max(insets.top, fx(HEADER_Y)) - fx(HEADER_Y);
+  const y = (fy: number) => shift + fx(fy);
 
   const filtered = useMemo(() => {
-    if (!query.trim()) return CHATS;
-    const q = query.toLowerCase();
-    return CHATS.filter((c) => c.name.toLowerCase().includes(q) || c.preview.toLowerCase().includes(q));
+    const q = query.trim().toLowerCase();
+    return q ? CHATS.filter((c) => c.name.toLowerCase().includes(q) || PREVIEW.toLowerCase().includes(q)) : CHATS;
   }, [query]);
 
-  const openRoom = (id: string, name: string) => {
+  const openRoom = (id: string, name: string) =>
     router.push(`/chat/${id}?name=${encodeURIComponent(name)}&username=${name.toLowerCase()}&online=1` as never);
-  };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]} edges={['top']}>
-      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
+    <View style={styles.root}>
+      <StatusBar barStyle="dark-content" />
 
-      {/* Header: Back circle | Messages | ⋮ circle */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <ChevronLeft size={20} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Messages</Text>
-        <TouchableOpacity
-          onPress={() => router.push('/calls' as never)}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <MoreVertical size={19} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-      </View>
+      <LinearGradient
+        colors={['#E4E4E4', 'rgba(255,255,255,0)']}
+        locations={[0.30978, 0.93857]}
+        style={[styles.fade, { top: y(-107), height: fx(370) }]}
+      />
 
-      {/* Rounded Search Input with Filter Icon */}
-      <View style={styles.searchWrap}>
-        <View
-          style={[
-            styles.searchBox,
-            {
-              backgroundColor: theme.colors.surfaceCard,
-              borderColor: theme.colors.borderDefault,
-            },
-          ]}
-        >
-          <Search size={19} color={theme.colors.textSecondary} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search"
-            placeholderTextColor={theme.colors.textSecondary}
-            style={[styles.searchInput, { color: theme.colors.textPrimary }]}
-          />
-          <ListFilter size={19} color={theme.colors.textPrimary} />
+      {/* Header */}
+      <Text style={[styles.title, { top: y(47) }]}>Messages</Text>
+      <Pressable onPress={() => router.back()} style={{ position: 'absolute', left: fx(24), top: y(35) }} accessibilityLabel="Back">
+        <Image source={A.back} style={{ width: fx(48), height: fx(48) }} />
+      </Pressable>
+      <Pressable
+        onPress={() => router.push('/calls' as never)}
+        style={{ position: 'absolute', left: fx(359.67), top: y(35) }}
+        accessibilityLabel="More"
+      >
+        <Image source={A.more} style={{ width: fx(48), height: fx(48) }} />
+      </Pressable>
+
+      {/* Search input: x23 y112, 384 × 55 */}
+      <View style={[styles.input, { top: y(112) }]}>
+        <Image source={A.search} style={{ width: fx(24), height: fx(24) }} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search"
+          placeholderTextColor="#667085"
+          style={styles.inputText}
+        />
+        <View style={{ width: fx(24), height: fx(24) }}>
+          <Image source={A.filter} style={{ position: 'absolute', left: fx(3), top: fx(6), width: fx(18), height: fx(11) }} />
         </View>
       </View>
 
-      {/* Active Online Avatars Strip */}
-      <View style={styles.activeStrip}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activeRow}>
-          {ACTIVE_USERS.map((u) => (
-            <TouchableOpacity key={u.id} onPress={() => openRoom(u.id, u.name)} style={styles.activeItem}>
-              <View style={styles.avatarWrap}>
-                <Image source={{ uri: u.avatar }} style={styles.activeAvatar} />
-                <View style={[styles.greenDot, { borderColor: theme.colors.surfaceDefault }]} />
-              </View>
-              <Text style={[styles.activeName, { color: theme.colors.textPrimary }]}>{u.name}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
+      {/* Active people: x23 y196 */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ position: 'absolute', left: fx(23), right: 0, top: y(196), height: fx(75) }}
+        contentContainerStyle={{ width: fx(82 * STORIES.length) }}
+      >
+        {STORIES.map(([name, avatar], i) => (
+          <Pressable key={name} onPress={() => openRoom(`s${i}`, name)} style={{ position: 'absolute', left: fx(82 * i), top: 0, width: fx(57), height: fx(75) }}>
+            <Image source={avatar} style={[styles.storyAvatar]} contentFit="cover" />
+            <Image source={A.dotStory} style={{ position: 'absolute', left: fx(41), top: fx(36), width: fx(16), height: fx(16) }} />
+            <Text style={styles.storyName} numberOfLines={1}>{name}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
-      {/* Messages List */}
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 32 }}
-        renderItem={({ item }) => (
-          <TouchableOpacity onPress={() => openRoom(item.id, item.name)} style={styles.chatRow}>
-            <View style={styles.avatarWrap}>
-              <Image source={{ uri: item.avatar }} style={styles.chatAvatar} />
-              <View style={[styles.greenDotSmall, { borderColor: theme.colors.surfaceDefault }]} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.chatName, { color: theme.colors.textPrimary }]}>{item.name}</Text>
-              <Text style={[styles.chatPreview, { color: theme.colors.textSecondary }]} numberOfLines={1}>
-                {item.preview}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        )}
-      />
-    </SafeAreaView>
+      {/* Conversations: x24 y310 */}
+      <ScrollView
+        style={{ position: 'absolute', left: fx(24), width: fx(383), top: y(LIST_TOP), bottom: 0 }}
+        contentContainerStyle={{ height: fx(75 * filtered.length) + insets.bottom + fx(24) }}
+        showsVerticalScrollIndicator={false}
+      >
+        {filtered.map((c, i) => (
+          <Pressable key={c.id} onPress={() => openRoom(c.id, c.name)} style={{ position: 'absolute', left: 0, right: 0, top: fx(75 * i), height: fx(55) }}>
+            <Image source={c.avatar} style={styles.rowAvatar} contentFit="cover" />
+            <Image source={A.dotRow} style={{ position: 'absolute', left: fx(40.81), top: fx(39.03), width: fx(14.19), height: fx(14.19) }} />
+            <Text style={styles.rowName}>{c.name}</Text>
+            <Text style={styles.rowPreview} numberOfLines={1}>{PREVIEW}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+  root: { flex: 1, backgroundColor: '#FFFFFF' },
+  fade: { position: 'absolute', left: 0, width: fx(430), opacity: 0.9 },
+  title: {
+    position: 'absolute',
+    left: 0,
+    width: fx(425),
+    textAlign: 'center',
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(20),
+    lineHeight: fx(24),
+    color: '#000000',
   },
-  circleBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: { fontSize: 18, fontWeight: '700' },
-  searchWrap: { paddingHorizontal: 18, paddingTop: 6 },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    height: 50,
-    borderRadius: 16,
+  input: {
+    position: 'absolute',
+    left: fx(23),
+    width: fx(384),
+    height: fx(55),
+    borderRadius: fx(15),
     borderWidth: 1,
-    paddingHorizontal: 14,
-  },
-  searchInput: { flex: 1, fontSize: 15 },
-  activeStrip: { paddingTop: 18, paddingBottom: 8 },
-  activeRow: { paddingHorizontal: 18, gap: 18 },
-  activeItem: { alignItems: 'center', gap: 6 },
-  avatarWrap: { position: 'relative' },
-  activeAvatar: { width: 58, height: 58, borderRadius: 29 },
-  greenDot: {
-    position: 'absolute',
-    right: 0,
-    bottom: 0,
-    width: 15,
-    height: 15,
-    borderRadius: 8,
-    backgroundColor: '#22C55E',
-    borderWidth: 2,
-  },
-  greenDotSmall: {
-    position: 'absolute',
-    right: 0,
-    bottom: 0,
-    width: 13,
-    height: 13,
-    borderRadius: 7,
-    backgroundColor: '#22C55E',
-    borderWidth: 2,
-  },
-  activeName: { fontSize: 13, fontWeight: '500' },
-  chatRow: {
+    borderColor: '#D0D5DD',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: fx(14),
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    paddingVertical: 12,
+    gap: fx(8),
+    shadowColor: '#101828',
+    shadowOpacity: 0.05,
+    shadowRadius: fx(2),
+    shadowOffset: { width: 0, height: fx(1) },
+    elevation: 1,
   },
-  chatAvatar: { width: 52, height: 52, borderRadius: 26 },
-  chatName: { fontSize: 15, fontWeight: '700' },
-  chatPreview: { fontSize: 13, marginTop: 2 },
+  inputText: {
+    flex: 1,
+    padding: 0,
+    fontFamily: authFonts.regular,
+    fontSize: fx(16),
+    lineHeight: fx(24),
+    color: '#101828',
+  },
+  storyAvatar: { position: 'absolute', left: fx(1), top: 0, width: fx(55), height: fx(55), borderRadius: fx(27.5) },
+  storyName: {
+    position: 'absolute',
+    left: 0,
+    width: fx(57),
+    top: fx(54.5),
+    textAlign: 'center',
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(14),
+    lineHeight: fx(24),
+    color: '#000000',
+  },
+  rowAvatar: { position: 'absolute', left: 0, top: 0, width: fx(55), height: fx(55), borderRadius: fx(27.5) },
+  rowName: {
+    position: 'absolute',
+    left: fx(73),
+    top: fx(3.5),
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(14),
+    lineHeight: fx(24),
+    color: '#000000',
+  },
+  rowPreview: {
+    position: 'absolute',
+    left: fx(73),
+    top: fx(24),
+    width: fx(310),
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(14),
+    lineHeight: fx(24),
+    color: '#595959',
+  },
 });

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   Modal,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,6 +10,8 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import FigmaVideoCall from '../components/FigmaVideoCall';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 
 interface CallRecord {
@@ -186,70 +187,18 @@ export default function CallsScreen() {
       />
 
       {/* Active Call Fullscreen Modal */}
-      <Modal visible={Boolean(activeCall)} animationType="fade" transparent={false}>
-        <LinearGradient colors={theme.colors.brandGradient} style={styles.callModal}>
-          <SafeAreaView style={styles.callInner}>
-            <View style={styles.callTop}>
-              <View style={styles.encryptedBadge}>
-                <Ionicons name="lock-closed" size={12} color="#EAFF00" />
-                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '600' }}>
-                  End-to-End Encrypted {activeCall?.type === 'video' ? 'Video' : 'Voice'} Call
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.callCenter}>
-              <View style={styles.callAvatarRing}>
-                <View style={styles.callAvatar}>
-                  <Text style={styles.callInitial}>
-                    {(activeCall?.peer || 'I').charAt(0).toUpperCase()}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.callPeer}>{activeCall?.peer}</Text>
-              <Text style={styles.callStatus}>
-                {seconds < 2 ? 'Connecting...' : formatTimer(seconds)}
-              </Text>
-              {activeCall?.type === 'video' && videoOn ? (
-                <View style={styles.videoPreviewPill}>
-                  <Ionicons name="videocam" size={14} color="#EAFF00" />
-                  <Text style={{ color: '#FFFFFF', fontSize: 12 }}>HD Camera Active</Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.callControls}>
-              <TouchableOpacity
-                onPress={() => setMuted((v) => !v)}
-                style={[styles.ctrlBtn, muted && { backgroundColor: '#FFFFFF' }]}
-              >
-                <Ionicons name={muted ? 'mic-off' : 'mic'} size={24} color={muted ? '#101828' : '#FFFFFF'} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setVideoOn((v) => !v)}
-                style={[styles.ctrlBtn, !videoOn && { backgroundColor: '#FFFFFF' }]}
-              >
-                <Ionicons
-                  name={videoOn ? 'videocam' : 'videocam-off'}
-                  size={24}
-                  color={!videoOn ? '#101828' : '#FFFFFF'}
-                />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setSpeaker((v) => !v)}
-                style={[styles.ctrlBtn, speaker && { backgroundColor: 'rgba(255,255,255,0.32)' }]}
-              >
-                <Ionicons name={speaker ? 'volume-high' : 'volume-low'} size={24} color="#FFFFFF" />
-              </TouchableOpacity>
-
-              <TouchableOpacity onPress={endCall} style={styles.endBtn}>
-                <Ionicons name="call" size={26} color="#FFFFFF" style={{ transform: [{ rotate: '135deg' }] }} />
-              </TouchableOpacity>
-            </View>
-          </SafeAreaView>
-        </LinearGradient>
+      <Modal visible={Boolean(activeCall)} animationType="fade" transparent={false} statusBarTranslucent navigationBarTranslucent>
+        {activeCall ? (
+          <FigmaVideoCall
+            peer={activeCall.peer}
+            type={activeCall.type}
+            timer={formatTimer(seconds)}
+            muted={muted}
+            onToggleMute={() => setMuted((m) => !m)}
+            onEnd={endCall}
+            onBack={endCall}
+          />
+        ) : null}
       </Modal>
     </SafeAreaView>
   );

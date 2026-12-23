@@ -16,7 +16,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { authApi, ApiError } from '../services/api';
-import { infliqFonts, useTheme } from '../theme';
+import { authFonts, useTheme } from '../theme';
 
 const bgPhoto = require('../assets/figma/login/bg-photo.png');
 const logoRing = require('../assets/figma/login/logo-ring.svg');
@@ -197,6 +197,22 @@ export default function LoginScreen() {
                   <Text style={styles.loginBtnText}>Login</Text>
                 )}
               </TouchableOpacity>
+
+              {/* Not in Figma: kept at the product owner's request */}
+              <TouchableOpacity
+                onPress={() =>
+                  router.push({
+                    pathname: '/otp/ForgotPasswordScreen',
+                    params: identifier.trim() ? { identifier: identifier.trim() } : {},
+                  } as never)
+                }
+                style={styles.forgotBtn}
+                hitSlop={8}
+              >
+                <Text style={[styles.forgotText, theme.isDark && { color: theme.colors.textSecondary }]}>
+                  Forgot Password?
+                </Text>
+              </TouchableOpacity>
             </View>
 
             {/* Create a New Account: 16px Regular black, underlined */}
@@ -294,10 +310,10 @@ const styles = StyleSheet.create({
     textShadowRadius: 4,
   },
   headlineMedium: {
-    fontFamily: infliqFonts.medium,
+    fontFamily: authFonts.medium,
   },
   headlineBold: {
-    fontFamily: infliqFonts.bold,
+    fontFamily: authFonts.bold,
   },
   card: {
     width: '100%',
@@ -348,14 +364,14 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     height: 53,
-    fontFamily: infliqFonts.regular,
+    fontFamily: authFonts.regular,
     fontSize: 16,
     lineHeight: 24,
     color: '#101828',
     paddingVertical: 0,
   },
   errorText: {
-    fontFamily: infliqFonts.medium,
+    fontFamily: authFonts.medium,
     fontSize: 13,
     color: '#F04438',
     textAlign: 'center',
@@ -369,17 +385,26 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   loginBtnText: {
-    fontFamily: infliqFonts.medium,
+    fontFamily: authFonts.medium,
     fontSize: 16,
     color: '#FFFFFF',
   },
+  forgotBtn: {
+    alignSelf: 'flex-end',
+  },
+  forgotText: {
+    fontFamily: authFonts.medium,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#667085',
+  },
   createAccountBtn: {
     alignSelf: 'center',
-    marginTop: 42,
+    marginTop: 16,
     paddingVertical: 4,
   },
   createAccountText: {
-    fontFamily: infliqFonts.regular,
+    fontFamily: authFonts.regular,
     fontSize: 16,
     lineHeight: 24,
     color: '#000000',

@@ -1,505 +1,393 @@
 import React, { useState } from 'react';
 import {
-  Dimensions,
-  FlatList,
-  Image,
-  Modal,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
+  type ImageSourcePropType,
 } from 'react-native';
-import {
-  BadgeCheck,
-  CornerUpLeft,
-  Forward,
-  Heart,
-  MessageCircle,
-  MessageSquare,
-  MoreVertical,
-  Plus,
-  Repeat2,
-  Search,
-  Send,
-} from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useTheme } from '../../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fx, infliqFonts, useTheme } from '../../theme';
 
-const { width: SCREEN_W } = Dimensions.get('window');
+// Figma: Mobile-Light Theme / "Feed - Option2" (4:19899). Values are Figma px, scaled with fx().
+const F = {
+  chatBtn: require('../../assets/figma/home/chat-btn.svg'),
+  searchBtn: require('../../assets/figma/home/search-btn.svg'),
+  logo: require('../../assets/figma/home/logo-hashtags.svg'),
+  postAvatar: require('../../assets/figma/feed/post-avatar.png'),
+  postDots: require('../../assets/figma/feed/post-dots.svg'),
+  verified: require('../../assets/figma/feed/verified.svg'),
+  verifiedCheck: require('../../assets/figma/feed/verified-check.svg'),
+  plus: require('../../assets/figma/feed/plus.svg'),
+  like: require('../../assets/figma/feed/like.svg'),
+  comment: require('../../assets/figma/feed/comment.svg'),
+  repost: require('../../assets/figma/feed/repost.svg'),
+  share: require('../../assets/figma/feed/share.svg'),
+  vline: require('../../assets/figma/feed/vline.svg'),
+  dots: require('../../assets/figma/feed/dots.svg'),
+  suggPlus: require('../../assets/figma/feed/sugg-plus.svg'),
+  storyAddPhoto: require('../../assets/figma/feed/story-add-photo.png'),
+  storyAddIcon: require('../../assets/figma/feed/story-add-icon.svg'),
+};
 
-const STORIES = [
-  { id: 's1', name: 'Rizwana', img: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=360&q=80', avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=120&q=80' },
-  { id: 's2', name: 'Aarav', img: 'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=360&q=80', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80' },
-  { id: 's3', name: 'Maya', img: 'https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?w=360&q=80', avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=120&q=80' },
+const POSTS: ImageSourcePropType[] = [
+  require('../../assets/figma/feed/post-1.png'),
+  require('../../assets/figma/feed/post-2.png'),
+  require('../../assets/figma/feed/post-3.png'),
+  require('../../assets/figma/feed/post-4.png'),
+  require('../../assets/figma/feed/post-5.png'),
+  require('../../assets/figma/feed/post-6.png'),
 ];
 
-const FEED_POSTS = [
-  {
-    id: 'fp1',
-    author: 'Rizwana',
-    verified: true,
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=120&q=80',
-    image: 'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=900&q=80',
-    likes: 3100,
-    comments: 256,
-    reposts: 32,
-  },
-  {
-    id: 'fp2',
-    author: 'John Doe',
-    verified: true,
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80',
-    image: 'https://images.unsplash.com/photo-1519389950473-47ba0277781c?w=900&q=80',
-    likes: 1840,
-    comments: 112,
-    reposts: 19,
-  },
+const STORIES: { img: ImageSourcePropType; avatar: ImageSourcePropType }[] = [
+  { img: require('../../assets/figma/feed/story-1.png'), avatar: require('../../assets/figma/feed/story-1-avatar.png') },
+  { img: require('../../assets/figma/feed/story-2.png'), avatar: require('../../assets/figma/feed/story-2-avatar.png') },
+  { img: require('../../assets/figma/feed/story-3.png'), avatar: require('../../assets/figma/feed/story-3-avatar.png') },
+  { img: require('../../assets/figma/feed/story-4.png'), avatar: require('../../assets/figma/feed/story-4-avatar.png') },
+  { img: require('../../assets/figma/feed/story-5.png'), avatar: require('../../assets/figma/feed/story-5-avatar.png') },
+  { img: require('../../assets/figma/feed/story-6.png'), avatar: require('../../assets/figma/feed/story-6-avatar.png') },
+  { img: require('../../assets/figma/feed/story-7.png'), avatar: require('../../assets/figma/feed/story-7-avatar.png') },
+  { img: require('../../assets/figma/feed/story-8.png'), avatar: require('../../assets/figma/feed/story-8-avatar.png') },
 ];
 
-const INITIAL_COMMENTS = [
-  { id: 'c1', user: 'CoolCat123', time: '1h', text: 'Nice post!', likes: '3.1 K', replies: '789', avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=120&q=80' },
-  { id: 'c2', user: 'GamerGirl456', time: '1h', text: 'Great insights!', likes: '3.1 K', replies: '890', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&q=80' },
-  { id: 'c3', user: 'TechieTom', time: '1h', text: 'Interesting perspective!', likes: '3.1 K', replies: '901', avatar: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=120&q=80' },
-  { id: 'c4', user: 'NatureLover88', time: '1h', text: 'I love this!', likes: '3.1 K', replies: '234', avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=120&q=80' },
-  { id: 'c5', user: 'FoodieFan99', time: '1h', text: 'So delicious!', likes: '3.1 K', replies: '345', avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&q=80' },
-  { id: 'c6', user: 'TravelBug77', time: '1h', text: 'Amazing journey!', likes: '3.1 K', replies: '456', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&q=80' },
-  { id: 'c7', user: 'FitnessFreak22', time: '1h', text: 'Keep it up!', likes: '3.1 K', replies: '567', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80' },
+const SUGGESTIONS: { name: string; followers: string; img: ImageSourcePropType; avatar: ImageSourcePropType }[] = [
+  { name: 'Ariana', followers: '50M Follower', img: require('../../assets/figma/feed/sugg-1.png'), avatar: require('../../assets/figma/feed/sugg-1-avatar.png') },
+  { name: 'Luna', followers: '45M Followers', img: require('../../assets/figma/feed/sugg-2.png'), avatar: require('../../assets/figma/feed/sugg-2-avatar.png') },
+  { name: 'Maya', followers: '52M Followers', img: require('../../assets/figma/feed/sugg-3.png'), avatar: require('../../assets/figma/feed/sugg-3-avatar.png') },
+  { name: 'Zara', followers: '48M Followers', img: require('../../assets/figma/feed/sugg-4.png'), avatar: require('../../assets/figma/feed/sugg-4-avatar.png') },
+  { name: 'Nina', followers: '53M Followers', img: require('../../assets/figma/feed/sugg-5.png'), avatar: require('../../assets/figma/feed/sugg-5-avatar.png') },
+  { name: 'Cleo', followers: '47M Followers', img: require('../../assets/figma/feed/sugg-6.png'), avatar: require('../../assets/figma/feed/sugg-6-avatar.png') },
+  { name: 'Sia', followers: '49M Followers', img: require('../../assets/figma/feed/sugg-7.png'), avatar: require('../../assets/figma/feed/sugg-7-avatar.png') },
+  { name: 'Tara', followers: '51M Followers', img: require('../../assets/figma/feed/sugg-8.png'), avatar: require('../../assets/figma/feed/sugg-8-avatar.png') },
+  { name: 'Rhea', followers: '46M Followers', img: require('../../assets/figma/feed/sugg-9.png'), avatar: require('../../assets/figma/feed/sugg-9-avatar.png') },
+  { name: 'Vera', followers: '54M Followers', img: require('../../assets/figma/feed/sugg-10.png'), avatar: require('../../assets/figma/feed/sugg-10-avatar.png') },
 ];
 
-// Exact match for Figma 4:19899 (Feed - Option2) + 4:21004 (Comments Bottom Sheet)
+const VIDEOS: { src: ImageSourcePropType; w: number }[] = [
+  { src: require('../../assets/figma/feed/video-1.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-2.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-3.png'), w: 182 },
+  { src: require('../../assets/figma/feed/video-4.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-5.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-6.png'), w: 183 },
+  { src: require('../../assets/figma/feed/video-7.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-8.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-9.png'), w: 182 },
+  { src: require('../../assets/figma/feed/video-10.png'), w: 184 },
+  { src: require('../../assets/figma/feed/video-11.png'), w: 184 },
+];
+
+const FIGMA_TOP = 40;
+
+/** A feed post, 583px tall (Figma 4:19902). x values are Figma post x − 3. */
+function FeedPost({ src, onComment }: { src: ImageSourcePropType; onComment: () => void }) {
+  const [following, setFollowing] = useState(false);
+  const [liked, setLiked] = useState(false);
+  const p = (x: number, y: number, w: number, h: number) => ({
+    position: 'absolute' as const,
+    left: fx(x - 3),
+    top: fx(y),
+    width: fx(w),
+    height: fx(h),
+  });
+
+  return (
+    <View style={{ height: fx(583), width: fx(431) }}>
+      {/* Image 431 × 475 with top shade and page dots */}
+      <View style={[p(3, 57, 431, 475), { backgroundColor: '#D9D9D9' }]}>
+        <Image source={src} style={StyleSheet.absoluteFill} contentFit="cover" />
+        <LinearGradient
+          colors={['rgba(0,0,0,0.57)', 'rgba(0,0,0,0.57)', 'rgba(102,102,102,0)']}
+          locations={[0, 0.1128, 0.9459]}
+          style={{ position: 'absolute', left: 0, top: 0, right: 0, height: fx(94.33) }}
+        />
+        <Image source={F.postDots} style={{ position: 'absolute', left: fx(194.79), top: fx(453.66), width: fx(40.3), height: fx(6.74) }} />
+      </View>
+
+      {/* Author row */}
+      <Image source={F.postAvatar} style={p(25, -2, 44, 44)} />
+      <Text style={[styles.author, { position: 'absolute', left: fx(72), top: fx(12) }]}>Rizwana</Text>
+      <View style={p(131.07, 13, 13.92, 14.43)}>
+        <Image source={F.verified} style={StyleSheet.absoluteFill} />
+        <Image source={F.verifiedCheck} style={{ position: 'absolute', left: fx(3.4), top: fx(4.85), width: fx(7.13), height: fx(5.08) }} />
+      </View>
+
+      <TouchableOpacity onPress={() => setFollowing((v) => !v)} style={[p(340, 4, 73, 27), styles.followBtn]}>
+        {!following && <Image source={F.plus} style={{ position: 'absolute', left: fx(5), top: fx(3), width: fx(20), height: fx(20) }} />}
+        <Text style={[styles.followText, { position: 'absolute', left: following ? 0 : fx(25), right: following ? 0 : undefined, top: fx(5), textAlign: 'center' }]}>
+          {following ? 'Following' : 'Follow'}
+        </Text>
+      </TouchableOpacity>
+
+      {/* Action row */}
+      <TouchableOpacity onPress={() => setLiked((v) => !v)} style={p(23, 543, 29, 40)}>
+        <Image
+          source={F.like}
+          style={{ position: 'absolute', left: fx(6.17), top: fx(2.55), width: fx(16.35), height: fx(23.25), tintColor: liked ? '#5F03FF' : undefined }}
+        />
+        <Text numberOfLines={1} style={[styles.count, { position: 'absolute', left: 0, width: fx(44), top: fx(28) }]}>{liked ? '2.6 K' : '2.5 K'}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onComment} style={p(99, 545, 23, 37)}>
+        <Image source={F.comment} style={{ width: fx(23), height: fx(23) }} />
+        <Text numberOfLines={1} style={[styles.count, { position: 'absolute', left: fx(1), width: fx(30), top: fx(25) }]}>256</Text>
+      </TouchableOpacity>
+      <TouchableOpacity style={p(169, 543, 29, 40)}>
+        <Image source={F.repost} style={{ position: 'absolute', left: fx(1), width: fx(25), height: fx(25) }} />
+        <Text style={[styles.count, { position: 'absolute', left: 0, right: 0, top: fx(28), textAlign: 'center' }]}>32</Text>
+      </TouchableOpacity>
+      <TouchableOpacity style={p(245, 543, 26, 40)}>
+        <Image source={F.share} style={{ width: fx(26), height: fx(26) }} />
+        <Text style={[styles.count, { position: 'absolute', left: fx(1), width: fx(22), top: fx(28), textAlign: 'center' }]}>44</Text>
+      </TouchableOpacity>
+      {[76, 146, 222].map((x) => (
+        <View key={x} style={[p(x - 18.5, 545 + 18, 37, 1), { transform: [{ rotate: '90deg' }] }]}>
+          <Image source={F.vline} style={StyleSheet.absoluteFill} />
+        </View>
+      ))}
+      <TouchableOpacity style={[p(399, 552, 24, 24), { transform: [{ rotate: '90deg' }] }]}>
+        <Image source={F.dots} style={StyleSheet.absoluteFill} />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function SuggestionCard({ s }: { s: (typeof SUGGESTIONS)[number] }) {
+  const [following, setFollowing] = useState(false);
+  return (
+    <View style={styles.suggCard}>
+      <View style={styles.suggImageWrap}>
+        <Image source={s.img} style={StyleSheet.absoluteFill} contentFit="cover" />
+      </View>
+      <LinearGradient
+        colors={['rgba(255,255,255,0)', '#FFFFFF']}
+        locations={[0, 0.7027]}
+        style={styles.suggFade}
+      />
+      <Image source={s.avatar} style={styles.suggAvatar} />
+      <Text style={styles.suggName}>{s.name}</Text>
+      <Text style={styles.suggFollowers}>{s.followers}</Text>
+      <TouchableOpacity onPress={() => setFollowing((v) => !v)} style={styles.suggFollowBtn}>
+        {!following && <Image source={F.suggPlus} style={{ position: 'absolute', left: fx(3), top: fx(3), width: fx(14), height: fx(14) }} />}
+        <Text style={[styles.followText, { position: 'absolute', top: fx(2), left: following ? 0 : fx(19), right: following ? 0 : undefined, textAlign: 'center' }]}>
+          {following ? 'Following' : 'Follow'}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 export default function FeedScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const [followed, setFollowed] = useState<Record<string, boolean>>({});
-  const [liked, setLiked] = useState<Record<string, boolean>>({});
-  const [commentsOpen, setCommentsOpen] = useState(false);
-  const [comments, setComments] = useState(INITIAL_COMMENTS);
-  const [commentDraft, setCommentDraft] = useState('');
-
-  const addComment = () => {
-    const t = commentDraft.trim();
-    if (!t) return;
-    setComments((prev) => [
-      {
-        id: `c-${Date.now()}`,
-        user: 'JohnDoe',
-        time: 'now',
-        text: t,
-        likes: '1',
-        replies: '0',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80',
-      },
-      ...prev,
-    ]);
-    setCommentDraft('');
-  };
+  const insets = useSafeAreaInsets();
+  const shift = Math.max(insets.top, fx(FIGMA_TOP)) - fx(FIGMA_TOP);
+  const y = (fy: number) => shift + fx(fy);
+  const abs = (x: number, fy: number, w: number, h: number) => ({
+    position: 'absolute' as const,
+    left: fx(x),
+    top: y(fy),
+    width: fx(w),
+    height: fx(h),
+  });
+  const openComments = () => router.push('/comments' as never);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]} edges={['top']}>
+    <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
       <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
 
-      {/* Top Header: Left Chat Bubble + Red Dot | Center INFLIQ | Right Search */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => router.push('/chat' as never)}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <MessageCircle
-            size={19}
-            color={theme.isDark ? '#FFFFFF' : '#101828'}
-            fill={theme.isDark ? '#FFFFFF' : '#101828'}
-          />
-          <View style={styles.redDot} />
-        </TouchableOpacity>
-        <Text style={[styles.brandTitle, { color: theme.colors.textPrimary }]}>INFLIQ</Text>
-        <TouchableOpacity
-          onPress={() => router.push('/search' as never)}
-          style={[styles.circleBtn, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.12)' : '#E5E7EB' }]}
-        >
-          <Search size={19} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-      </View>
-
-      <FlatList
-        data={FEED_POSTS}
-        keyExtractor={(item) => item.id}
+      {/* Feed scroll 4:19900: starts at y=264 and runs behind the tab bar */}
+      <ScrollView
+        style={{ position: 'absolute', left: 0, right: 0, top: y(264), bottom: 0 }}
+        contentContainerStyle={{ paddingBottom: fx(120) + insets.bottom }}
         showsVerticalScrollIndicator={false}
-        ListHeaderComponent={
-          /* Exact Figma Tall Story Cards Strip */
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.storyStrip}
-          >
-            {/* Add your's Card */}
-            <TouchableOpacity
-              onPress={() => router.push('/(tabs)/create' as never)}
-              style={[
-                styles.addStoryCard,
-                {
-                  backgroundColor: theme.colors.surfaceCard,
-                  borderColor: theme.colors.borderSubtle,
-                },
-              ]}
-            >
-              <View style={styles.addAvatarWrap}>
-                <Image
-                  source={{ uri: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&q=80' }}
-                  style={styles.addAvatarImg}
-                />
-                <View style={styles.addPlusCircle}>
-                  <Plus size={14} color="#FFFFFF" strokeWidth={3} />
-                </View>
-              </View>
-              <Text style={[styles.addStoryLabel, { color: theme.colors.textPrimary }]}>Add your's</Text>
-            </TouchableOpacity>
+      >
+        <FeedPost src={POSTS[0]} onComment={openComments} />
 
-            {/* Tall Rounded Photo Story Cards */}
-            {STORIES.map((s) => (
-              <TouchableOpacity
-                key={s.id}
-                activeOpacity={0.9}
-                onPress={() => router.push('/(tabs)/shorts' as never)}
-                style={styles.storyCard}
-              >
-                <Image source={{ uri: s.img }} style={styles.storyBgImg} />
-                <View style={styles.storyMiniAvatarWrap}>
-                  <Image source={{ uri: s.avatar }} style={styles.storyMiniAvatar} />
+        {/* Suggestions 4:20166 at content y=646 */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ marginTop: fx(646 - 583), height: fx(147) }}
+          contentContainerStyle={{ paddingLeft: fx(10), paddingRight: fx(16), gap: fx(16) }}
+        >
+          {SUGGESTIONS.map((s) => (
+            <SuggestionCard key={s.name} s={s} />
+          ))}
+        </ScrollView>
+
+        <View style={{ marginTop: fx(826 - 793) }}>
+          <FeedPost src={POSTS[1]} onComment={openComments} />
+        </View>
+        <View style={{ marginTop: fx(1432 - 1409) }}>
+          <FeedPost src={POSTS[2]} onComment={openComments} />
+        </View>
+
+        {/* Video row 4:20308 at content y=2051: 253 tall, left corners rounded 25 */}
+        <View style={styles.videoClip}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: fx(18) }}>
+            {VIDEOS.map((v, i) => (
+              <TouchableOpacity key={i} activeOpacity={0.9} onPress={() => router.push('/(tabs)/shorts' as never)}>
+                <View style={[styles.videoTile, { width: fx(v.w) }]}>
+                  <Image source={v.src} style={StyleSheet.absoluteFill} contentFit="cover" />
                 </View>
               </TouchableOpacity>
             ))}
           </ScrollView>
-        }
-        renderItem={({ item }) => {
-          const isFollowing = Boolean(followed[item.id]);
-          const isLiked = Boolean(liked[item.id]);
-          return (
-            <View style={styles.postBlock}>
-              {/* Post Header: Avatar + Name + Verified + Purple "+ Follow" Pill */}
-              <View style={styles.postHeader}>
-                <View style={styles.authorLeft}>
-                  <Image source={{ uri: item.avatar }} style={styles.authorAvatar} />
-                  <Text style={[styles.authorName, { color: theme.colors.textPrimary }]}>
-                    {item.author}
-                  </Text>
-                  {item.verified ? (
-                    <BadgeCheck size={16} color="#FFFFFF" fill="#5F03FF" />
-                  ) : null}
-                </View>
-                <TouchableOpacity
-                  onPress={() => setFollowed((p) => ({ ...p, [item.id]: !isFollowing }))}
-                  style={[
-                    styles.followPill,
-                    { backgroundColor: isFollowing ? theme.colors.surfaceElevated : '#5F03FF' },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: isFollowing ? theme.colors.textPrimary : '#FFFFFF',
-                      fontSize: 13,
-                      fontWeight: '700',
-                    }}
-                  >
-                    {isFollowing ? 'Following' : '+ Follow'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+        </View>
 
-              {/* Full-bleed Edge-to-Edge Media + Carousel Dots */}
-              <View style={styles.mediaWrap}>
-                <Image source={{ uri: item.image }} style={styles.mediaImg} resizeMode="cover" />
-                <View style={styles.dotsRow}>
-                  {[0, 1, 2, 3].map((d) => (
-                    <View
-                      key={d}
-                      style={[
-                        styles.dot,
-                        { backgroundColor: d === 0 ? '#FFFFFF' : 'rgba(255,255,255,0.5)' },
-                      ]}
-                    />
-                  ))}
-                </View>
-              </View>
+        <View style={{ marginTop: fx(2318 - 2304) }}>
+          <FeedPost src={POSTS[3]} onComment={openComments} />
+        </View>
+        <View style={{ marginTop: fx(2924 - 2901) }}>
+          <FeedPost src={POSTS[4]} onComment={openComments} />
+        </View>
+        <View style={{ marginTop: fx(3530 - 3507) }}>
+          <FeedPost src={POSTS[5]} onComment={openComments} />
+        </View>
+      </ScrollView>
 
-              {/* Exact Figma Action Bar: Finger-Heart | Comment | Repost | Share | ⋮ */}
-              <View style={[styles.actionBar, { borderBottomColor: theme.colors.borderSubtle }]}>
-                <View style={styles.actionGroup}>
-                  <TouchableOpacity
-                    onPress={() => setLiked((p) => ({ ...p, [item.id]: !isLiked }))}
-                    style={[styles.actionCell, { borderRightColor: theme.colors.borderSubtle }]}
-                  >
-                    <Heart
-                      size={22}
-                      color={isLiked ? '#5F03FF' : theme.colors.textPrimary}
-                      fill={isLiked ? '#5F03FF' : 'transparent'}
-                    />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setCommentsOpen(true)}
-                    style={[styles.actionCell, { borderRightColor: theme.colors.borderSubtle }]}
-                  >
-                    <MessageSquare size={21} color={theme.colors.textPrimary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.actionCell, { borderRightColor: theme.colors.borderSubtle }]}
-                  >
-                    <Repeat2 size={22} color={theme.colors.textPrimary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.actionCell}>
-                    <Forward size={22} color={theme.colors.textPrimary} />
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity style={styles.moreBtn}>
-                  <MoreVertical size={20} color={theme.colors.textPrimary} />
-                </TouchableOpacity>
-              </View>
-            </View>
-          );
-        }}
+      {/* Grey top fade 4:20320: #E4E4E4 (31%) → transparent (94%), opacity 0.9, y −66…263 */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(228,228,228,0.9)', 'rgba(228,228,228,0.9)', 'rgba(255,255,255,0)']}
+        locations={[0, y(36) / y(243), 1]}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, height: y(243) }}
       />
 
-      {/* Exact Figma 4:21004 Comments Bottom Sheet */}
-      <Modal visible={commentsOpen} transparent animationType="slide" onRequestClose={() => setCommentsOpen(false)}>
-        <TouchableOpacity
-          activeOpacity={1}
-          onPress={() => setCommentsOpen(false)}
-          style={styles.sheetBackdrop}
-        />
-        <View style={[styles.sheetContainer, { backgroundColor: theme.colors.surfaceCard }]}>
-          <View style={styles.sheetHandle} />
-          <FlatList
-            data={comments}
-            keyExtractor={(c) => c.id}
-            style={{ maxHeight: 420 }}
-            contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 12, gap: 16 }}
-            renderItem={({ item }) => (
-              <View style={styles.commentRow}>
-                <Image source={{ uri: item.avatar }} style={styles.commentAvatar} />
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text style={[styles.commentUser, { color: theme.colors.textPrimary }]}>
-                      {item.user}
-                    </Text>
-                    <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>{item.time}</Text>
-                  </View>
-                  <Text style={{ color: theme.colors.textPrimary, fontSize: 14, marginTop: 2 }}>
-                    {item.text}
-                  </Text>
-                </View>
-                <View style={styles.commentRightStats}>
-                  <View style={styles.statCol}>
-                    <Text style={{ fontSize: 16 }}>🫰</Text>
-                    <Text style={[styles.statCount, { color: theme.colors.textPrimary }]}>{item.likes}</Text>
-                  </View>
-                  <View style={styles.statCol}>
-                    <CornerUpLeft size={16} color={theme.colors.textPrimary} />
-                    <Text style={[styles.statCount, { color: theme.colors.textPrimary }]}>{item.replies}</Text>
-                  </View>
-                </View>
-              </View>
-            )}
-          />
-
-          {/* Quick Emoji Strip */}
-          <View style={[styles.emojiBar, { borderTopColor: theme.colors.borderSubtle }]}>
-            {['👍', '❤️', '😊', '😄', '😠'].map((e) => (
-              <TouchableOpacity key={e} onPress={() => setCommentDraft((d) => `${d}${e}`)}>
-                <Text style={{ fontSize: 22 }}>{e}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Type Comment Composer + Purple Send Square */}
-          <View style={[styles.composerRow, { borderTopColor: theme.colors.borderSubtle }]}>
-            <Image
-              source={{ uri: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80' }}
-              style={styles.composerAvatar}
-            />
-            <TextInput
-              value={commentDraft}
-              onChangeText={setCommentDraft}
-              placeholder="Type Comment"
-              placeholderTextColor={theme.colors.textSecondary}
-              style={[styles.composerInput, { color: theme.colors.textPrimary }]}
-              onSubmitEditing={addComment}
-            />
-            <TouchableOpacity onPress={addComment} style={styles.sendSquare}>
-              <Send size={20} color="#FFFFFF" />
+      {/* Stories 4:20349: clip (22,116) 386 × 137, radius 19 */}
+      <View style={[abs(22, 116, 386, 137), { borderRadius: fx(19), overflow: 'hidden' }]}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: fx(8), paddingRight: fx(4) }}>
+          <TouchableOpacity activeOpacity={0.9} onPress={() => router.push('/(tabs)/create' as never)} style={styles.addStory}>
+            <Image source={F.storyAddPhoto} style={{ position: 'absolute', left: fx(17), top: fx(18), width: fx(61), height: fx(61) }} />
+            <Image source={F.storyAddIcon} style={{ position: 'absolute', left: fx(35), top: fx(61), width: fx(26), height: fx(26) }} />
+            <Text style={styles.addStoryText}>Add your’s</Text>
+          </TouchableOpacity>
+          {STORIES.map((s, i) => (
+            <TouchableOpacity key={i} activeOpacity={0.9} style={styles.story}>
+              <Image source={s.img} style={StyleSheet.absoluteFill} contentFit="cover" />
+              <Image source={s.avatar} style={{ position: 'absolute', left: fx(6.5), top: fx(7), width: fx(36), height: fx(36) }} />
             </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-    </SafeAreaView>
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* Header */}
+      <TouchableOpacity accessibilityLabel="Messages" onPress={() => router.push('/chat' as never)} style={abs(23, 41, 48, 48)}>
+        <Image source={F.chatBtn} style={StyleSheet.absoluteFill} />
+      </TouchableOpacity>
+      <Image source={F.logo} style={abs(174.67, 59, 81.38, 21)} contentFit="contain" />
+      <TouchableOpacity accessibilityLabel="Search" onPress={() => router.push('/search' as never)} style={abs(360, 40, 48, 48)}>
+        <Image source={F.searchBtn} style={StyleSheet.absoluteFill} />
+      </TouchableOpacity>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-  },
-  circleBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  redDot: {
-    position: 'absolute',
-    top: 9,
-    right: 9,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#F04438',
-  },
-  brandTitle: { fontSize: 22, fontWeight: '800', letterSpacing: 0.8 },
-  storyStrip: { paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
-  addStoryCard: {
-    width: 102,
-    height: 146,
-    borderRadius: 22,
+  root: { flex: 1, overflow: 'hidden' },
+  author: { fontFamily: infliqFonts.black, fontSize: fx(13), color: '#000000' },
+  followBtn: {
+    backgroundColor: '#5F03FF',
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  addAvatarWrap: { position: 'relative' },
-  addAvatarImg: { width: 64, height: 64, borderRadius: 32 },
-  addPlusCircle: {
-    position: 'absolute',
-    bottom: -6,
-    alignSelf: 'center',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#5F03FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
     borderColor: '#FFFFFF',
+    borderRadius: fx(13.5),
   },
-  addStoryLabel: { fontSize: 12, fontWeight: '600' },
-  storyCard: {
-    width: 102,
-    height: 146,
-    borderRadius: 22,
-    overflow: 'hidden',
-    position: 'relative',
+  followText: { fontFamily: infliqFonts.bold, fontSize: fx(12), color: '#FFFFFF' },
+  count: { fontFamily: infliqFonts.bold, fontSize: fx(12), color: '#000000' },
+  addStory: {
+    width: fx(99),
+    height: fx(128),
+    borderRadius: fx(25),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E4E4E4',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
   },
-  storyBgImg: { width: '100%', height: '100%' },
-  storyMiniAvatarWrap: {
+  addStoryText: {
     position: 'absolute',
-    top: 8,
-    left: 8,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 2,
+    left: fx(18),
+    top: fx(97),
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(12),
+    color: '#000000',
+  },
+  story: {
+    width: fx(99),
+    height: fx(128),
+    borderRadius: fx(25),
+    overflow: 'hidden',
+    backgroundColor: '#D9D9D9',
+  },
+  suggCard: { width: fx(99), height: fx(128) },
+  suggImageWrap: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: fx(99),
+    height: fx(128),
+    borderRadius: fx(25),
+    overflow: 'hidden',
+    backgroundColor: '#D9D9D9',
+  },
+  suggFade: {
+    position: 'absolute',
+    left: 0,
+    top: fx(28),
+    width: fx(99),
+    height: fx(100),
+    borderBottomLeftRadius: fx(25),
+    borderBottomRightRadius: fx(25),
+  },
+  suggAvatar: { position: 'absolute', left: fx(25.5), top: fx(25.5), width: fx(49), height: fx(49) },
+  suggName: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: fx(70),
+    textAlign: 'center',
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(12),
+    color: '#000000',
+  },
+  suggFollowers: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: fx(85),
+    textAlign: 'center',
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(8),
+    color: '#000000',
+    opacity: 0.6,
+  },
+  suggFollowBtn: {
+    position: 'absolute',
+    left: fx(18),
+    top: fx(98),
+    width: fx(65),
+    height: fx(22),
+    borderRadius: fx(13.5),
+    borderWidth: 1,
     borderColor: '#FFFFFF',
+    backgroundColor: '#5F03FF',
+  },
+  videoClip: {
+    marginTop: fx(2051 - 2015),
+    marginLeft: fx(1),
+    width: fx(429),
+    height: fx(253),
+    borderTopLeftRadius: fx(25),
+    borderBottomLeftRadius: fx(25),
     overflow: 'hidden',
   },
-  storyMiniAvatar: { width: '100%', height: '100%' },
-  postBlock: { marginBottom: 12 },
-  postHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  authorLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  authorAvatar: { width: 38, height: 38, borderRadius: 19 },
-  authorName: { fontSize: 15, fontWeight: '700' },
-  followPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-  mediaWrap: { position: 'relative', width: SCREEN_W, height: SCREEN_W * 1.08 },
-  mediaImg: { width: '100%', height: '100%' },
-  dotsRow: {
-    position: 'absolute',
-    bottom: 12,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  actionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  actionGroup: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  actionCell: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
-    borderRightWidth: 1,
-  },
-  moreBtn: { paddingLeft: 12, paddingRight: 4 },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
-  sheetContainer: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingTop: 12,
-    paddingBottom: 20,
-  },
-  sheetHandle: {
-    width: 52,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#9CA3AF',
-    alignSelf: 'center',
-    marginBottom: 16,
-  },
-  commentRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  commentAvatar: { width: 42, height: 42, borderRadius: 21 },
-  commentUser: { fontSize: 14, fontWeight: '700' },
-  commentRightStats: { flexDirection: 'row', gap: 16, alignItems: 'center' },
-  statCol: { alignItems: 'center', gap: 2 },
-  statCount: { fontSize: 11, fontWeight: '700' },
-  emojiBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: 12,
-    borderTopWidth: 1,
-  },
-  composerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-  },
-  composerAvatar: { width: 42, height: 42, borderRadius: 21 },
-  composerInput: { flex: 1, fontSize: 15, height: 44 },
-  sendSquare: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#5F03FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  videoTile: { height: fx(253), borderRadius: fx(25), overflow: 'hidden', backgroundColor: '#D9D9D9' },
 });

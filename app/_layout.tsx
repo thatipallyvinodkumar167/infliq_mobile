@@ -7,7 +7,16 @@ import {
   DMSans_500Medium,
   DMSans_600SemiBold,
   DMSans_700Bold,
+  DMSans_800ExtraBold,
+  DMSans_900Black,
 } from '@expo-google-fonts/dm-sans';
+import {
+  Inter_300Light,
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+} from '@expo-google-fonts/inter';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StyleSheet, LogBox, View, Text, TouchableOpacity } from 'react-native';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
@@ -94,6 +103,13 @@ function RootLayoutInner() {
     DMSans_500Medium,
     DMSans_600SemiBold,
     DMSans_700Bold,
+    DMSans_800ExtraBold,
+  DMSans_900Black,
+    Inter_300Light,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
   });
 
   useEffect(() => {
@@ -153,16 +169,28 @@ function RootLayoutInner() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="signup" options={{ headerShown: false }} />
           <Stack.Screen name="account-settings" options={{ headerShown: false }} />
+          <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="following-list" options={{ headerShown: false }} />
           <Stack.Screen name="notifications" options={{ headerShown: false }} />
           <Stack.Screen name="chat" options={{ headerShown: false }} />
           <Stack.Screen name="chat/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="calls" options={{ headerShown: false }} />
           <Stack.Screen name="live" options={{ headerShown: false }} />
+          <Stack.Screen name="live-studio" options={{ headerShown: false }} />
           <Stack.Screen name="map-feed" options={{ headerShown: false }} />
           <Stack.Screen name="explore" options={{ headerShown: false }} />
           <Stack.Screen name="hashtag/[tag]" options={{ headerShown: false }} />
           <Stack.Screen name="search" options={{ headerShown: false }} />
+          <Stack.Screen name="search-advanced" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="comments"
+            options={{ headerShown: false, presentation: "transparentModal", animation: "fade", contentStyle: { backgroundColor: "transparent" } }}
+          />
+          <Stack.Screen name="access" options={{ headerShown: false, animation: "fade" }} />
+          <Stack.Screen
+            name="create-menu"
+            options={{ headerShown: false, presentation: "transparentModal", animation: "none", contentStyle: { backgroundColor: "transparent" } }}
+          />
           <Stack.Screen name="vision/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="vision/upload" options={{ headerShown: false, presentation: 'modal' }} />
           <Stack.Screen name="otp/MobileInputScreen" options={{ headerShown: false }} />

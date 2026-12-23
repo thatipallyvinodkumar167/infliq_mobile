@@ -5,6 +5,18 @@ export const infliqFonts = {
   medium: 'DMSans_500Medium',
   semiBold: 'DMSans_600SemiBold',
   bold: 'DMSans_700Bold',
+  extraBold: 'DMSans_800ExtraBold',
+  black: 'DMSans_900Black',
+} as const;
+
+// Auth screens (Login, Register, Forgot/Reset Password) use Neue Montreal in Figma.
+// Neue Montreal is a paid font, so Inter is used as the closest free substitute.
+export const authFonts = {
+  light: 'Inter_300Light',
+  regular: 'Inter_400Regular',
+  medium: 'Inter_500Medium',
+  semiBold: 'Inter_600SemiBold',
+  bold: 'Inter_700Bold',
 } as const;
 
 export interface InfliqTheme {

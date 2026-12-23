@@ -1,0 +1,13 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="61" height="61" viewBox="0 0 61 61" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Group 1000004266">
+<circle id="Ellipse 464" data-figma-bg-blur-radius="4" cx="30.5" cy="30.5" r="30.5" fill="#D9D9D9" fill-opacity="0.5"/>
+<g id="Group">
+<path id="Vector" d="M40 36C40 30.477 35.523 26 30 26C24.477 26 20 30.477 20 36" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="black"/>
+<path id="Vector_2" d="M36 36C36 34.4087 35.3679 32.8826 34.2426 31.7574C33.1174 30.6321 31.5913 30 30 30C28.4087 30 26.8826 30.6321 25.7574 31.7574C24.6321 32.8826 24 34.4087 24 36" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="black"/>
+<path id="Vector_3" d="M32 36C32 35.4696 31.7893 34.9609 31.4142 34.5858C31.0391 34.2107 30.5304 34 30 34C29.4696 34 28.9609 34.2107 28.5858 34.5858C28.2107 34.9609 28 35.4696 28 36" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke="black"/>
+</g>
+</g>
+<defs>
+<clipPath id="bgblur_0_0_18_clip_path" transform="translate(4 4)"><circle cx="30.5" cy="30.5" r="30.5"/>
+</clipPath></defs>
+</svg>
