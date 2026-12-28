@@ -545,7 +545,10 @@ function useAuthState() {
 }
 
 type AuthApi = ReturnType<typeof useAuthState>;
-const AuthContext = createContext<AuthApi | null>(null);
+const AUTH_CONTEXT_KEY = '__INFLIQ_AUTH_CONTEXT__';
+const AuthContext: React.Context<AuthApi | null> =
+  ((globalThis as Record<string, unknown>)[AUTH_CONTEXT_KEY] as React.Context<AuthApi | null> | undefined) ??
+  (((globalThis as Record<string, unknown>)[AUTH_CONTEXT_KEY] = createContext<AuthApi | null>(null)) as React.Context<AuthApi | null>);
 
 /** One auth state for the whole app, so login, logout and sockets stay in step. */
 export function AuthProvider({ children }: { children: React.ReactNode }) {

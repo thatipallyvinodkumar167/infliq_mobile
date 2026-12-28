@@ -16,11 +16,14 @@ import {
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { authFonts, useTheme } from '../../theme';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { authFonts, fx, useTheme } from '../../theme';
 
 const tileRing = require('../../assets/figma/auth/tile-ring.svg');
 const tileSparkle = require('../../assets/figma/auth/tile-sparkle.svg');
 const successBadge = require('../../assets/figma/auth/success-badge.svg');
+const backIcon = require('../../assets/figma/settings/back.svg');
 
 export const authIcons = {
   mail: require('../../assets/figma/auth/mail.svg'),
@@ -50,7 +53,7 @@ export function AuthLogoTile() {
 type InputProps = TextInputProps & { icon: number; iconSize?: number; right?: React.ReactNode };
 
 /** 330×55 input, radius 15, border #D0D5DD, 14px padding, 8px gap, 16px Regular #667085 placeholder. */
-export const AuthInput = forwardRef<TextInput, InputProps>(function AuthInput(
+export const AuthInput = forwardRef<any, InputProps>(function AuthInput(
   { icon, iconSize = 24, right, style, ...rest },
   ref,
 ) {
@@ -110,9 +113,16 @@ export function AuthMessage({ text, kind }: { text: string | null; kind: 'error'
  */
 export function AuthPage({ title, formGap, children }: { title: string; formGap: number; children: React.ReactNode }) {
   const { theme } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const backTop = Math.max(insets.top + fx(8), fx(40));
+  const handleBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/login' as never);
+  };
   return (
     <View style={[s.root, theme.isDark && { backgroundColor: theme.colors.surfaceDefault }]}>
-      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} translucent backgroundColor="transparent" />
+      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
       <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.block}>
@@ -122,6 +132,14 @@ export function AuthPage({ title, formGap, children }: { title: string; formGap:
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      <TouchableOpacity
+        accessibilityLabel="Back"
+        onPress={handleBack}
+        hitSlop={8}
+        style={[s.backBtn, { top: backTop }]}
+      >
+        <ExpoImage source={backIcon} style={s.backIcon} contentFit="contain" />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -131,7 +149,7 @@ export function AuthSuccess({ label }: { label: string }) {
   const { theme } = useTheme();
   return (
     <View style={[s.root, s.successRoot, theme.isDark && { backgroundColor: theme.colors.surfaceDefault }]}>
-      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} translucent backgroundColor="transparent" />
+      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
       <ExpoImage source={successBadge} style={s.badge} contentFit="contain" />
       <Text style={[s.successText, theme.isDark && { color: theme.colors.textPrimary }]}>{label}</Text>
     </View>
@@ -141,6 +159,8 @@ export function AuthSuccess({ label }: { label: string }) {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#FFFFFF' },
   flex: { flex: 1 },
+  backBtn: { position: 'absolute', left: fx(24), width: fx(48), height: fx(48), zIndex: 10 },
+  backIcon: { width: fx(48), height: fx(48) },
   scroll: { flexGrow: 1, justifyContent: 'center', paddingVertical: 40 },
   block: { alignItems: 'center', paddingHorizontal: 50 },
   tile: { width: 80, height: 80, borderRadius: 30, overflow: 'hidden' },

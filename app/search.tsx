@@ -1,94 +1,164 @@
-import React, { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { UserAvatar } from '../components/ui/UserAvatar';
+import { useAuth } from '../hooks/useAuth';
+import { feedV2Api, postsV2Api, socialV2Api } from '../services/infliqApi';
 import { authFonts, fx } from '../theme';
 
-/* Search — Figma 4:23979 ("While_Search"). The keyboard in the frame is the system keyboard.
- * Numbers are Figma px (430 × 932 frame). */
+/* Search — Figma 4:23979 ("While_Search"). Numbers are Figma px (430 × 932 frame). */
 
 const A = {
   search: require('../assets/figma/search/search.svg'),
   close: require('../assets/figma/search/close.svg'),
 };
 
-const PEOPLE = [
-  ['Alex', 'Melbourne'],
-  ['Michael', 'Brisbane'],
-  ['David', 'Perth'],
-  ['Ethan', 'Adelaide'],
-  ['Liam', 'Hobart'],
-  ['Noah', 'Canberra'],
-  ['Oliver', 'Darwin'],
-  ['Lucas', 'Gold Coast'],
-  ['Mason', 'Newcastle'],
-  ['James', 'Cairns'],
-  ['Benjamin', 'Wollongong'],
-  ['Henry', 'Geelong'],
-  ['Daniel', 'Townsville'],
-  ['Sebastian', 'Launceston'],
-].map(([name, city], i) => ({ id: `p${i + 1}`, name, city, avatar: AVATAR(i) }));
-
-function AVATAR(i: number) {
-  return [
-    require('../assets/figma/search/avatar-1.png'),
-    require('../assets/figma/search/avatar-2.png'),
-    require('../assets/figma/search/avatar-3.png'),
-    require('../assets/figma/search/avatar-4.png'),
-    require('../assets/figma/search/avatar-5.png'),
-    require('../assets/figma/search/avatar-6.png'),
-    require('../assets/figma/search/avatar-7.png'),
-    require('../assets/figma/search/avatar-8.png'),
-    require('../assets/figma/search/avatar-9.png'),
-    require('../assets/figma/search/avatar-10.png'),
-    require('../assets/figma/search/avatar-11.png'),
-    require('../assets/figma/search/avatar-12.png'),
-    require('../assets/figma/search/avatar-13.png'),
-    require('../assets/figma/search/avatar-14.png'),
-  ][i] as number;
-}
+type SearchPerson = {
+  id: string;
+  name: string;
+  username: string;
+  avatar: string | null;
+};
 
 const TOP = 25; // Figma y of the list and close button
 
 export default function SearchScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const [query, setQuery] = useState('');
+  const [people, setPeople] = useState<SearchPerson[]>([]);
+  const [loading, setLoading] = useState(true);
   const shift = Math.max(insets.top, fx(TOP)) - fx(TOP);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    Promise.all([
+      feedV2Api.home().catch(() => null),
+      postsV2Api.list().catch(() => null),
+      postsV2Api.listStories().catch(() => null),
+      feedV2Api.explore('all').catch(() => null),
+      feedV2Api.shorts().catch(() => null),
+      user?.id ? socialV2Api.getFollowing(user.id).catch(() => null) : Promise.resolve(null),
+      user?.id ? socialV2Api.getFollowers(user.id).catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([homeRes, postsRes, storiesRes, exploreRes, shortsRes, followingRes, followersRes]: any[]) => {
+        if (!mounted) return;
+        const map = new Map<string, SearchPerson>();
+
+        const addUser = (u: any) => {
+          if (!u) return;
+          const uid = String(u.id || u.userId || '');
+          if (!uid || map.has(uid)) return;
+          const uname = String(u.username || u.handle || '').trim();
+          const name = String(u.name || uname || 'User').trim();
+          map.set(uid, {
+            id: uid,
+            name,
+            username: uname || name.toLowerCase().replace(/\s+/g, ''),
+            avatar: u.avatar ? String(u.avatar) : null,
+          });
+        };
+
+        const extractRows = (res: any, key: string) =>
+          Array.isArray(res?.[key])
+            ? res[key]
+            : Array.isArray(res?.posts)
+              ? res.posts
+              : Array.isArray(res?.data)
+                ? res.data
+                : Array.isArray(res)
+                  ? res
+                  : [];
+
+        for (const p of [
+          ...extractRows(homeRes, 'posts'),
+          ...extractRows(postsRes, 'posts'),
+          ...extractRows(storiesRes, 'stories'),
+          ...extractRows(exploreRes, 'posts'),
+          ...extractRows(shortsRes, 'shorts'),
+        ]) {
+          addUser(p?.author || p?.user);
+        }
+
+        for (const u of [
+          ...extractRows(followingRes, 'following'),
+          ...extractRows(followersRes, 'followers'),
+        ]) {
+          addUser(u?.user ?? u);
+        }
+
+        setPeople(Array.from(map.values()));
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id]);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^@/, '');
-    return q ? PEOPLE.filter((p) => p.name.toLowerCase().includes(q) || p.city.toLowerCase().includes(q)) : PEOPLE;
-  }, [query]);
+    if (!q) return people;
+    return people.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.username.toLowerCase().includes(q),
+    );
+  }, [people, query]);
 
   const submit = () => {
     const q = query.trim();
     if (q.startsWith('#') && q.length > 1) router.push(`/hashtag/${encodeURIComponent(q.slice(1))}` as never);
   };
 
-  const openPerson = (p: (typeof PEOPLE)[number]) =>
-    router.push(`/chat/${p.id}?name=${encodeURIComponent(p.name)}&username=${p.name.toLowerCase()}` as never);
+  const openPerson = (p: SearchPerson) => {
+    if (user?.id && p.id === user.id) {
+      router.push('/(tabs)/profile' as never);
+    } else {
+      router.push(`/user/${encodeURIComponent(p.id)}?name=${encodeURIComponent(p.name)}` as never);
+    }
+  };
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <StatusBar barStyle="dark-content" />
 
-      {/* People list: x15 y25, 243 wide; rows every 68 */}
+      {/* People list: x15 y25, 300 wide; rows every 68 */}
       <ScrollView
         style={{ flex: 1, marginLeft: fx(15), width: fx(300), marginTop: shift + fx(TOP), marginBottom: fx(12) }}
-        contentContainerStyle={{ height: fx(68 * results.length) }}
+        contentContainerStyle={{ minHeight: fx(68 * Math.max(1, results.length)) }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {results.map((p, i) => (
-          <Pressable key={p.id} onPress={() => openPerson(p)} style={{ position: 'absolute', left: 0, right: 0, top: fx(68 * i), height: fx(60) }}>
-            <Image source={p.avatar} style={styles.avatar} contentFit="cover" />
-            <Text style={[styles.name, { top: fx(7.5) }]} numberOfLines={1}>{p.name}</Text>
-            <Text style={[styles.city, { top: fx(23.5) }]} numberOfLines={1}>{p.city}</Text>
-          </Pressable>
-        ))}
-        {results.length === 0 && <Text style={[styles.city, { position: 'relative', left: 0 }]}>No people found</Text>}
+        {loading ? (
+          <View style={{ paddingTop: fx(24), alignItems: 'flex-start' }}>
+            <ActivityIndicator size="small" color="#5F03FF" />
+          </View>
+        ) : results.length === 0 ? (
+          <Text style={[styles.city, { position: 'relative', left: 0 }]}>User not found</Text>
+        ) : (
+          results.map((p, i) => (
+            <Pressable
+              key={p.id}
+              onPress={() => openPerson(p)}
+              style={{ position: 'absolute', left: 0, right: 0, top: fx(68 * i), height: fx(60) }}
+            >
+              <View style={styles.avatar}>
+                <UserAvatar uri={p.avatar} size={fx(60)} />
+              </View>
+              <Text style={[styles.name, { top: fx(7.5) }]} numberOfLines={1}>
+                {p.name}
+              </Text>
+              <Text style={[styles.city, { top: fx(23.5) }]} numberOfLines={1}>
+                @{p.username}
+              </Text>
+            </Pressable>
+          ))
+        )}
       </ScrollView>
 
       {/* Close */}
@@ -107,7 +177,7 @@ export default function SearchScreen() {
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={submit}
-          placeholder="Search"
+          placeholder="Search people or #hashtags"
           placeholderTextColor="#667085"
           autoFocus
           returnKeyType="search"

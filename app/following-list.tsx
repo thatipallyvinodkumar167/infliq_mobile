@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts } from '../theme';
-import { authApi, socialApi, type UserSummary } from '../services/api';
+import { UserAvatar } from '../components/ui/UserAvatar';
+import { useAuth } from '../hooks/useAuth';
+import { useFollowing, type FollowingPerson } from '../hooks/useFollowing';
+import { authApi } from '../services/api';
+import { socialV2Api, usersV2Api } from '../services/infliqApi';
 
 /* Following List — Figma 4:24786. Numbers are Figma px (430 × 932 frame). */
 
@@ -44,48 +48,89 @@ const Divider = () => <Image source={A.divider} style={styles.divider} contentFi
 export default function FollowingListScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [rows, setRows] = useState<Row[]>(SAMPLE);
-  const [total, setTotal] = useState(246);
-  const [me, setMe] = useState<{ name: string; avatar?: string | null }>({ name: 'John Doe' });
-  const [unfollowed, setUnfollowed] = useState<Record<string, boolean>>({});
+  const params = useLocalSearchParams<{ userId?: string; name?: string }>();
+  const targetUserId = typeof params.userId === 'string' ? params.userId : '';
+  const targetName = typeof params.name === 'string' ? params.name : '';
+  const { user } = useAuth();
+  const { followingList, followingCount, isFollowing, toggleFollow } = useFollowing();
+  const [me, setMe] = useState<{ name: string; avatar?: string | null }>({
+    name: targetUserId ? targetName || 'User' : user?.name || user?.username || 'User',
+    avatar: targetUserId ? null : user?.avatar || null,
+  });
+  const [remoteList, setRemoteList] = useState<FollowingPerson[] | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'Default' | 'Name'>('Default');
 
   const load = useCallback(async () => {
+    if (targetUserId) {
+      usersV2Api
+        .getUserById(targetUserId)
+        .then((res: any) => {
+          const u = res?.user ?? res;
+          if (u && (u.name || u.username || u.avatar)) {
+            setMe({ name: u.name || u.username || targetName || 'User', avatar: u.avatar || null });
+          }
+        })
+        .catch(() => {});
+      try {
+        const res: any = await socialV2Api.getFollowing(targetUserId);
+        const rows = Array.isArray(res?.following)
+          ? res.following
+          : Array.isArray(res?.users)
+            ? res.users
+            : Array.isArray(res?.data)
+              ? res.data
+              : Array.isArray(res)
+                ? res
+                : [];
+        setRemoteList(
+          rows.map((u: any) => ({
+            id: String(u.id || u.userId || ''),
+            name: String(u.name || u.username || 'User'),
+            handle: String(u.username || u.handle || 'user'),
+            about: String(u.bio || u.about || ''),
+            avatar: u.avatar || null,
+          })),
+        );
+      } catch {
+        setRemoteList([]);
+      }
+      return;
+    }
     try {
       const res = await authApi.getMe();
-      setMe({ name: res.user.name || 'John Doe', avatar: res.user.avatar });
-      const list = await socialApi.getFollowing(res.user.id, 100, 0);
-      const raw: unknown[] = list.followingUsers?.length ? list.followingUsers : list.following || [];
-      const users = raw.filter((u): u is UserSummary => !!u && typeof u === 'object' && 'id' in u);
-      if (users.length) {
-        setRows(users.map((u) => ({ id: u.id, name: u.name || u.username, handle: u.username, about: '', avatar: u.avatar })));
-        setTotal(users.length);
-      }
+      setMe({ name: res.user.name || res.user.username || 'User', avatar: res.user.avatar || null });
     } catch {
-      /* keep the sample list */
+      /* keep current user */
     }
-  }, []);
+  }, [targetUserId, targetName]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const toggle = async (row: Row) => {
-    const next = !unfollowed[row.id];
-    setUnfollowed((m) => ({ ...m, [row.id]: next }));
-    try {
-      if (!row.id.startsWith('f')) await (next ? socialApi.unfollow(row.id) : socialApi.follow(row.id));
-    } catch {
-      setUnfollowed((m) => ({ ...m, [row.id]: !next }));
-    }
+  const toggle = (row: FollowingPerson) => {
+    toggleFollow(row);
   };
+
+  const activeList = targetUserId ? remoteList ?? [] : followingList;
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = q ? rows.filter((r) => `${r.name} ${r.handle} ${r.about}`.toLowerCase().includes(q)) : rows;
+    const list = q
+      ? activeList.filter((r) => `${r.name} ${r.handle} ${r.about}`.toLowerCase().includes(q))
+      : activeList;
     return sort === 'Name' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list;
-  }, [rows, query, sort]);
+  }, [activeList, query, sort]);
+
+  const total = targetUserId ? activeList.length : followingCount;
+  const unfollowed = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    activeList.forEach((p) => {
+      map[p.id] = !isFollowing(p.id);
+    });
+    return map;
+  }, [activeList, isFollowing]);
 
   return (
     <View style={styles.root}>
@@ -108,7 +153,7 @@ export default function FollowingListScreen() {
             <View style={styles.contextRow}>
               <Text style={styles.small2}>Community Settings</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(8) }}>
-                <Image source={me.avatar ? { uri: me.avatar } : A.john} style={styles.meAvatar} contentFit="cover" />
+                <UserAvatar uri={me.avatar} size={fx(28)} />
                 <Text style={[styles.small2, { color: '#000000' }]}>{me.name}</Text>
               </View>
             </View>
@@ -144,23 +189,28 @@ export default function FollowingListScreen() {
                 const off = !!unfollowed[r.id];
                 return (
                   <View key={r.id} style={styles.account}>
-                    <View style={{ width: fx(48), height: fx(48) }}>
-                      {r.avatar ? (
-                        <Image source={{ uri: r.avatar }} style={{ width: fx(48), height: fx(48), borderRadius: fx(24) }} contentFit="cover" />
-                      ) : (
-                        <>
-                          <Image source={A.avatarBg} style={StyleSheet.absoluteFill} />
-                          <Text style={styles.initials}>{initials(r.name)}</Text>
-                        </>
-                      )}
-                    </View>
-                    <View style={{ flex: 1, gap: fx(2) }}>
-                      <Text style={styles.name} numberOfLines={1}>{r.name}</Text>
+                    <Pressable
+                      onPress={() => router.push(`/user/${encodeURIComponent(r.id)}?name=${encodeURIComponent(r.name)}` as never)}
+                      style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: fx(12) }}
+                    >
+                      <View style={{ width: fx(48), height: fx(48) }}>
+                        {r.avatar ? (
+                          <Image source={{ uri: r.avatar }} style={{ width: fx(48), height: fx(48), borderRadius: fx(24) }} contentFit="cover" />
+                        ) : (
+                          <>
+                            <Image source={A.avatarBg} style={StyleSheet.absoluteFill} />
+                            <Text style={styles.initials}>{initials(r.name)}</Text>
+                          </>
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: fx(2) }}>
+                        <Text style={styles.name} numberOfLines={1}>{r.name}</Text>
                       <Text style={styles.small2} numberOfLines={1}>
                         @{r.handle}
                         {r.about ? ` · ${r.about}` : ''}
                       </Text>
-                    </View>
+                      </View>
+                    </Pressable>
                     <Pressable onPress={() => toggle(r)} style={[styles.followBtn, off && styles.followBtnOff]}>
                       <Text style={[styles.followText, off && { color: '#FFFFFF' }]}>{off ? 'Follow' : 'Following'}</Text>
                     </Pressable>

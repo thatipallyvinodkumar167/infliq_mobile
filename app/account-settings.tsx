@@ -1,17 +1,19 @@
 import React, { useEffect } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { authFonts, fx, infliqFonts, useTheme } from '../theme';
+import { useAuth } from '../hooks/useAuth';
+import { UserAvatar } from '../components/ui/UserAvatar';
+import { usersV2Api } from '../services/infliqApi';
+import { authFonts, fx, infliqFonts } from '../theme';
 
 /* Profile Settings — Figma 4:25142. Numbers are Figma px (430 × 932 frame). */
 
 const A = {
   avatar: require('../assets/figma/settings/avatar.png'),
   back: require('../assets/figma/settings/back.svg'),
-  more: require('../assets/figma/settings/more.svg'),
   dash: require('../assets/figma/settings/line-dash.svg'),
   full: require('../assets/figma/settings/line-full.svg'),
 };
@@ -32,6 +34,8 @@ const ITEMS: Item[] = [
   { label: 'Tools', route: '/settings/tools', icon: require('../assets/figma/settings/i-tools.svg'), ix: 23, iy: 745, w: 19.64, h: 20.67, ty: 747 },
   { label: 'Language', route: '/settings/language', icon: require('../assets/figma/settings/i-language.svg'), ix: 23, iy: 787, w: 20, h: 20, ty: 787 },
   { label: 'Accessibility', route: '/settings/accessibility', icon: require('../assets/figma/settings/i-access.svg'), ix: 23, iy: 825, w: 20.68, h: 20.68, ty: 827 },
+  { label: 'Terms & Conditions', route: '/settings/terms', icon: require('../assets/figma/settings/i-faq.svg'), ix: 23, iy: 865, w: 18.61, h: 20.68, ty: 867 },
+  { label: 'Privacy Policy', route: '/settings/privacy', icon: require('../assets/figma/settings/i-password.svg'), ix: 23, iy: 905, w: 20.68, h: 20.67, ty: 907 },
 ];
 
 const HEADINGS = [
@@ -45,7 +49,7 @@ const DASHES = [
   { x: 23, y: 333 },
   { x: 24, y: 481 },
   { x: 20, y: 610 },
-  { x: 20, y: 870 },
+  { x: 20, y: 950 },
 ];
 
 // Old links used /account-settings?section=…; send them to the matching page.
@@ -61,6 +65,8 @@ const SECTION_ROUTES: Record<string, string> = {
   tools: '/settings/tools',
   language: '/settings/language',
   accessibility: '/settings/accessibility',
+  terms: '/settings/terms',
+  privacy: '/settings/privacy',
 };
 
 const HEADER_Y = 56; // top of the avatar, the highest header element
@@ -68,10 +74,55 @@ const HEADER_Y = 56; // top of the avatar, the highest header element
 export default function ProfileSettings() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { toggleTheme } = useTheme();
+  const { user, logout } = useAuth();
   const params = useLocalSearchParams<{ section?: string }>();
   const shift = Math.max(insets.top + fx(8), fx(HEADER_Y)) - fx(HEADER_Y);
   const y = (fy: number) => shift + fx(fy);
+
+  const handleLogout = () => {
+    Alert.alert('Log Out', 'Are you sure you want to log out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Log Out',
+        style: 'destructive',
+        onPress: async () => {
+          await logout();
+          router.replace('/login' as never);
+        },
+      },
+    ]);
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'Your account will be scheduled for permanent deletion after a 30-day grace period. Continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Account',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const res: any = await usersV2Api.requestAccountDeletion('User requested deletion');
+              const when = res?.scheduledFor ? ` (${new Date(res.scheduledFor).toLocaleDateString()})` : '';
+              Alert.alert('Deletion Scheduled', `Your account deletion is scheduled${when}.`, [
+                {
+                  text: 'OK',
+                  onPress: async () => {
+                    await logout();
+                    router.replace('/login' as never);
+                  },
+                },
+              ]);
+            } catch (err: any) {
+              Alert.alert('Delete Request Failed', err?.message || 'Unable to schedule account deletion.');
+            }
+          },
+        },
+      ],
+    );
+  };
 
   useEffect(() => {
     const target = params.section ? SECTION_ROUTES[params.section] : undefined;
@@ -80,8 +131,8 @@ export default function ProfileSettings() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
-      <ScrollView contentContainerStyle={{ height: y(932) + insets.bottom }} showsVerticalScrollIndicator={false} bounces={false}>
+      <StatusBar barStyle="dark-content" />
+      <ScrollView contentContainerStyle={{ height: y(1134) + insets.bottom }} showsVerticalScrollIndicator={false} bounces={false}>
         {/* Grey header fade: 462 × 329 at (−17, −66), #E4E4E4 30.98% → transparent 93.86%, 90% opacity */}
         <LinearGradient
           colors={['#E4E4E4', 'rgba(255,255,255,0)']}
@@ -92,14 +143,13 @@ export default function ProfileSettings() {
         <Pressable accessibilityLabel="Back" onPress={() => router.back()} style={[styles.abs, { left: fx(24), top: y(61) }]}>
           <Image source={A.back} style={styles.btn48} />
         </Pressable>
-        <Pressable accessibilityLabel="More" onPress={toggleTheme} style={[styles.abs, { left: fx(358.67), top: y(61) }]}>
-          <Image source={A.more} style={styles.btn48} />
-        </Pressable>
 
         <Pressable onPress={() => router.push('/settings/personal' as never)} style={[styles.abs, { left: fx(146.67), top: y(56), flexDirection: 'row' }]}>
-          <Image source={A.avatar} style={{ width: fx(57), height: fx(57), borderRadius: fx(28.5) }} />
+          <UserAvatar uri={user?.avatar} size={fx(57)} />
         </Pressable>
-        <Text style={[styles.name, { left: fx(211), top: y(73) }]}>John Doe</Text>
+        <Text style={[styles.name, { left: fx(211), top: y(73) }]} numberOfLines={1}>
+          {user?.name || (user?.username ? `@${user.username}` : 'My Account')}
+        </Text>
 
         <Image source={A.full} style={{ position: 'absolute', left: fx(-17), top: y(143) - 0.5, width: fx(462), height: 1 }} contentFit="fill" />
 
@@ -124,7 +174,23 @@ export default function ProfileSettings() {
           <Image key={d.y} source={A.dash} style={{ position: 'absolute', left: fx(d.x), top: y(d.y) - 0.5, width: fx(382), height: 1 }} contentFit="fill" />
         ))}
 
-        <Text style={[styles.label, { left: 0, right: 0, top: y(887), textAlign: 'center' }]}>Version V.01</Text>
+        <Pressable
+          accessibilityLabel="Log Out"
+          onPress={handleLogout}
+          style={({ pressed }) => [styles.logoutBtn, { top: y(968), opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Text style={styles.logoutText}>Log Out</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityLabel="Delete Account"
+          onPress={handleDeleteAccount}
+          style={({ pressed }) => [styles.deleteBtn, { top: y(1028), opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Text style={styles.deleteText}>Delete Account</Text>
+        </Pressable>
+
+        <Text style={[styles.label, { left: 0, right: 0, top: y(1092), textAlign: 'center' }]}>Version V.01</Text>
       </ScrollView>
     </View>
   );
@@ -138,4 +204,36 @@ const styles = StyleSheet.create({
   name: { position: 'absolute', width: fx(140), fontFamily: infliqFonts.semiBold, fontSize: fx(18), color: '#000000' },
   // Neue Montreal Medium 14, −2% tracking (Inter substitute)
   label: { position: 'absolute', right: fx(20), fontFamily: authFonts.medium, fontSize: fx(14), letterSpacing: fx(-0.28), color: '#000000' },
+  logoutBtn: {
+    position: 'absolute',
+    left: fx(20),
+    right: fx(20),
+    height: fx(48),
+    borderRadius: fx(12),
+    backgroundColor: '#FEF3F2',
+    borderWidth: 1,
+    borderColor: '#FECDCA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutText: {
+    fontFamily: authFonts.medium,
+    fontSize: fx(15),
+    color: '#D92D20',
+  },
+  deleteBtn: {
+    position: 'absolute',
+    left: fx(20),
+    right: fx(20),
+    height: fx(48),
+    borderRadius: fx(12),
+    backgroundColor: '#D92D20',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteText: {
+    fontFamily: authFonts.medium,
+    fontSize: fx(15),
+    color: '#FFFFFF',
+  },
 });

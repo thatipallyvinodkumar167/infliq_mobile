@@ -17,6 +17,7 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSFURoom } from '../hooks/useSFURoom';
 import { fx, infliqFonts } from '../theme';
 
 /* Go Live — Figma 4:21560. Numbers are Figma px (430 × 932 frame).
@@ -108,11 +109,17 @@ function FloatingHeart({ index, burst }: { index: number; burst: number }) {
 export default function GoLiveScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [muted, setMuted] = useState(false);
+  const {
+    localStream,
+    publishAudio,
+    RTCViewComponent,
+    togglePublishAudio,
+  } = useSFURoom('live-main');
+  const muted = !publishAudio;
   const [messages, setMessages] = useState(INITIAL);
   const [draft, setDraft] = useState('');
   const [burst, setBurst] = useState(0);
-  const chatRef = useRef<ScrollView>(null);
+  const chatRef = useRef<any>(null);
   const shift = Math.max(insets.top, fx(28)) - fx(28);
   const y = (fy: number) => shift + fx(fy);
 
@@ -128,7 +135,11 @@ export default function GoLiveScreen() {
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar barStyle="light-content" />
 
-      <Image source={A.bg} style={styles.bg} contentFit="cover" />
+      {localStream && RTCViewComponent ? (
+        <RTCViewComponent streamURL={localStream.toURL()} objectFit="cover" mirror style={styles.bg} />
+      ) : (
+        <Image source={A.bg} style={styles.bg} contentFit="cover" />
+      )}
       <LinearGradient
         colors={['#000000', 'rgba(0,0,0,0)']}
         locations={[0.167, 0.942]}
@@ -141,7 +152,7 @@ export default function GoLiveScreen() {
       <Text style={[styles.host, { top: y(45) }]}>John Doe</Text>
 
       {/* Mute + close */}
-      <Pressable onPress={() => setMuted((v) => !v)} style={{ position: 'absolute', left: fx(272), top: y(10) }} accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
+      <Pressable onPress={togglePublishAudio} style={{ position: 'absolute', left: fx(272), top: y(10) }} accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
         <Image source={A.muteCircle} style={{ width: fx(84), height: fx(84) }} />
         <Image source={A.mute} style={{ position: 'absolute', left: fx(32), top: fx(33.09), width: fx(20.13), height: fx(20.72), opacity: muted ? 1 : 0.6 }} />
       </Pressable>
@@ -225,14 +236,21 @@ const styles = StyleSheet.create({
   liveBadge: {
     position: 'absolute',
     left: fx(23),
-    width: fx(71),
+    paddingHorizontal: fx(12),
     height: fx(31),
     borderRadius: fx(18),
     backgroundColor: '#FC0069',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  liveText: { fontFamily: infliqFonts.semiBold, fontSize: fx(18), color: '#FFFFFF' },
+  liveText: { fontFamily: infliqFonts.semiBold, fontSize: fx(15), color: '#FFFFFF' },
+  sfuStats: {
+    position: 'absolute',
+    right: fx(23),
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(11.5),
+    color: 'rgba(255,255,255,0.85)',
+  },
   topic: { position: 'absolute', left: fx(23), width: fx(159), height: fx(27), borderRadius: fx(18) },
   topicText: { position: 'absolute', left: fx(32), top: fx(5), fontFamily: infliqFonts.regular, fontSize: fx(13), color: '#FFFFFF' },
   msg: { fontFamily: infliqFonts.regular, fontSize: fx(14), lineHeight: fx(35), color: '#FFFFFF' },

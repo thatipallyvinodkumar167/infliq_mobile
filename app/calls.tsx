@@ -11,6 +11,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import FigmaVideoCall from '../components/FigmaVideoCall';
+import { useWebRTCCall } from '../hooks/useWebRTCCall';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 
@@ -39,14 +40,29 @@ export default function CallsScreen() {
   const [filter, setFilter] = useState<'all' | 'missed'>('all');
   const [history, setHistory] = useState<CallRecord[]>(INITIAL_CALLS);
 
-  // Active call state
+  // Active call state + WebRTC
   const [activeCall, setActiveCall] = useState<{ peer: string; type: 'voice' | 'video' } | null>(
     params.peer ? { peer: params.peer, type: params.mode === 'voice' ? 'voice' : 'video' } : null
   );
-  const [muted, setMuted] = useState(false);
-  const [speaker, setSpeaker] = useState(true);
-  const [videoOn, setVideoOn] = useState(params.mode !== 'voice');
   const [seconds, setSeconds] = useState(0);
+  const {
+    RTCViewComponent,
+    localStream,
+    remoteStream,
+    statusText,
+    muted,
+    startWebRTCCall,
+    endWebRTCCall,
+    toggleMute,
+    switchCamera,
+  } = useWebRTCCall();
+
+  useEffect(() => {
+    if (params.peer) {
+      startWebRTCCall(params.peer, params.mode === 'voice' ? 'voice' : 'video');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!activeCall) {
@@ -58,14 +74,13 @@ export default function CallsScreen() {
   }, [activeCall]);
 
   const startCall = (peer: string, type: 'voice' | 'video') => {
-    setMuted(false);
-    setSpeaker(type === 'video');
-    setVideoOn(type === 'video');
     setSeconds(0);
     setActiveCall({ peer, type });
+    startWebRTCCall(peer, type);
   };
 
   const endCall = () => {
+    endWebRTCCall();
     if (activeCall) {
       const mins = String(Math.floor(seconds / 60)).padStart(2, '0');
       const secs = String(seconds % 60).padStart(2, '0');
@@ -193,8 +208,13 @@ export default function CallsScreen() {
             peer={activeCall.peer}
             type={activeCall.type}
             timer={formatTimer(seconds)}
+            statusText={statusText}
             muted={muted}
-            onToggleMute={() => setMuted((m) => !m)}
+            localStream={localStream}
+            remoteStream={remoteStream}
+            RTCViewComponent={RTCViewComponent}
+            onToggleMute={toggleMute}
+            onSwitchCamera={switchCamera}
             onEnd={endCall}
             onBack={endCall}
           />

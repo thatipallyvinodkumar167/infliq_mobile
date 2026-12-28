@@ -7,14 +7,15 @@ import InfliqTabBar from '../../components/ui/InfliqTabBar';
 export default function TabsLayout() {
   return (
     <Tabs
+      initialRouteName="explore-screen"
       tabBar={(props) => <InfliqTabBar {...props} />}
       screenOptions={{ headerShown: false }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Map' }} />
-      <Tabs.Screen name="explore-screen" options={{ title: 'Feed' }} />
-      <Tabs.Screen name="create" options={{ title: 'Create' }} />
-      <Tabs.Screen name="shorts" options={{ title: 'Videos' }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
+      <Tabs.Screen name="index" options={{ title: 'Map', lazy: true }} />
+      <Tabs.Screen name="explore-screen" options={{ title: 'Feed', lazy: false }} />
+      <Tabs.Screen name="create" options={{ title: 'Create', lazy: true }} />
+      <Tabs.Screen name="shorts" options={{ title: 'Videos', lazy: true }} />
+      <Tabs.Screen name="profile" options={{ title: 'Profile', lazy: false }} />
       <Tabs.Screen name="feed" options={{ href: null }} />
       <Tabs.Screen name="feed-legacy" options={{ href: null }} />
     </Tabs>

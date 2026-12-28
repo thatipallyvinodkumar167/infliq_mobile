@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -15,6 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useChatSocket } from '../../hooks/useChatSocket';
 import { authFonts, fx, infliqFonts } from '../../theme';
 
 /* Chat room — Figma "Feed/Chats/Onclick Chat" 4:24048. Numbers are Figma px (430 × 932).
@@ -55,10 +56,21 @@ export default function ChatRoomScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id: string; name?: string }>();
+  const chatId = String(params.id || 'c1');
   const peerName = params.name || 'Ethan';
   const [messages, setMessages] = useState<Msg[]>(SEED);
   const [draft, setDraft] = useState('');
-  const listRef = useRef<FlatList<Msg>>(null);
+  const listRef = useRef<FlatList<{ m: Msg; first: boolean; gapTop: number }>>(null);
+  const { isLiveSocket, peerTyping, lastIncoming, emitTyping, sendSocketMessage } = useChatSocket(chatId, peerName);
+
+  useEffect(() => {
+    if (!lastIncoming || !lastIncoming.text) return;
+    setMessages((prev) => {
+      if (prev.some((m) => m.id === lastIncoming.id)) return prev;
+      return [...prev, { id: lastIncoming.id, from: 'peer', text: lastIncoming.text }];
+    });
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+  }, [lastIncoming]);
 
   // Figma shows 103 px of the input bar above the frame bottom; keep at least 70 px above the home indicator.
   const barH = Math.max(fx(932 - BAR_TOP), fx(70) + insets.bottom);
@@ -74,6 +86,8 @@ export default function ChatRoomScreen() {
     const text = draft.trim();
     if (!text) return;
     push({ from: 'me', text });
+    emitTyping(false);
+    sendSocketMessage(text);
     setDraft('');
   };
 
@@ -98,7 +112,7 @@ export default function ChatRoomScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle="dark-content" />
 
       {/* Header fade: 430 × 370 at y −107, #E4E4E4 30.98% → transparent 93.86%, 90% */}
       <LinearGradient
@@ -111,8 +125,11 @@ export default function ChatRoomScreen() {
         <Image source={A.back} style={styles.btn48} />
       </Pressable>
       <Image source={A.headerAvatar} style={{ position: 'absolute', left: fx(162), top: y(51), width: fx(55), height: fx(55), borderRadius: fx(27.5) }} />
-      <Text numberOfLines={1} style={[styles.name, { left: fx(220), top: y(67) }]}>
+      <Text numberOfLines={1} style={[styles.name, { left: fx(220), top: y(60) }]}>
         {peerName}
+      </Text>
+      <Text numberOfLines={1} style={[styles.statusText, { left: fx(220), top: y(84), color: peerTyping ? '#5F03FF' : '#12B76A' }]}>
+        {peerTyping ? 'typing...' : isLiveSocket ? 'Online · Live' : 'Online'}
       </Text>
       <Pressable accessibilityLabel="Voice call" onPress={() => callTo('voice')} style={[styles.abs, { left: fx(299), top: y(55) }]}>
         <Image source={A.call} style={styles.btn48} />
@@ -161,7 +178,10 @@ export default function ChatRoomScreen() {
         </Pressable>
         <TextInput
           value={draft}
-          onChangeText={setDraft}
+          onChangeText={(val) => {
+            setDraft(val);
+            emitTyping(val.trim().length > 0);
+          }}
           placeholder="Type message"
           placeholderTextColor="rgba(0,0,0,0.4)"
           onSubmitEditing={send}
@@ -181,7 +201,8 @@ const styles = StyleSheet.create({
   abs: { position: 'absolute' },
   btn48: { width: fx(48), height: fx(48) },
   // Figma centres "Ethan" (47 wide) on x 243.5, i.e. it starts at x 220; DM Sans Bold 14.
-  name: { position: 'absolute', width: fx(70), fontFamily: infliqFonts.bold, fontSize: fx(14), lineHeight: fx(24), color: '#000000' },
+  name: { position: 'absolute', width: fx(74), fontFamily: infliqFonts.bold, fontSize: fx(14), lineHeight: fx(22), color: '#000000' },
+  statusText: { position: 'absolute', width: fx(74), fontFamily: infliqFonts.medium, fontSize: fx(11), lineHeight: fx(14) },
   pill: { position: 'absolute', left: fx(158), width: fx(83), height: fx(34), borderRadius: fx(30), backgroundColor: '#EFEFEF', alignItems: 'center', justifyContent: 'center' },
   pillText: { fontFamily: authFonts.regular, fontSize: fx(15), color: '#000000' },
   row: { alignItems: 'flex-start', gap: fx(9) },

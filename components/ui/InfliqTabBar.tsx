@@ -5,8 +5,10 @@ import { BlurView } from 'expo-blur';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useAuth } from '../../hooks/useAuth';
 import { getCreateAccess } from '../../services/createPermissions';
 import { fx } from '../../theme';
+import { UserAvatar } from './UserAvatar';
 
 // Figma bottom navigation (e.g. 4:19558 Home, 4:20857 Profile, 4:20552 Videos).
 // Bar starts at y=832 in a 932 frame; icons sit at y≈860–891.
@@ -83,6 +85,7 @@ const SLOTS: Slot[] = [
 export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { user } = useAuth();
   const height = useTabBarHeight();
   const current = state.routes[state.index]?.name;
   const onVideo = current === 'shorts';
@@ -93,10 +96,21 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
       openCreate();
       return;
     }
-    const route = state.routes.find((r) => r.name === routeName);
-    if (!route) return;
-    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (current !== routeName && !event.defaultPrevented) navigation.navigate(routeName as never);
+    const route = state?.routes?.find((r: { name: string }) => r.name === routeName);
+    if (!route) {
+      if (current !== routeName) {
+        router.navigate((routeName === 'index' ? '/(tabs)' : `/(tabs)/${routeName}`) as never);
+      }
+      return;
+    }
+    const event = navigation?.emit?.({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    if (current !== routeName && !event?.defaultPrevented) {
+      if (navigation?.navigate) {
+        navigation.navigate(routeName as never);
+      } else {
+        router.navigate((routeName === 'index' ? '/(tabs)' : `/(tabs)/${routeName}`) as never);
+      }
+    }
   };
 
   // "+" follows Figma: Access screen (4:20802) until gallery, camera and mic are allowed, then the create menu (4:21321).
@@ -155,15 +169,14 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
         onPress={() => go('profile')}
         style={[styles.hit, { left: fx(352.6 + 15.5 - 30) }]}
       >
-        <Image
-          source={profileActive ? N.avatarActive : N.avatar}
-          style={
-            profileActive
-              ? { width: fx(35), height: fx(35), marginTop: fx(28 - 22 - 2) }
-              : { width: fx(31), height: fx(31), marginTop: fx(28 - 22) }
-          }
-          contentFit="contain"
-        />
+        <View style={{ marginTop: profileActive ? fx(28 - 22 - 2) : fx(28 - 22) }}>
+          <UserAvatar
+            uri={user?.avatar}
+            size={profileActive ? fx(35) : fx(31)}
+            ringColor={profileActive ? (onVideo ? '#FFFFFF' : '#101828') : undefined}
+            ringWidth={profileActive ? 2 : 0}
+          />
+        </View>
       </TouchableOpacity>
       <View style={{ height: insets.bottom }} />
     </View>
@@ -171,7 +184,7 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
 }
 
 const styles = StyleSheet.create({
-  bar: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 50, elevation: 12 },
   homeShadow: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -6 },

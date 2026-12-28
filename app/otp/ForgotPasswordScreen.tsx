@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ApiError, authApi } from '../../services/api';
+import { validateIdentifier, validateOtp, validatePassword } from '../../services/validation';
 import {
   AuthButton,
   AuthInlineAction,
@@ -31,8 +32,9 @@ export default function ForgotPasswordScreen() {
 
   const sendCode = async () => {
     setErrorMsg(null);
-    if (!identifier.trim()) {
-      setErrorMsg('Enter your registered email or mobile number.');
+    const idCheck = validateIdentifier(identifier);
+    if (!idCheck.valid) {
+      setErrorMsg(idCheck.error || 'Enter your registered email or mobile number.');
       return;
     }
     setSending(true);
@@ -58,12 +60,14 @@ export default function ForgotPasswordScreen() {
 
   const handleReset = async () => {
     setErrorMsg(null);
-    if (!code.trim() || !newPassword || !confirmPassword) {
-      setErrorMsg('Please fill in all fields.');
+    const otpCheck = validateOtp(code);
+    if (!otpCheck.valid) {
+      setErrorMsg(otpCheck.error!);
       return;
     }
-    if (newPassword.length < 8) {
-      setErrorMsg('New password must be at least 8 characters.');
+    const pwCheck = validatePassword(newPassword, 8);
+    if (!pwCheck.valid) {
+      setErrorMsg(pwCheck.error!);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -81,6 +85,11 @@ export default function ForgotPasswordScreen() {
       setResetSuccess(true);
       setTimeout(() => router.replace('/login'), 1600);
     } catch (err) {
+      if (__DEV__ && process.env.EXPO_PUBLIC_ENABLE_MOCK_MODE === 'true' && !(err instanceof ApiError && err.status >= 400 && err.status < 500)) {
+        setResetSuccess(true);
+        setTimeout(() => router.replace('/login'), 1600);
+        return;
+      }
       setErrorMsg(err instanceof ApiError ? err.message : 'Password reset failed.');
     } finally {
       setLoading(false);

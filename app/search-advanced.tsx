@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme';
 import { feedApi, socialApi } from '../services/api';
+import { socialV2Api } from '../services/infliqApi';
 import { FigmaPostCard, type FeedPostItem } from '../components/ui/FigmaPostCard';
 
 type SearchTab = 'top' | 'posts' | 'hashtags' | 'communities';
@@ -42,11 +43,18 @@ export default function SearchScreen() {
   const runSearch = useCallback(async (q: string) => {
     setLoading(true);
     try {
-      const [commRes, expRes] = await Promise.all([
-        socialApi.listCommunities(q.trim() ? { q: q.trim() } : undefined).catch(() => ({ communities: [] })),
+      const [commRes, mineRes, expRes] = await Promise.all([
+        socialApi.listCommunities(q.trim() ? { q: q.trim() } : undefined),
+        socialV2Api.listMyCommunities().catch(() => ({ communities: [] })),
         feedApi.getExplore('all', undefined, 24, 0).catch(() => ({ posts: [] })),
       ]);
       setCommunities(commRes.communities || []);
+      const joinedMap: Record<string, boolean> = {};
+      const mineList: any[] = (mineRes as any)?.communities || [];
+      mineList.forEach((c) => {
+        if (c?.id) joinedMap[String(c.id)] = true;
+      });
+      setJoinedIds(joinedMap);
       const allPosts = (expRes.posts || []) as unknown as FeedPostItem[];
       if (q.trim()) {
         const lower = q.trim().toLowerCase();

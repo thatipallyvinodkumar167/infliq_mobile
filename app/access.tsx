@@ -51,7 +51,7 @@ export default function AccessScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle="light-content" />
       {/* Photo collage: 430 × 595, 20% opacity */}
       <Image source={A.bg} style={{ position: 'absolute', left: 0, top: 0, width: fx(430), height: fx(595) + shift, opacity: 0.2 }} contentFit="cover" />
       {/* Fade to black: 661 tall, transparent at top → black at bottom */}

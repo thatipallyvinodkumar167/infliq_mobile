@@ -1,0 +1,994 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  Share,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { BadgeCheck, ChevronLeft, Eye, Image as ImageIcon, Link2, Play, QrCode, Share2, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StoryViewer } from '../../components/stories/StoryViewer';
+import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/profile/ProfilePostsFeedModal';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { getCreatorProfile } from '../../data/creators';
+import { useFollowing } from '../../hooks/useFollowing';
+import { useStories } from '../../hooks/useStories';
+import { postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
+import { fx, infliqFonts, useTheme } from '../../theme';
+
+const A = {
+  avatarRing: require('../../assets/figma/profile/avatar-ring.svg'),
+  tabGrid: require('../../assets/figma/profile/tab-grid.svg'),
+  tabPlay: require('../../assets/figma/profile/tab-play.svg'),
+};
+
+export default function CreatorProfileScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const { theme } = useTheme();
+  const { isFollowing, toggleFollow } = useFollowing();
+  const { orderedUsers } = useStories();
+  const params = useLocalSearchParams<{ id: string; name?: string }>();
+
+  const baseCreator = getCreatorProfile(String(params.id || 'user-rizwana'), params.name);
+  const [liveUser, setLiveUser] = useState<any>(null);
+  const [liveStats, setLiveStats] = useState<{ followers?: number; following?: number } | null>(null);
+  const [livePosts, setLivePosts] = useState<any[]>([]);
+  const [liveShorts, setLiveShorts] = useState<any[]>([]);
+  const [liveStoryItem, setLiveStoryItem] = useState<{ id: string; mediaUrl: string; caption?: string } | null>(null);
+  const [showAvatarOptions, setShowAvatarOptions] = useState(false);
+  const [showProfileImage, setShowProfileImage] = useState(false);
+  const [selectedGalleryImg, setSelectedGalleryImg] = useState<any>(null);
+  const [postsFeedIndex, setPostsFeedIndex] = useState<number | null>(null);
+  const [showStoryViewer, setShowStoryViewer] = useState(false);
+  const [showLiveStoryModal, setShowLiveStoryModal] = useState(false);
+
+  useEffect(() => {
+    const id = String(params.id || '');
+    if (!id) return;
+    let mounted = true;
+    usersV2Api
+      .getUserById(id)
+      .then((res: any) => {
+        if (!mounted) return;
+        const u = res?.user ?? res;
+        if (u && (u.name || u.username)) setLiveUser(u);
+      })
+      .catch(() => {});
+    socialV2Api
+      .getStats(id)
+      .then((res: any) => {
+        if (!mounted) return;
+        const st = res?.stats ?? res;
+        if (st) {
+          setLiveStats({ followers: st.followersCount, following: st.followingCount });
+        }
+      })
+      .catch(() => {});
+    postsV2Api
+      .list({ authorId: id })
+      .then((res: any) => {
+        if (!mounted) return;
+        const rows: any[] = Array.isArray(res?.posts)
+          ? res.posts
+          : Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res)
+              ? res
+              : [];
+        setLivePosts(rows.filter((p) => p?.type !== 'short' && p?.type !== 'story'));
+        setLiveShorts(rows.filter((p) => p?.type === 'short'));
+      })
+      .catch(() => {
+        if (mounted) {
+          setLivePosts([]);
+          setLiveShorts([]);
+        }
+      });
+    postsV2Api
+      .listStories()
+      .then((res: any) => {
+        if (!mounted) return;
+        const rows = Array.isArray(res?.stories)
+          ? res.stories
+          : Array.isArray(res?.posts)
+            ? res.posts
+            : Array.isArray(res?.data)
+              ? res.data
+              : Array.isArray(res)
+                ? res
+                : [];
+        const match = rows.find((s: any) => {
+          const aid = String(s.author_id || s.authorId || s.author?.id || s.userId || '');
+          return aid === id;
+        });
+        const firstMedia = Array.isArray(match?.media) ? match.media[0] : null;
+        const mediaUrl =
+          firstMedia?.cdn_url ||
+          firstMedia?.url ||
+          firstMedia?.hls_url ||
+          firstMedia?.thumbnail_url ||
+          match?.mediaUrl ||
+          match?.imageUrl ||
+          match?.thumbnailUrl ||
+          '';
+        if (match && mediaUrl) {
+          setLiveStoryItem({
+            id: String(match.id),
+            mediaUrl: String(mediaUrl),
+            caption: match.caption ? String(match.caption) : undefined,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [params.id]);
+
+  const creator = liveUser
+    ? {
+        ...baseCreator,
+        name: liveUser.name || liveUser.username || baseCreator.name,
+        verified: typeof liveUser.isVerified === 'boolean' ? liveUser.isVerified : baseCreator.verified,
+        bio: liveUser.bio ? [liveUser.bio] : baseCreator.bio,
+        avatar: liveUser.avatar ? { uri: liveUser.avatar } : baseCreator.avatar,
+        stats: {
+          ...baseCreator.stats,
+          followers:
+            typeof liveStats?.followers === 'number' ? String(liveStats.followers) : '0',
+          following:
+            typeof liveStats?.following === 'number' ? String(liveStats.following) : '0',
+          posts: String(livePosts.length),
+          shorts: String(liveShorts.length),
+        },
+      }
+    : baseCreator;
+  const following = isFollowing(creator.id);
+  const [tab, setTab] = useState<'grid' | 'shorts'>('grid');
+  const scrollRef = useRef<ScrollView>(null);
+  const tabsYRef = useRef(0);
+
+  const matchedStoryUser = orderedUsers.find((u) => {
+    if (!u.items?.length) return false;
+    const uName = String(u.username || '').toLowerCase();
+    const cHandle = String(creator.handle || '').toLowerCase();
+    const cName = String(creator.name || '').toLowerCase();
+    return u.userId === creator.id || (!!uName && (uName === cHandle || uName === cName));
+  });
+  const hasStory = !!matchedStoryUser || !!liveStoryItem;
+
+  const handleAvatarPress = () => {
+    if (hasStory) {
+      setShowAvatarOptions(true);
+    } else {
+      setShowProfileImage(true);
+    }
+  };
+
+  const handleOpenStory = () => {
+    setShowAvatarOptions(false);
+    if (matchedStoryUser) {
+      setShowStoryViewer(true);
+    } else if (liveStoryItem) {
+      setShowLiveStoryModal(true);
+    }
+  };
+
+  const textPrimary = theme.isDark ? theme.colors.textPrimary : '#000000';
+  const textSecondary = theme.isDark ? theme.colors.textSecondary : '#667085';
+  const circleBg = theme.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)';
+  const pillBg = theme.isDark ? '#161B2E' : '#EFEFEF';
+  const topOffset = Math.max(insets.top, fx(40));
+  const sidePad = fx(16);
+  const colGap = fx(10);
+  const tileWidth = Math.floor((screenWidth - sidePad * 2 - colGap) / 2);
+  const postHeight = Math.round(tileWidth * 1.05);
+  const shortHeight = Math.round(tileWidth * 1.55);
+
+  const stats = [
+    { label: 'Following', value: creator.stats.following },
+    { label: 'Followers', value: creator.stats.followers },
+    { label: 'Posts', value: creator.stats.posts },
+    { label: 'Shorts', value: creator.stats.shorts },
+  ];
+
+  return (
+    <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
+      <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
+
+      {!theme.isDark && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(228,228,228,0.9)', 'rgba(228,228,228,0.9)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.35, 1]}
+          style={[styles.topFade, { height: topOffset + fx(190) }]}
+        />
+      )}
+
+      {/* Header */}
+      <View style={[styles.header, { top: topOffset }]}>
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityLabel="Back"
+          style={[styles.circleBtn, { backgroundColor: circleBg }]}
+        >
+          <ChevronLeft size={22} color={textPrimary} />
+        </Pressable>
+
+        <View style={styles.headerNameRow}>
+          <Text style={[styles.headerName, { color: textPrimary }]}>{creator.name}</Text>
+          {creator.verified && <BadgeCheck size={17} color="#5F03FF" />}
+        </View>
+
+        <View style={{ width: fx(44) }} />
+      </View>
+
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={{
+          paddingTop: topOffset + fx(68),
+          paddingBottom: insets.bottom + fx(36),
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Avatar + Stats */}
+        <View style={styles.topRow}>
+          <Pressable
+            onPress={handleAvatarPress}
+            accessibilityLabel="Profile photo options"
+            style={styles.avatarBox}
+          >
+            <Image source={creator.avatar} style={styles.avatarImg} contentFit="cover" />
+            <Image source={A.avatarRing} style={styles.avatarRing} />
+          </Pressable>
+
+          <View style={styles.statsRow}>
+            {stats.map((s) => (
+              <TouchableOpacity
+                key={s.label}
+                activeOpacity={0.7}
+                onPress={() => {
+                  if (s.label === 'Following') {
+                    router.push(
+                      `/following-list?userId=${encodeURIComponent(creator.id)}&name=${encodeURIComponent(creator.name)}` as never,
+                    );
+                  } else if (s.label === 'Followers') {
+                    router.push(
+                      `/followers-list?userId=${encodeURIComponent(creator.id)}&name=${encodeURIComponent(creator.name)}` as never,
+                    );
+                  } else if (s.label === 'Posts') {
+                    setTab('grid');
+                    scrollRef.current?.scrollTo({
+                      y: Math.max(0, tabsYRef.current - topOffset - fx(68)),
+                      animated: true,
+                    });
+                  } else if (s.label === 'Shorts') {
+                    setTab('shorts');
+                    scrollRef.current?.scrollTo({
+                      y: Math.max(0, tabsYRef.current - topOffset - fx(68)),
+                      animated: true,
+                    });
+                  }
+                }}
+                style={styles.statCol}
+              >
+                <Text style={[styles.statNum, { color: textPrimary }]}>{s.value}</Text>
+                <Text style={styles.statLabel}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        {/* Bio */}
+        <View style={styles.bioBlock}>
+          <Text style={[styles.bioTitle, { color: textPrimary }]}>{creator.role}</Text>
+          <Text style={[styles.bioLine, { color: textSecondary }]}>{creator.bio}</Text>
+          <Text style={styles.bioEmail}>{creator.email}</Text>
+        </View>
+
+        {/* Action Buttons: Follow / Following + Message */}
+        <View style={styles.btnRow}>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() =>
+              toggleFollow({
+                id: creator.id,
+                name: creator.name,
+                handle: creator.handle,
+                about: creator.role,
+              })
+            }
+            style={[
+              styles.pill,
+              following ? { backgroundColor: pillBg } : { backgroundColor: '#5F03FF' },
+            ]}
+          >
+            <Text style={[styles.pillText, { color: following ? textPrimary : '#FFFFFF' }]}>
+              {following ? 'Following' : 'Follow'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => router.push(`/chat/${creator.id}?name=${encodeURIComponent(creator.name)}` as never)}
+            style={[styles.pill, { backgroundColor: pillBg }]}
+          >
+            <Text style={[styles.pillText, { color: textPrimary }]}>Message</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Tabs */}
+        <View
+          style={styles.tabsRow}
+          onLayout={(e) => {
+            tabsYRef.current = e.nativeEvent.layout.y;
+          }}
+        >
+          {[
+            { key: 'grid' as const, src: A.tabGrid },
+            { key: 'shorts' as const, src: A.tabPlay },
+          ].map((t) => {
+            const active = tab === t.key;
+            return (
+              <Pressable key={t.key} onPress={() => setTab(t.key)} style={styles.tabBtn}>
+                <Image
+                  source={t.src}
+                  style={[styles.tabIcon, theme.isDark && { tintColor: '#FFFFFF' }, !active && { opacity: 0.45 }]}
+                  contentFit="contain"
+                />
+                {active && <View style={styles.tabUnderline} />}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* 2-Column Aligned Grid: Posts vs Shorts */}
+        {tab === 'grid' ? (
+          livePosts.length === 0 ? (
+            <View style={{ paddingVertical: fx(48), alignItems: 'center' }}>
+              <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: textSecondary }}>
+                No posts yet.
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.grid, { paddingHorizontal: sidePad, gap: colGap }]}>
+              {livePosts.map((post, i) => {
+                const mediaUrl =
+                  post?.media?.[0]?.thumbnail_url ||
+                  post?.media?.[0]?.cdn_url ||
+                  post?.media?.[0]?.thumbnailUrl ||
+                  post?.media?.[0]?.url ||
+                  post?.imageUrl ||
+                  null;
+                const fullUrl =
+                  post?.media?.[0]?.cdn_url ||
+                  post?.media?.[0]?.url ||
+                  mediaUrl ||
+                  null;
+                return (
+                  <TouchableOpacity
+                    key={post?.id || `post-${i}`}
+                    activeOpacity={0.9}
+                    onPress={() => setPostsFeedIndex(i)}
+                    style={[styles.gridTile, { width: tileWidth, height: postHeight }]}
+                  >
+                    {mediaUrl ? (
+                      <Image source={{ uri: mediaUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                    ) : (
+                      <View
+                        style={[
+                          StyleSheet.absoluteFill,
+                          {
+                            padding: fx(12),
+                            justifyContent: 'center',
+                            backgroundColor: theme.isDark ? '#161B2E' : '#F4F4F6',
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: textPrimary }} numberOfLines={4}>
+                          {post?.caption || post?.content || 'Post'}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )
+        ) : liveShorts.length === 0 ? (
+          <View style={{ paddingVertical: fx(48), alignItems: 'center' }}>
+            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: textSecondary }}>
+              No shorts yet.
+            </Text>
+          </View>
+        ) : (
+          <View style={[styles.grid, { paddingHorizontal: sidePad, gap: colGap }]}>
+            {liveShorts.map((shortItem, i) => {
+              const thumbUrl =
+                shortItem?.media?.[0]?.thumbnail_url ||
+                shortItem?.media?.[0]?.cdn_url ||
+                shortItem?.media?.[0]?.thumbnailUrl ||
+                shortItem?.media?.[0]?.url ||
+                null;
+              return (
+                <TouchableOpacity
+                  key={shortItem?.id || `short-${i}`}
+                  activeOpacity={0.9}
+                  onPress={() =>
+                    router.push(
+                      `/(tabs)/shorts?authorId=${encodeURIComponent(creator.id)}&shortId=${encodeURIComponent(String(shortItem?.id || ''))}` as never,
+                    )
+                  }
+                  style={[styles.gridTile, { width: tileWidth, height: shortHeight }]}
+                >
+                  {thumbUrl ? (
+                    <Image source={{ uri: thumbUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                  ) : null}
+                  <LinearGradient
+                    colors={['transparent', 'rgba(0,0,0,0.65)']}
+                    style={styles.shortGradient}
+                  />
+                  <View style={styles.shortBadge}>
+                    <Play size={12} color="#FFFFFF" fill="#FFFFFF" />
+                    <Text style={styles.shortViews}>{String(shortItem?.views_count ?? shortItem?.viewsCount ?? 0)}</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Two-option sheet when user has an active story */}
+      <Modal
+        visible={showAvatarOptions}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAvatarOptions(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setShowAvatarOptions(false)}>
+          <Pressable
+            style={[
+              styles.optionSheet,
+              {
+                backgroundColor: theme.isDark ? '#161B2E' : '#FFFFFF',
+                paddingBottom: Math.max(insets.bottom, fx(16)) + fx(8),
+              },
+            ]}
+            onPress={() => {}}
+          >
+            <View style={styles.sheetHandle} />
+            <Text style={[styles.sheetTitle, { color: textPrimary }]}>{creator.name}</Text>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => {
+                setShowAvatarOptions(false);
+                setShowProfileImage(true);
+              }}
+              style={[styles.optionBtn, { backgroundColor: pillBg }]}
+            >
+              <ImageIcon size={20} color={textPrimary} />
+              <Text style={[styles.optionText, { color: textPrimary }]}>View Profile Image</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={handleOpenStory}
+              style={[styles.optionBtn, { backgroundColor: '#5F03FF' }]}
+            >
+              <Eye size={20} color="#FFFFFF" />
+              <Text style={[styles.optionText, { color: '#FFFFFF' }]}>View Story</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Full-screen profile image preview (matching My Profile view) */}
+      <Modal
+        visible={showProfileImage}
+        transparent={false}
+        animationType="fade"
+        onRequestClose={() => setShowProfileImage(false)}
+      >
+        <View style={styles.fullProfileRoot}>
+          {liveUser?.avatar ? (
+            <Image
+              source={{ uri: liveUser.avatar }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              blurRadius={45}
+            />
+          ) : null}
+          <LinearGradient
+            colors={['rgba(245,245,247,0.92)', 'rgba(210,206,198,0.88)', 'rgba(138,132,120,0.92)']}
+            style={StyleSheet.absoluteFill}
+          />
+
+          <View style={[styles.fullProfileHeader, { paddingTop: Math.max(insets.top, fx(20)) + fx(8) }]}>
+            <View style={{ width: fx(40) }} />
+            <Text style={styles.fullHeaderHandle} numberOfLines={1}>
+              {liveUser?.username ? `@${liveUser.username}` : creator.name}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setShowProfileImage(false)}
+              style={styles.fullHeaderIconBtn}
+              accessibilityLabel="Close profile image"
+            >
+              <X size={24} color="#101828" />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.fullCenterWrap}>
+            {liveUser?.avatar ? (
+              <Image source={{ uri: liveUser.avatar }} style={styles.fullAvatarCircle} contentFit="cover" />
+            ) : (
+              <UserAvatar uri={null} size={fx(240)} />
+            )}
+          </View>
+
+          <View style={[styles.fullActionsRow, { paddingBottom: Math.max(insets.bottom, fx(20)) + fx(24) }]}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => {
+                const handle = liveUser?.username ? `@${liveUser.username}` : creator.name;
+                Share.share({
+                  message: `Check out ${creator.name} on INFLIQ (${handle})`,
+                }).catch(() => {});
+              }}
+              style={styles.fullActionItem}
+            >
+              <View style={styles.fullActionCircle}>
+                <Share2 size={22} color="#101828" />
+              </View>
+              <Text style={styles.fullActionLabel}>Share profile</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={async () => {
+                const profileUrl = `https://infliq.app/@${liveUser?.username || creator.id}`;
+                try {
+                  const Clipboard = require('expo-clipboard');
+                  if (Clipboard?.setStringAsync) {
+                    await Clipboard.setStringAsync(profileUrl);
+                  }
+                } catch {
+                  /* ignore if clipboard unavailable */
+                }
+                Alert.alert('Link Copied', profileUrl);
+              }}
+              style={styles.fullActionItem}
+            >
+              <View style={styles.fullActionCircle}>
+                <Link2 size={22} color="#101828" />
+              </View>
+              <Text style={styles.fullActionLabel}>Copy link</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => {
+                const handle = liveUser?.username ? `@${liveUser.username}` : creator.name;
+                Alert.alert('Profile QR Code', `INFLIQ Profile: ${handle}\nhttps://infliq.app/@${liveUser?.username || creator.id}`);
+              }}
+              style={styles.fullActionItem}
+            >
+              <View style={styles.fullActionCircle}>
+                <QrCode size={22} color="#101828" />
+              </View>
+              <Text style={styles.fullActionLabel}>QR code</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Story Viewer for matched story user */}
+      {matchedStoryUser && (
+        <StoryViewer
+          visible={showStoryViewer}
+          initialUserId={matchedStoryUser.userId}
+          onClose={() => setShowStoryViewer(false)}
+        />
+      )}
+
+      {/* Live story viewer fallback when story comes from API */}
+      <Modal
+        visible={showLiveStoryModal}
+        transparent={false}
+        animationType="fade"
+        onRequestClose={() => setShowLiveStoryModal(false)}
+      >
+        <View style={styles.liveStoryRoot}>
+          <Pressable
+            onPress={() => setShowLiveStoryModal(false)}
+            accessibilityLabel="Close story"
+            style={[styles.previewCloseBtn, { top: Math.max(insets.top, fx(20)) + fx(8) }]}
+          >
+            <X size={24} color="#FFFFFF" />
+          </Pressable>
+          {liveStoryItem && (
+            <Image
+              source={{ uri: liveStoryItem.mediaUrl }}
+              style={StyleSheet.absoluteFill}
+              contentFit="contain"
+            />
+          )}
+          {liveStoryItem?.caption ? (
+            <View style={[styles.liveStoryCaptionBox, { bottom: Math.max(insets.bottom, fx(20)) + fx(16) }]}>
+              <Text style={styles.liveStoryCaption}>{liveStoryItem.caption}</Text>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+
+      {/* Full-screen gallery post image preview */}
+      <ProfilePostsFeedModal
+        visible={postsFeedIndex !== null}
+        title="Posts"
+        posts={livePosts.map((post): ProfileFeedPost => {
+          const img =
+            post?.media?.[0]?.cdn_url ||
+            post?.media?.[0]?.url ||
+            post?.media?.[0]?.thumbnail_url ||
+            post?.media?.[0]?.thumbnailUrl ||
+            post?.imageUrl ||
+            null;
+          return {
+            id: String(post?.id || ''),
+            authorId: String(post?.author_id || post?.author?.id || creator.id),
+            authorName: String(post?.author?.name || creator.name),
+            authorUsername: String(post?.author?.username || creator.handle),
+            authorAvatar: post?.author?.avatar ? String(post.author.avatar) : liveUser?.avatar || null,
+            imageUrl: img ? String(img) : null,
+            caption: String(post?.caption || post?.content || ''),
+            likesCount: Number(post?.likes_count ?? post?.likesCount ?? 0),
+            commentsCount: Number(post?.comments_count ?? post?.commentsCount ?? 0),
+            sharesCount: Number(post?.shares_count ?? post?.sharesCount ?? 0),
+          };
+        })}
+        initialIndex={postsFeedIndex ?? 0}
+        onClose={() => setPostsFeedIndex(null)}
+      />
+      <Modal
+        visible={!!selectedGalleryImg}
+        transparent={false}
+        animationType="fade"
+        onRequestClose={() => setSelectedGalleryImg(null)}
+      >
+        <View style={styles.liveStoryRoot}>
+          <Pressable
+            onPress={() => setSelectedGalleryImg(null)}
+            accessibilityLabel="Close post image"
+            style={[styles.previewCloseBtn, { top: Math.max(insets.top, fx(20)) + fx(8) }]}
+          >
+            <X size={24} color="#FFFFFF" />
+          </Pressable>
+          {selectedGalleryImg ? (
+            <Image source={selectedGalleryImg} style={StyleSheet.absoluteFill} contentFit="contain" />
+          ) : null}
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  topFade: { position: 'absolute', top: 0, left: 0, right: 0 },
+  header: {
+    position: 'absolute',
+    left: fx(20),
+    right: fx(20),
+    zIndex: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  circleBtn: {
+    width: fx(44),
+    height: fx(44),
+    borderRadius: fx(22),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(6),
+  },
+  headerName: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(18),
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: fx(22),
+    gap: fx(18),
+  },
+  avatarBox: {
+    width: fx(75),
+    height: fx(75),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarImg: {
+    width: fx(69),
+    height: fx(69),
+    borderRadius: fx(34.5),
+  },
+  avatarRing: {
+    position: 'absolute',
+    width: fx(75),
+    height: fx(75),
+  },
+  statsRow: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  statCol: {
+    alignItems: 'center',
+  },
+  statNum: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(18),
+  },
+  statLabel: {
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(11.5),
+    color: '#939393',
+    marginTop: fx(2),
+  },
+  bioBlock: {
+    paddingHorizontal: fx(22),
+    marginTop: fx(16),
+    gap: fx(4),
+  },
+  bioTitle: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(15),
+  },
+  bioLine: {
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(13.5),
+    lineHeight: fx(19),
+  },
+  bioEmail: {
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(13),
+    color: '#5F03FF',
+  },
+  btnRow: {
+    flexDirection: 'row',
+    paddingHorizontal: fx(22),
+    marginTop: fx(18),
+    gap: fx(14),
+  },
+  pill: {
+    flex: 1,
+    height: fx(44),
+    borderRadius: fx(50),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillText: {
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(14),
+  },
+  tabsRow: {
+    flexDirection: 'row',
+    marginTop: fx(22),
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E4E4E4',
+  },
+  tabBtn: {
+    flex: 1,
+    height: fx(44),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabIcon: {
+    width: fx(20),
+    height: fx(20),
+  },
+  tabUnderline: {
+    position: 'absolute',
+    bottom: 0,
+    width: fx(44),
+    height: fx(2.5),
+    borderRadius: fx(2),
+    backgroundColor: '#5F03FF',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingTop: fx(14),
+  },
+  gridTile: {
+    borderRadius: fx(16),
+    overflow: 'hidden',
+    backgroundColor: '#E5E7EB',
+  },
+  shortGradient: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: fx(56),
+  },
+  shortBadge: {
+    position: 'absolute',
+    left: fx(10),
+    bottom: fx(10),
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(5),
+  },
+  shortViews: {
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(12),
+    color: '#FFFFFF',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
+  },
+  optionSheet: {
+    borderTopLeftRadius: fx(24),
+    borderTopRightRadius: fx(24),
+    paddingHorizontal: fx(20),
+    paddingTop: fx(12),
+    gap: fx(12),
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: fx(40),
+    height: fx(4),
+    borderRadius: fx(2),
+    backgroundColor: '#9CA3AF',
+    marginBottom: fx(4),
+  },
+  sheetTitle: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(17),
+    textAlign: 'center',
+    marginBottom: fx(4),
+  },
+  optionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: fx(10),
+    height: fx(50),
+    borderRadius: fx(25),
+  },
+  optionText: {
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(15),
+  },
+  previewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: fx(24),
+  },
+  previewCloseBtn: {
+    position: 'absolute',
+    right: fx(20),
+    width: fx(44),
+    height: fx(44),
+    borderRadius: fx(22),
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  previewAvatar: {
+    width: fx(280),
+    height: fx(280),
+    borderRadius: fx(140),
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.25)',
+  },
+  previewName: {
+    marginTop: fx(18),
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(18),
+    color: '#FFFFFF',
+  },
+  fullProfileRoot: {
+    flex: 1,
+    backgroundColor: '#E5E7EB',
+    justifyContent: 'space-between',
+  },
+  fullProfileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: fx(20),
+  },
+  fullHeaderIconBtn: {
+    width: fx(40),
+    height: fx(40),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullHeaderHandle: {
+    flex: 1,
+    textAlign: 'center',
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(18),
+    color: '#101828',
+  },
+  fullCenterWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullAvatarCircle: {
+    width: fx(240),
+    height: fx(240),
+    borderRadius: fx(120),
+  },
+  fullActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    paddingHorizontal: fx(16),
+  },
+  fullActionItem: {
+    alignItems: 'center',
+    gap: fx(8),
+  },
+  fullActionCircle: {
+    width: fx(54),
+    height: fx(54),
+    borderRadius: fx(27),
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  fullActionLabel: {
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(12),
+    color: '#101828',
+  },
+  liveStoryRoot: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  liveStoryCaptionBox: {
+    position: 'absolute',
+    left: fx(20),
+    right: fx(20),
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: fx(12),
+    padding: fx(12),
+  },
+  liveStoryCaption: {
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(14),
+    color: '#FFFFFF',
+    textAlign: 'center',
+  },
+});

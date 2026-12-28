@@ -3,7 +3,6 @@ import {
   Alert,
   FlatList,
   Linking,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,7 +12,8 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 import { authApi, paymentApi } from '../services/api';
 import { InfliqButton, InfliqInput } from '../components/ui/InfliqAuthPrimitives';
@@ -33,8 +33,12 @@ const LIVE_STREAMS = [
 export default function LiveStreamingScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ mode?: string }>();
 
-  const [mode, setMode] = useState<'watch' | 'broadcast'>('watch');
+  const [mode, setMode] = useState<'watch' | 'broadcast'>(
+    params.mode === 'broadcast' || params.mode === 'go-live' ? 'broadcast' : 'watch',
+  );
   const [selectedStream, setSelectedStream] = useState(LIVE_STREAMS[0]);
   const [hearts, setHearts] = useState(128);
   const [commentText, setCommentText] = useState('');
@@ -91,13 +95,17 @@ export default function LiveStreamingScreen() {
       Alert.alert('Stream Title', 'Enter a title before going live.');
       return;
     }
-    setIsLive((v) => !v);
+    const next = !isLive;
+    setIsLive(next);
+    if (next) {
+      router.push('/live' as never);
+    }
   };
 
   const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
+    <View style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault, paddingTop: Math.max(insets.top, 28) + 6, paddingBottom: insets.bottom }]}>
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
@@ -257,7 +265,7 @@ export default function LiveStreamingScreen() {
           />
         </ScrollView>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

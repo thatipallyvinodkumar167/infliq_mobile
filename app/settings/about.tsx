@@ -1,6 +1,7 @@
 import React from 'react';
 import { Linking, Text, View } from 'react-native';
 import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
 import { fx, infliqFonts } from '../../theme';
 import { C, Group, Intro, Row, SectionDivider, SettingsPage } from '../../components/ui/SettingsKit';
 
@@ -13,6 +14,7 @@ const I = {
 };
 
 export default function About() {
+  const router = useRouter();
   return (
     <SettingsPage title="About" section="More info & Support" note="© 2026 INFLIQ. All rights reserved.">
       {/* Brand block: 24 vertical padding, 10 gap, centred */}
@@ -37,8 +39,8 @@ export default function About() {
       </Group>
       <SectionDivider />
       <Group heading="Legal & policies">
-        <Row label="Terms of service" chevron />
-        <Row label="Privacy policy" chevron />
+        <Row label="Terms of service" chevron onPress={() => router.push('/settings/terms' as never)} />
+        <Row label="Privacy policy" chevron onPress={() => router.push('/settings/privacy' as never)} />
         <Row label="Community guidelines" chevron />
         <Row label="Open-source licenses" chevron />
       </Group>
