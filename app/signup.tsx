@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useRouter } from 'expo-router';
+import { useAuth } from '../hooks/useAuth';
 import { ApiError, authApi } from '../services/api';
+import { validateOtp, validatePassword, validatePhone, validateUsername } from '../services/validation';
 import {
   AuthButton,
   AuthInlineAction,
@@ -14,6 +16,7 @@ import {
 // Figma: New User Register 4:24191, then Registration success 4:24236.
 export default function SignupScreen() {
   const router = useRouter();
+  const { login } = useAuth();
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [username, setUsername] = useState('');
@@ -27,8 +30,9 @@ export default function SignupScreen() {
 
   const handleSendOtp = async () => {
     setErrorMsg(null);
-    if (phone.trim().length < 6) {
-      setErrorMsg('Enter a valid mobile number first.');
+    const phoneCheck = validatePhone(phone);
+    if (!phoneCheck.valid) {
+      setErrorMsg(phoneCheck.error || 'Enter a valid mobile number first.');
       return;
     }
     setSendingOtp(true);
@@ -44,12 +48,26 @@ export default function SignupScreen() {
 
   const handleRegister = async () => {
     setErrorMsg(null);
-    if (!phone.trim() || !username.trim() || !password || !confirmPassword) {
-      setErrorMsg('Please fill in all required fields.');
+    const phoneCheck = validatePhone(phone);
+    if (!phoneCheck.valid) {
+      setErrorMsg(phoneCheck.error!);
       return;
     }
-    if (password.length < 8) {
-      setErrorMsg('Password must be at least 8 characters.');
+    const userCheck = validateUsername(username);
+    if (!userCheck.valid) {
+      setErrorMsg(userCheck.error!);
+      return;
+    }
+    if (otp.trim()) {
+      const otpCheck = validateOtp(otp);
+      if (!otpCheck.valid) {
+        setErrorMsg(otpCheck.error!);
+        return;
+      }
+    }
+    const pwCheck = validatePassword(password, 8);
+    if (!pwCheck.valid) {
+      setErrorMsg(pwCheck.error!);
       return;
     }
     if (password !== confirmPassword) {
@@ -65,8 +83,9 @@ export default function SignupScreen() {
         password,
         confirmPassword,
       });
+      await login(username.trim(), password);
       setRegistered(true);
-      setTimeout(() => router.replace('/(tabs)'), 1400);
+      setTimeout(() => router.replace('/(tabs)/explore-screen'), 1400);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Registration failed. Please try again.');
     } finally {

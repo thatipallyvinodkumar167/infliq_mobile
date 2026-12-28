@@ -6,6 +6,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PostEditorModal } from '../../components/create/PostEditorModal';
+import { useAuth } from '../../hooks/useAuth';
+import { useStories } from '../../hooks/useStories';
+import { mediaV2Api, postsV2Api, usersV2Api, type PostType } from '../../services/infliqApi';
 import { fx, infliqFonts } from '../../theme';
 
 /* Create Post — Figma 4:21365. Numbers are Figma px (430 × 932 frame). */
@@ -61,24 +65,50 @@ const COL_W = [136.553, 135.598, 136.553];
 const ROW_Y = [0, 156.61, 313.21, 470, 626.61, 783.21, 940, 1096.61, 1253.21];
 const TILE_H = 152.787;
 
-type Mode = 'POST' | 'LIVE' | 'STORY' | 'GHOST NOTE' | 'VERIFIED';
-const MODES: { m: Mode; x: number }[] = [
-  { m: 'POST', x: 65.83 },
-  { m: 'LIVE', x: 116 },
-  { m: 'STORY', x: 163 },
-  { m: 'GHOST NOTE', x: 225 },
-  { m: 'VERIFIED', x: 332 },
+type Mode = 'POST' | 'SHORT' | 'LIVE' | 'STORY' | 'GHOST NOTE' | 'VERIFIED' | 'PROFILE IMAGE';
+const MODES: { m: Mode; label: string }[] = [
+  { m: 'POST', label: 'POST' },
+  { m: 'SHORT', label: 'SHORT' },
+  { m: 'STORY', label: 'STORY' },
+  { m: 'LIVE', label: 'LIVE' },
+  { m: 'GHOST NOTE', label: 'GHOST' },
+  { m: 'VERIFIED', label: 'VERIFIED' },
 ];
 
-const PARAM_MODE: Record<string, Mode> = { post: 'POST', short: 'POST', hashtag: 'POST', live: 'LIVE', story: 'STORY', ghost: 'GHOST NOTE', verified: 'VERIFIED' };
+const MODE_TITLES: Record<Mode, string> = {
+  POST: 'Create Post',
+  SHORT: 'Create Short',
+  LIVE: 'Create Live',
+  STORY: 'Create Story',
+  'GHOST NOTE': 'Create Ghost Note',
+  VERIFIED: 'Create Verified',
+  'PROFILE IMAGE': 'Create Profile Image',
+};
+
+const PARAM_MODE: Record<string, Mode> = {
+  post: 'POST',
+  short: 'SHORT',
+  hashtag: 'POST',
+  live: 'LIVE',
+  story: 'STORY',
+  ghost: 'GHOST NOTE',
+  verified: 'VERIFIED',
+  avatar: 'PROFILE IMAGE',
+  profile: 'PROFILE IMAGE',
+};
 
 type Source = number | { uri: string };
 
 export default function CreatePostScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user, updateUser } = useAuth();
+  const { refreshStories } = useStories();
   const [selected, setSelected] = useState<string>('1-1'); // column-row key; Figma selects the hills photo
   const [preview, setPreview] = useState<Source>(A.preview);
+  const [deviceAsset, setDeviceAsset] = useState<{ uri: string; type?: string; mimeType?: string; fileSize?: number } | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const params = useLocalSearchParams<{ mode?: string }>();
   const [mode, setMode] = useState<Mode>('POST');
   // The create menu (Figma 4:21321) opens this screen in a given mode.
@@ -90,20 +120,155 @@ export default function CreatePostScreen() {
 
   const pick = (key: string, src: Source) => {
     setSelected(key);
+    setDeviceAsset(null);
     setPreview(key === '1-1' ? A.preview : src);
   };
 
   const openDevicePicker = async () => {
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.9 });
     if (!res.canceled && res.assets[0]?.uri) {
+      const asset = res.assets[0];
       setSelected('device');
-      setPreview({ uri: res.assets[0].uri });
+      setDeviceAsset({
+        uri: asset.uri,
+        type: asset.type ?? undefined,
+        mimeType: asset.mimeType ?? undefined,
+        fileSize: asset.fileSize ?? undefined,
+      });
+      setPreview({ uri: asset.uri });
     }
   };
 
-  const handleNext = () => {
-    Alert.alert('Post Ready', `Published as ${mode}!`);
-    router.push('/(tabs)/explore-screen' as never);
+  const publishPost = async (editorOpts?: {
+    caption: string;
+    filterId: string;
+    audioLabel: string | null;
+    overlayText: string;
+    sticker: string | null;
+    ratio: string;
+  }) => {
+    if (publishing) return;
+    setPublishing(true);
+    try {
+      const postType: PostType =
+        mode === 'STORY'
+          ? 'story'
+          : mode === 'GHOST NOTE'
+            ? 'ghost_note'
+            : mode === 'VERIFIED'
+              ? 'verified_voice'
+              : mode === 'SHORT'
+                ? 'short'
+                : 'post';
+
+      const mediaIds: string[] = [];
+      if (deviceAsset?.uri) {
+        const isVideo = deviceAsset.type === 'video' || (deviceAsset.mimeType || '').startsWith('video/');
+        const mimeType = deviceAsset.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg');
+        const sizeBytes = deviceAsset.fileSize || 1024 * 256;
+        const presign: any = await mediaV2Api.presign({
+          kind: isVideo ? 'video' : 'image',
+          mimeType,
+          sizeBytes,
+        });
+        if (presign?.uploadUrl && presign?.mediaId) {
+          const blob = await (await fetch(deviceAsset.uri)).blob();
+          const upRes = await fetch(presign.uploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': mimeType },
+            body: blob,
+          });
+          if (!upRes.ok) throw new Error(`Media upload failed: HTTP ${upRes.status}`);
+          await mediaV2Api.complete(presign.mediaId);
+          await mediaV2Api.getStatus(presign.mediaId).catch(() => {});
+          mediaIds.push(presign.mediaId);
+        }
+      }
+
+      const finalCaption =
+        editorOpts?.caption ||
+        (editorOpts?.overlayText ? editorOpts.overlayText : `Shared via INFLIQ (${mode})`);
+
+      await postsV2Api.create({
+        type: postType,
+        caption: finalCaption,
+        visibility: 'public',
+        mediaIds,
+        ...(editorOpts?.audioLabel ? { audioTrack: { title: editorOpts.audioLabel } } : {}),
+        ...(editorOpts?.filterId && editorOpts.filterId !== 'normal'
+          ? { filterMetadata: { filter: editorOpts.filterId, ratio: editorOpts.ratio, sticker: editorOpts.sticker } }
+          : {}),
+      } as any);
+      if (postType === 'story') {
+        await refreshStories().catch(() => {});
+      }
+      setEditorOpen(false);
+      Alert.alert('Published', `Your ${mode.toLowerCase()} has been published!`);
+      router.push('/(tabs)/explore-screen' as never);
+    } catch (err: any) {
+      Alert.alert('Publish Failed', err?.message || 'Unable to publish.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleNext = async () => {
+    if (publishing) return;
+    if (mode !== 'PROFILE IMAGE') {
+      setEditorOpen(true);
+      return;
+    }
+    setPublishing(true);
+    try {
+      if (mode === 'PROFILE IMAGE') {
+        if (!deviceAsset?.uri) {
+          Alert.alert('Select Photo', 'Tap the camera tile to select a profile photo from your device.');
+          setPublishing(false);
+          return;
+        }
+        const mimeType = deviceAsset.mimeType || 'image/jpeg';
+        const sizeBytes = deviceAsset.fileSize || 1024 * 256;
+        let avatarUrl = deviceAsset.uri;
+        try {
+          const presign: any = await mediaV2Api.presign({
+            kind: 'image',
+            mimeType,
+            sizeBytes,
+          });
+          if (presign?.uploadUrl && presign?.mediaId) {
+            const blob = await (await fetch(deviceAsset.uri)).blob();
+            const upRes = await fetch(presign.uploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': mimeType },
+              body: blob,
+            });
+            if (!upRes.ok) throw new Error(`Media upload failed: HTTP ${upRes.status}`);
+            await mediaV2Api.complete(presign.mediaId);
+            const st: any = await mediaV2Api.getStatus(presign.mediaId).catch(() => null);
+            const cdn = st?.media?.cdn_url || st?.cdn_url || st?.url || presign?.cdnUrl || presign?.publicUrl;
+            if (cdn) avatarUrl = String(cdn);
+          }
+        } catch {
+          /* fallback to local uri if presign fails */
+        }
+        const res: any = await usersV2Api.updateMe({ avatar: avatarUrl });
+        const updated = res?.user ?? res;
+        if (user) {
+          await updateUser({
+            ...user,
+            avatar: updated?.avatar ?? avatarUrl,
+          });
+        }
+        Alert.alert('Profile Image Updated', 'Your profile image has been updated.', [
+          { text: 'OK', onPress: () => router.push('/(tabs)/profile' as never) },
+        ]);
+        return;
+      }
+    } catch (err: any) {
+      Alert.alert('Publish Failed', err?.message || 'Unable to update profile image.');
+    } finally {
+      setPublishing(false);
+    }
   };
 
   const onMode = (m: Mode) => {
@@ -152,8 +317,18 @@ export default function CreatePostScreen() {
         pointerEvents="none"
       />
 
-      <Text style={[styles.title, { top: shift + fx(46) }]}>Create Post</Text>
-      <Pressable onPress={() => router.back()} style={{ position: 'absolute', left: fx(6), top: shift + fx(10) }} accessibilityLabel="Close">
+      <Text style={[styles.title, { top: shift + fx(46) }]}>{MODE_TITLES[mode]}</Text>
+      <Pressable
+        onPress={() => {
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace((mode === 'PROFILE IMAGE' ? '/(tabs)/profile' : '/(tabs)/explore-screen') as never);
+          }
+        }}
+        style={{ position: 'absolute', left: fx(6), top: shift + fx(10) }}
+        accessibilityLabel="Close"
+      >
         <Image source={A.close} style={{ width: fx(84), height: fx(84) }} />
       </Pressable>
       <Pressable onPress={handleNext} style={{ position: 'absolute', left: fx(341.67), top: shift + fx(10) }} accessibilityLabel="Next">
@@ -161,21 +336,58 @@ export default function CreatePostScreen() {
       </Pressable>
 
       {/* Magic wand tab at the bottom-right of the preview */}
-      <Pressable style={[styles.wandTab, { top: shift + fx(406) }]} accessibilityLabel="Edit image">
+      <Pressable
+        onPress={() => {
+          if (mode !== 'PROFILE IMAGE') setEditorOpen(true);
+        }}
+        style={[styles.wandTab, { top: shift + fx(406) }]}
+        accessibilityLabel="Edit image"
+      >
         <Image source={A.wand} style={{ position: 'absolute', left: fx(12), top: fx(11), width: fx(18), height: fx(18) }} />
       </Pressable>
 
+      <PostEditorModal
+        visible={editorOpen}
+        previewSource={preview}
+        modeLabel={mode}
+        publishing={publishing}
+        onBack={() => setEditorOpen(false)}
+        onPickAnother={() => {
+          setEditorOpen(false);
+          openDevicePicker();
+        }}
+        onPublish={publishPost}
+      />
+
       {/* Mode pill: x23 y835, 384 × 60 */}
-      <View style={[styles.modePill, { top: shift + fx(835) }]}>
-        <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(217,217,217,0.2)' }]} />
-        {mode === 'POST' && <Image source={A.postIcon} style={{ position: 'absolute', left: fx(15), top: fx(20), width: fx(19.8), height: fx(19.85) }} />}
-        {MODES.map(({ m, x }) => (
-          <Pressable key={m} onPress={() => onMode(m)} hitSlop={8} style={{ position: 'absolute', left: fx(x - 23), top: fx(19) }}>
-            <Text style={mode === m ? styles.modeOn : styles.modeOff}>{m}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {mode === 'PROFILE IMAGE' ? (
+        <View style={[styles.modePill, { top: shift + fx(835), alignItems: 'center', justifyContent: 'center' }]}>
+          <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(217,217,217,0.2)' }]} />
+          <Text style={styles.modeOn}>PROFILE IMAGE</Text>
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.modePill,
+            {
+              top: shift + fx(835),
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-evenly',
+              paddingHorizontal: fx(10),
+            },
+          ]}
+        >
+          <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(217,217,217,0.2)' }]} />
+          {MODES.map(({ m, label }) => (
+            <Pressable key={m} onPress={() => onMode(m)} hitSlop={8}>
+              <Text style={mode === m ? styles.modeOn : styles.modeOff}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }

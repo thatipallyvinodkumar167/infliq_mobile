@@ -1,3 +1,4 @@
+import * as SecureStore from 'expo-secure-store';
 import { apiRequest, tokenStorage } from './client';
 
 export interface UserSummary {
@@ -32,10 +33,11 @@ export interface AuthResponse {
 
 export const authApi = {
   sendOtp(target: string, purpose: 'register' | 'reset_password' | 'login' | 'verify_contact') {
+    const channel = target.includes('@') ? 'email' : 'phone';
     return apiRequest<{ success: boolean; expiresInSeconds: number; devCode?: string }>('/auth/otp/send', {
       method: 'POST',
       auth: false,
-      body: { target, purpose },
+      body: { channel, target, purpose },
     });
   },
 
@@ -62,6 +64,8 @@ export const authApi = {
       body: input,
     });
     await tokenStorage.saveTokens(res.accessToken, res.refreshToken, res.sessionId);
+    await SecureStore.setItemAsync('accessToken', res.accessToken).catch(() => {});
+    if (res.refreshToken) await SecureStore.setItemAsync('refreshToken', res.refreshToken).catch(() => {});
     return res;
   },
 
@@ -72,6 +76,8 @@ export const authApi = {
       body: input,
     });
     await tokenStorage.saveTokens(res.accessToken, res.refreshToken, res.sessionId);
+    await SecureStore.setItemAsync('accessToken', res.accessToken).catch(() => {});
+    if (res.refreshToken) await SecureStore.setItemAsync('refreshToken', res.refreshToken).catch(() => {});
     return res;
   },
 

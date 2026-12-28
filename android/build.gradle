@@ -28,6 +28,7 @@ subprojects { subproject ->
   subproject.plugins.withId("com.android.library") {
     if (subproject.android.hasProperty("externalNativeBuild")) {
       subproject.android.externalNativeBuild.cmake.buildStagingDirectory = file("C:/tmp/cxx/${subproject.name}")
+      subproject.android.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_SHARED_LINKER_FLAGS=-lc++_shared")
     }
   }
 }

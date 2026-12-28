@@ -37,7 +37,7 @@ const ITEMS: Item[] = [
   { label: 'Create a post', route: '/(tabs)/create', ty: 534, tx: 106, icon: { src: A.post, x: 59, y: 533, w: 25.83, h: 25.83 } },
   { label: 'Create a short', route: '/(tabs)/create?mode=short', ty: 596.83, tx: 104, icon: { src: A.short, x: 59, y: 598.81, w: 25.83, h: 19.38 } },
   { label: 'Create a story', route: '/(tabs)/create?mode=story', ty: 659.83, tx: 106, icon: { src: A.story, x: 59, y: 658.83, w: 25.85, h: 25.85 } },
-  { label: 'Go live', route: '/live-studio', ty: 722.69, tx: 105, icon: { src: A.live, x: 59, y: 722.67, w: 25.79, h: 25.66 } },
+  { label: 'Go live', route: '/live-studio?mode=broadcast', ty: 722.69, tx: 105, icon: { src: A.live, x: 59, y: 722.67, w: 25.79, h: 25.66 } },
   { label: 'Create a #Hashtag', route: '/(tabs)/create?mode=hashtag', ty: 788.34, tx: 105 },
   { label: 'Verified voice', route: '/(tabs)/create?mode=verified', ty: 852.34, tx: 105, icon: { src: A.verified, x: 59, y: 852.31, w: 21.95, h: 25.82 } },
 ];
@@ -64,7 +64,7 @@ export default function CreateMenu() {
   const slide = useRef(new Animated.Value(sheetH)).current;
 
   useEffect(() => {
-    Animated.spring(slide, { toValue: 0, useNativeDriver: true, bounciness: 0, speed: 16 }).start();
+    Animated.timing(slide, { toValue: 0, duration: 180, useNativeDriver: true }).start();
   }, [slide]);
 
   const close = (then?: () => void) =>
@@ -120,6 +120,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 24,
     elevation: 16,
+    zIndex: 10,
   },
   label: { position: 'absolute', width: fx(300), fontFamily: infliqFonts.medium, fontSize: fx(20), lineHeight: fx(24), color: '#3E3E3E' },
 });

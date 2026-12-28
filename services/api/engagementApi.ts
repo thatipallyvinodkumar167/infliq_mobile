@@ -65,10 +65,26 @@ export const paymentApi = {
   listOrders() {
     return apiRequest<{ success: boolean; orders: Array<Record<string, unknown>> }>('/payments/orders');
   },
+  getOrder(orderId: string) {
+    return apiRequest<{ success: boolean; order: Record<string, unknown> }>(`/payments/orders/${orderId}`);
+  },
   verifyOrder(orderId: string, easepayid: string, status: 'success' | 'failure' | 'userCancelled' = 'success') {
     return apiRequest<{ success: boolean; order: Record<string, unknown> }>(`/payments/orders/${orderId}/verify`, {
       method: 'POST',
       body: { easepayid, status },
+    });
+  },
+  refundOrder(orderId: string, reason?: string) {
+    return apiRequest<{ success: boolean; order: Record<string, unknown> }>(`/payments/orders/${orderId}/refund`, {
+      method: 'POST',
+      body: { reason },
+    });
+  },
+  easebuzzWebhook(payload: Record<string, unknown>) {
+    return apiRequest<{ success: boolean }>('/payments/webhooks/easebuzz', {
+      method: 'POST',
+      auth: false,
+      body: payload,
     });
   },
 };

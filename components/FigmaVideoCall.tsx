@@ -21,8 +21,13 @@ type Props = {
   peer: string;
   type: 'voice' | 'video';
   timer: string;
+  statusText?: string;
   muted: boolean;
+  localStream?: any;
+  remoteStream?: any;
+  RTCViewComponent?: any;
   onToggleMute: () => void;
+  onSwitchCamera?: () => boolean;
   onEnd: () => void;
   onBack: () => void;
 };
@@ -30,20 +35,63 @@ type Props = {
 const TOP = 42; // top of the self-view, the highest element
 const BOTTOM = 872; // bottom of the call buttons
 
-export default function FigmaVideoCall({ peer, type, timer, muted, onToggleMute, onEnd, onBack }: Props) {
+export default function FigmaVideoCall({
+  peer,
+  type,
+  timer,
+  statusText,
+  muted,
+  localStream,
+  remoteStream,
+  RTCViewComponent,
+  onToggleMute,
+  onSwitchCamera,
+  onEnd,
+  onBack,
+}: Props) {
   const insets = useSafeAreaInsets();
   const [selfVisible, setSelfVisible] = useState(true);
+  const [swapped, setSwapped] = useState(false);
   const top = Math.max(insets.top + fx(8), fx(TOP)) - fx(TOP);
   // Bottom controls keep their Figma distance from the bottom edge (60 px), above the home indicator.
   const bottomGap = Math.max(fx(932 - BOTTOM), insets.bottom + fx(24));
   const b = (figmaY: number, h: number) => ({ bottom: bottomGap + fx(BOTTOM - figmaY - h) });
 
+  const renderRemoteFull = () =>
+    remoteStream && RTCViewComponent ? (
+      <RTCViewComponent streamURL={remoteStream.toURL()} objectFit="cover" style={StyleSheet.absoluteFill} />
+    ) : (
+      <Image source={A.bg} style={{ position: 'absolute', left: fx(-334), top: fx(-83), width: fx(1097), height: fx(1097) }} />
+    );
+
+  const renderLocalFull = () =>
+    localStream && RTCViewComponent ? (
+      <RTCViewComponent streamURL={localStream.toURL()} objectFit="cover" mirror style={StyleSheet.absoluteFill} />
+    ) : (
+      <Image source={A.self} style={StyleSheet.absoluteFill} contentFit="cover" />
+    );
+
+  const renderRemotePip = () =>
+    remoteStream && RTCViewComponent ? (
+      <RTCViewComponent streamURL={remoteStream.toURL()} objectFit="cover" style={StyleSheet.absoluteFill} />
+    ) : (
+      <Image source={A.bg} style={StyleSheet.absoluteFill} contentFit="cover" />
+    );
+
+  const renderLocalPip = () =>
+    localStream && RTCViewComponent ? (
+      <RTCViewComponent streamURL={localStream.toURL()} objectFit="cover" mirror style={StyleSheet.absoluteFill} />
+    ) : (
+      <Image source={A.self} style={{ position: 'absolute', left: fx(-35), top: fx(-11), width: fx(183), height: fx(183) }} />
+    );
+
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-      {/* Caller photo: 1097 square at (−334, −83) */}
-      <Image source={A.bg} style={{ position: 'absolute', left: fx(-334), top: fx(-83), width: fx(1097), height: fx(1097) }} />
+      {/* Fullscreen stream: remote by default, or local when swapped */}
+      {swapped && type === 'video' ? renderLocalFull() : renderRemoteFull()}
+
       {/* Top shade: 468 × 207 at (−27, −19), 50%, transparent 9.9% → #999 88.3% upward */}
       <LinearGradient
         colors={['rgba(153,153,153,1)', 'rgba(255,255,255,0)']}
@@ -51,11 +99,15 @@ export default function FigmaVideoCall({ peer, type, timer, muted, onToggleMute,
         style={{ position: 'absolute', left: fx(-27), top: fx(-19), width: fx(468), height: fx(207) + top, opacity: 0.5 }}
       />
 
-      {/* Self view (video only): 112 × 113, radius 20, at (293, 42); photo 183 square offset (−35, −11) */}
+      {/* Tap PiP view to swap between local and remote full-screen */}
       {type === 'video' && selfVisible ? (
-        <View style={[styles.self, { top: top + fx(42) }]}>
-          <Image source={A.self} style={{ position: 'absolute', left: fx(-35), top: fx(-11), width: fx(183), height: fx(183) }} />
-        </View>
+        <Pressable
+          accessibilityLabel="Swap video views"
+          onPress={() => setSwapped((s) => !s)}
+          style={[styles.self, { top: top + fx(42), zIndex: 10 }]}
+        >
+          {swapped ? renderRemotePip() : renderLocalPip()}
+        </Pressable>
       ) : null}
 
       <Pressable accessibilityLabel="Back" onPress={onBack} style={{ position: 'absolute', left: fx(20), top: top + fx(69) }}>
@@ -68,7 +120,7 @@ export default function FigmaVideoCall({ peer, type, timer, muted, onToggleMute,
       </Text>
       <View style={[styles.timerRow, b(783, 23)]}>
         <Image source={A.dot} style={{ width: fx(8), height: fx(8) }} />
-        <Text style={styles.timer}>{timer}</Text>
+        <Text style={styles.timer}>{statusText ? `${timer} · ${statusText}` : timer}</Text>
       </View>
 
       {/* Mic: 53 circle at (81, 819), 24 icon at (96, 833) */}
@@ -86,7 +138,10 @@ export default function FigmaVideoCall({ peer, type, timer, muted, onToggleMute,
       {/* Flip camera: 53 at (296, 818) */}
       <Pressable
         accessibilityLabel="Switch camera"
-        onPress={() => setSelfVisible((v) => !v)}
+        onPress={() => {
+          const switched = onSwitchCamera?.();
+          if (!switched) setSelfVisible((v) => !v);
+        }}
         style={[styles.abs, { left: fx(296), width: fx(53), height: fx(53) }, b(818, 53)]}
       >
         <Image source={A.flip} style={StyleSheet.absoluteFill} />

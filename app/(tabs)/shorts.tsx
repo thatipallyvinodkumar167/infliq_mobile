@@ -1,5 +1,6 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   LayoutChangeEvent,
   Pressable,
@@ -8,14 +9,22 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
-  ViewToken,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ChevronLeft, Volume2, VolumeX } from 'lucide-react-native';
 import { Video as ExpoVideo } from '../../components/media/ExpoVideo';
+import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
+import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
+import { ShareToFriendsModal, type ShareTargetItem } from '../../components/ui/ShareToFriendsModal';
 import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { useAuth } from '../../hooks/useAuth';
+import { useFollowing } from '../../hooks/useFollowing';
+import { engagementV2Api, feedV2Api, postsV2Api } from '../../services/infliqApi';
 import { authFonts, fx, infliqFonts } from '../../theme';
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -49,23 +58,19 @@ const V = {
 
 type Short = {
   id: string;
-  /** Figma poster (first frame) — Figma cannot export the video itself. */
-  poster?: number;
-  video?: number;
+  authorId: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar: string | null;
+  isVerified: boolean;
+  posterUri?: string;
+  videoUri?: string;
   caption: string;
   tag: string;
-  /** x offset of this item's overlay in Figma (items 2–3 sit 2px further right). */
-  dx: number;
-  /** x of the hashtag in Figma. */
-  tagX: number;
+  likesCount: number;
+  commentsCount: number;
+  sharesCount: number;
 };
-
-const SHORTS: Short[] = [
-  { id: 's1', poster: S.poster1, caption: 'Valley Of Nature', tag: '#Nature', dx: 0, tagX: 139 },
-  { id: 's2', video: require('../../assets/videos/short-a.mp4'), caption: 'Mexico Z Line road', tag: '#Roadtrip', dx: 2, tagX: 151 },
-  { id: 's3', video: require('../../assets/videos/short-b.mp4'), caption: 'Drone View of Horizona', tag: '#Dronephotography', dx: 2, tagX: 191 },
-  { id: 's4', video: require('../../assets/videos/short-a.mp4'), caption: 'Random Video', tag: '#Videography', dx: 0, tagX: 139 },
-];
 
 /** Top of the overlay block in Figma; it is anchored to the tab bar (Figma y 832). */
 const OV_TOP = 500;
@@ -84,39 +89,155 @@ export default function VideosScreen() {
 /* ─────────────────────────────── Shorts ─────────────────────────────── */
 
 function ShortsView({ onVision }: { onVision: () => void }) {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ authorId?: string; shortId?: string }>();
+  const filterAuthorId = typeof params.authorId === 'string' && params.authorId.trim() ? params.authorId.trim() : '';
+  const initialShortId = typeof params.shortId === 'string' && params.shortId.trim() ? params.shortId.trim() : '';
   const [pageH, setPageH] = useState(0);
   const [active, setActive] = useState(0);
+  const [shorts, setShorts] = useState<Short[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const topOffset = Math.max(insets.top, fx(STATUS_H)) - fx(STATUS_H);
+
+  const loadShorts = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res: any = filterAuthorId
+        ? await postsV2Api.list({ type: 'short', authorId: filterAuthorId })
+        : await feedV2Api.shorts();
+      const rawAll: any[] = Array.isArray(res?.shorts)
+        ? res.shorts
+        : Array.isArray(res?.posts)
+          ? res.posts
+          : Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res)
+              ? res
+              : [];
+      const raw = filterAuthorId
+        ? rawAll.filter((s) => String(s?.author?.id || s?.author_id || '') === filterAuthorId)
+        : rawAll;
+      const mapped: Short[] = raw.map((s) => {
+        const m = s?.media?.[0];
+        const isVideo = m?.kind === 'video' || (m?.mime_type || '').startsWith('video/') || !!m?.hls_url;
+        const uri = m?.cdn_url || m?.url || m?.hls_url;
+        const thumb = m?.thumbnail_url || m?.cdn_url || m?.url;
+        const firstTag = Array.isArray(s.hashtags) && s.hashtags[0] ? String(s.hashtags[0]) : '#Shorts';
+        return {
+          id: String(s.id),
+          authorId: String(s.author?.id || s.author_id || ''),
+          authorName: String(s.author?.name || s.author?.username || 'Creator'),
+          authorUsername: String(s.author?.username || 'creator'),
+          authorAvatar: s.author?.avatar ? String(s.author.avatar) : null,
+          isVerified: Boolean(s.author?.isVerified),
+          videoUri: isVideo && uri ? String(uri) : undefined,
+          posterUri: thumb ? String(thumb) : undefined,
+          caption: String(s.caption || s.title || ''),
+          tag: firstTag.startsWith('#') ? firstTag : `#${firstTag}`,
+          likesCount: Number(s.likes_count ?? 0),
+          commentsCount: Number(s.comments_count ?? 0),
+          sharesCount: Number(s.shares_count ?? 0),
+        };
+      });
+      if (initialShortId) {
+        const idx = mapped.findIndex((s) => s.id === initialShortId);
+        if (idx > 0) {
+          const [picked] = mapped.splice(idx, 1);
+          mapped.unshift(picked);
+        }
+      }
+      setActive(0);
+      setShorts(mapped);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to load Shorts.');
+      setShorts([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [filterAuthorId, initialShortId]);
+
+  useEffect(() => {
+    loadShorts();
+  }, [loadShorts]);
 
   const onLayout = (e: LayoutChangeEvent) => setPageH(e.nativeEvent.layout.height);
   const viewCfg = useRef({ itemVisiblePercentThreshold: 60 }).current;
-  const onViewable = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+  const onViewable = useRef(({ viewableItems }: { viewableItems: { index?: number | null; isViewable: boolean }[] }) => {
     if (viewableItems[0]?.index != null) setActive(viewableItems[0].index);
   }).current;
 
   return (
     <View style={styles.root} onLayout={onLayout}>
       <StatusBar barStyle="light-content" />
-      {pageH > 0 && (
-        <FlatList
-          data={SHORTS}
-          keyExtractor={(s) => s.id}
-          pagingEnabled
-          showsVerticalScrollIndicator={false}
-          decelerationRate="fast"
-          snapToInterval={pageH}
-          getItemLayout={(_, i) => ({ length: pageH, offset: pageH * i, index: i })}
-          onViewableItemsChanged={onViewable}
-          viewabilityConfig={viewCfg}
-          renderItem={({ item, index }) => (
-            <ShortItem item={item} height={pageH} active={index === active} />
-          )}
-        />
+      {loading ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        </View>
+      ) : errorMsg ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: fx(24), gap: fx(10) }}>
+          <Text style={{ color: '#FFFFFF', fontFamily: infliqFonts.semiBold, fontSize: fx(14) }}>{errorMsg}</Text>
+          <Pressable onPress={loadShorts} style={{ backgroundColor: '#5F03FF', paddingHorizontal: fx(18), paddingVertical: fx(8), borderRadius: fx(18) }}>
+            <Text style={{ color: '#FFFFFF', fontFamily: infliqFonts.semiBold, fontSize: fx(13) }}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : shorts.length === 0 ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: 'rgba(255,255,255,0.75)', fontFamily: infliqFonts.medium, fontSize: fx(14) }}>
+            No Shorts available yet.
+          </Text>
+        </View>
+      ) : (
+        pageH > 0 && (
+          <FlatList
+            data={shorts}
+            keyExtractor={(s) => s.id}
+            pagingEnabled
+            showsVerticalScrollIndicator={false}
+            decelerationRate="fast"
+            snapToInterval={pageH}
+            initialNumToRender={1}
+            maxToRenderPerBatch={2}
+            windowSize={3}
+            getItemLayout={(_, i) => ({ length: pageH, offset: pageH * i, index: i })}
+            onViewableItemsChanged={onViewable}
+            viewabilityConfig={viewCfg}
+            renderItem={({ item, index }) => (
+              <ShortItem
+                item={item}
+                height={pageH}
+                active={index === active}
+                onDeleted={(deletedId) => setShorts((prev) => prev.filter((s) => s.id !== deletedId))}
+              />
+            )}
+          />
+        )
       )}
 
       {/* Shorts | Vision — Figma x123 / x218, y47, DM Sans SemiBold 25 */}
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { top: topOffset }]}>
+        {filterAuthorId ? (
+          <Pressable
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/shorts' as never))}
+            hitSlop={10}
+            accessibilityLabel="Back from profile shorts"
+            style={{
+              position: 'absolute',
+              left: fx(16),
+              top: fx(46),
+              width: fx(36),
+              height: fx(36),
+              borderRadius: fx(18),
+              backgroundColor: 'rgba(0,0,0,0.45)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ChevronLeft size={22} color="#FFFFFF" />
+          </Pressable>
+        ) : null}
         <Text style={[styles.topTitle, { left: fx(123), top: fx(47) }]}>Shorts</Text>
         <Pressable onPress={onVision} hitSlop={10} style={{ position: 'absolute', left: fx(218), top: fx(47) }}>
           <Text style={[styles.topTitleText, { opacity: 0.5 }]}>Vision</Text>
@@ -126,84 +247,208 @@ function ShortsView({ onVision }: { onVision: () => void }) {
   );
 }
 
-function ShortItem({ item, height, active }: { item: Short; height: number; active: boolean }) {
+function ShortItem({
+  item,
+  height,
+  active,
+  onDeleted,
+}: {
+  item: Short;
+  height: number;
+  active: boolean;
+  onDeleted?: (id: string) => void;
+}) {
   const router = useRouter();
+  const { width: screenWidth } = useWindowDimensions();
+  const { user: currentUser } = useAuth();
+  const [isFocused, setIsFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, []),
+  );
   const tabBarH = useTabBarHeight();
   const [liked, setLiked] = useState(false);
-  const [following, setFollowing] = useState(false);
-  const d = item.dx;
+  const [muted, setMuted] = useState(false);
+  const [burstKey, setBurstKey] = useState(0);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const lastTapRef = useRef(0);
+
+  useEffect(() => {
+    if (active && item.id) {
+      postsV2Api.incrementView(item.id).catch(() => {});
+    }
+  }, [active, item.id]);
+
+  const handleVideoPress = () => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 300) {
+      lastTapRef.current = 0;
+      setBurstKey((k) => k + 1);
+      if (!liked) {
+        setLiked(true);
+        engagementV2Api.likePost(item.id).catch(() => {});
+      }
+    } else {
+      lastTapRef.current = now;
+    }
+  };
+  const { isFollowing, toggleFollow } = useFollowing();
+  const shortAuthorId = item.authorId || item.authorUsername;
+  const following = isFollowing(shortAuthorId);
   const p = (x: number, y: number, w: number, h: number) => ({
     position: 'absolute' as const,
-    left: fx(x + d),
+    left: fx(x),
     top: fx(y - OV_TOP),
     width: fx(w),
     height: fx(h),
   });
-  const label = (x: number, y: number) => ({ left: fx(x + d), top: fx(y - OV_TOP) });
+  const label = (x: number, y: number) => ({ left: fx(x), top: fx(y - OV_TOP) });
 
   return (
     <View style={{ height, width: '100%', backgroundColor: '#000' }}>
-      {item.video ? (
+      {active && isFocused && item.videoUri ? (
         <ExpoVideo
-          source={item.video}
+          source={{ uri: item.videoUri }}
+          poster={item.posterUri}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
-          shouldPlay={active}
+          shouldPlay
           isLooping
-          isMuted
+          isMuted={muted}
+          volume={1.0}
         />
-      ) : (
-        <Image source={item.poster} style={StyleSheet.absoluteFill} contentFit="cover" />
-      )}
+      ) : item.posterUri ? (
+        <Image source={{ uri: item.posterUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+      ) : null}
+
+      {/* Double-tap anywhere on the Short to like */}
+      <Pressable onPress={handleVideoPress} style={StyleSheet.absoluteFill} />
+
+      <Pressable
+        onPress={() => setMuted((m) => !m)}
+        hitSlop={10}
+        accessibilityLabel={muted ? 'Unmute short' : 'Mute short'}
+        style={{
+          position: 'absolute',
+          right: fx(16),
+          top: fx(98),
+          width: fx(36),
+          height: fx(36),
+          borderRadius: fx(18),
+          backgroundColor: 'rgba(0,0,0,0.45)',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 15,
+        }}
+      >
+        {muted ? <VolumeX size={18} color="#FFFFFF" /> : <Volume2 size={18} color="#FFFFFF" />}
+      </Pressable>
+
+      <FingerHeartBurst triggerKey={burstKey} size={98} width={screenWidth} height={height} />
 
       {/* Overlay block: Figma y 500 → 832, sitting directly above the tab bar */}
       <View
         pointerEvents="box-none"
-        style={{ position: 'absolute', left: 0, right: 0, bottom: tabBarH, height: fx(TAB_TOP - OV_TOP) }}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: tabBarH, height: fx(TAB_TOP - OV_TOP), zIndex: 25, elevation: 6 }}
       >
-        {/* Like 2.5 K */}
-        <Pressable onPress={() => setLiked((v) => !v)} style={p(363, 504, 36.77, 42.04)} hitSlop={6}>
-          <Image source={S.like} style={{ width: '100%', height: '100%', opacity: liked ? 0.6 : 1 }} />
+        {/* Like */}
+        <Pressable
+          onPress={() => {
+            const next = !liked;
+            setLiked(next);
+            if (next) engagementV2Api.likePost(item.id).catch(() => {});
+            else engagementV2Api.unlikePost(item.id).catch(() => {});
+          }}
+          style={p(363, 504, 36.77, 42.04)}
+          hitSlop={6}
+        >
+          <Image source={S.like} style={{ width: '100%', height: '100%', tintColor: liked ? '#FF3B5C' : undefined }} />
         </Pressable>
-        <Text style={[styles.count, label(363, 538.1), { textAlign: 'left' }]}>{liked ? '2.6 K' : '2.5 K'}</Text>
+        <Text style={[styles.count, label(363, 538.1), { textAlign: 'left', color: liked ? '#FF3B5C' : '#FFFFFF' }]}>
+          {String(item.likesCount + (liked ? 1 : 0))}
+        </Text>
 
-        {/* Comment 256 */}
-        <Pressable onPress={() => router.push('/comments' as never)} style={p(366.04, 582, 30.7, 30.7)} hitSlop={6}>
+        {/* Comment */}
+        <Pressable
+          onPress={() => router.push(`/comments?postId=${encodeURIComponent(item.id)}` as never)}
+          style={p(366.04, 582, 30.7, 30.7)}
+          hitSlop={6}
+        >
           <Image source={S.comment} style={styles.fill} />
         </Pressable>
-        <Text style={[styles.count, label(363, 609.1)]}>256</Text>
+        <Text style={[styles.count, label(363, 609.1)]}>{String(item.commentsCount)}</Text>
 
-        {/* Repost 32 */}
+        {/* Repost */}
         <Pressable style={p(366.75, 651.75, 29.5, 28.5)} hitSlop={6}>
           <Image source={S.repost} style={styles.fill} />
         </Pressable>
-        <Text style={[styles.count, label(363, 679.1)]}>32</Text>
+        <Text style={[styles.count, label(363, 679.1)]}>0</Text>
 
-        {/* Share 44 */}
+        {/* Share */}
         <Pressable
-          onPress={() => Share.share({ message: `Watch ${item.caption} on INFLIQ Shorts!` })}
+          onPress={() => {
+            engagementV2Api.sharePost(item.id, 'in_app').catch(() => {});
+            setShareItem({
+              id: item.id,
+              author: item.authorName,
+              title: item.caption,
+              thumbnail: item.posterUri ? { uri: item.posterUri } : undefined,
+            });
+          }}
           style={p(366, 723, 31, 24)}
           hitSlop={6}
         >
           <Image source={S.share} style={styles.fill} />
         </Pressable>
-        <Text style={[styles.count, label(363, 748.1)]}>44</Text>
+        <Text style={[styles.count, label(363, 748.1)]}>{String(item.sharesCount)}</Text>
 
         {/* More */}
-        <Pressable style={p(375, 791, 12.86, 32.91)} hitSlop={10}>
+        <Pressable onPress={() => setMoreOpen(true)} style={p(375, 791, 12.86, 32.91)} hitSlop={10}>
           <Image source={S.more} style={styles.fill} />
         </Pressable>
 
-        {/* Creator: avatar 39×40 (image 51×52 incl. ring/shadow) */}
-        <Image source={S.avatar} style={p(25, 747, 51, 52)} />
-        <Text style={[styles.name, label(81, 763)]}>Rizwana</Text>
-        <View style={p(136.96, 764, 13.5, 14)}>
-          <Image source={S.verified} style={{ position: 'absolute', left: 0, top: fx(-0.17), width: fx(13.5), height: fx(14.34) }} />
-          <Image source={S.check} style={{ position: 'absolute', left: fx(3.3), top: fx(4.75), width: fx(6.91), height: fx(5.08) }} />
-        </View>
+        {/* Creator */}
+        <Pressable
+          onPress={() => {
+            if (currentUser?.id && shortAuthorId === currentUser.id) {
+              router.push('/(tabs)/profile' as never);
+            } else {
+              router.push(`/user/${encodeURIComponent(shortAuthorId)}?name=${encodeURIComponent(item.authorName)}` as never);
+            }
+          }}
+          hitSlop={8}
+          style={[p(25, 747, 145, 52), { zIndex: 30 }]}
+        >
+          <View style={{ position: 'absolute', left: 0, top: 6 }}>
+            <UserAvatar uri={item.authorAvatar} size={fx(40)} />
+          </View>
+          <Text style={[styles.name, { position: 'absolute', left: fx(50), top: fx(16), maxWidth: fx(95) }]} numberOfLines={1}>
+            {item.authorName}
+          </Text>
+          {item.isVerified ? (
+            <View style={{ position: 'absolute', left: fx(148), top: fx(17), width: fx(13.5), height: fx(14) }}>
+              <Image source={S.verified} style={{ position: 'absolute', left: 0, top: fx(-0.17), width: fx(13.5), height: fx(14.34) }} />
+              <Image source={S.check} style={{ position: 'absolute', left: fx(3.3), top: fx(4.75), width: fx(6.91), height: fx(5.08) }} />
+            </View>
+          ) : null}
+        </Pressable>
 
         {/* Follow 73×27 */}
-        <Pressable onPress={() => setFollowing((v) => !v)} style={[p(176, 757, 73, 27), styles.follow]}>
+        <Pressable
+          onPress={() =>
+            toggleFollow({
+              id: shortAuthorId,
+              name: item.authorName,
+              handle: item.authorUsername,
+              about: 'Video creator',
+            })
+          }
+          style={[p(176, 757, 73, 27), styles.follow]}
+        >
           {following ? (
             <Text style={[styles.followText, { position: 'relative', left: 0, top: 0, textAlign: 'center', lineHeight: fx(25) }]}>
               Following
@@ -217,59 +462,104 @@ function ShortItem({ item, height, active }: { item: Short; height: number; acti
         </Pressable>
 
         {/* Caption */}
-        <Text style={[styles.caption, label(29, 804)]}>{item.caption}</Text>
-        <Text style={[styles.caption, styles.tag, { left: fx(item.tagX), top: fx(804 - OV_TOP) }]}>{item.tag}</Text>
+        <Text style={[styles.caption, label(29, 804), { maxWidth: fx(320) }]} numberOfLines={1}>
+          {item.caption} {item.tag}
+        </Text>
       </View>
+
+      <ShareToFriendsModal visible={!!shareItem} item={shareItem} onClose={() => setShareItem(null)} />
+      <PostOptionsSheet
+        visible={moreOpen}
+        variant="short"
+        item={{
+          id: item.id,
+          authorId: shortAuthorId,
+          authorName: item.authorName,
+          caption: item.caption,
+          thumbnailUri: item.posterUri,
+          likesCount: item.likesCount,
+          commentsCount: item.commentsCount,
+          sharesCount: item.sharesCount,
+        }}
+        isOwner={Boolean(currentUser?.id && shortAuthorId === currentUser.id)}
+        autoScroll={autoScroll}
+        onToggleAutoScroll={setAutoScroll}
+        onClose={() => setMoreOpen(false)}
+        onDeleted={onDeleted}
+      />
     </View>
   );
 }
 
 /* ─────────────────────────────── Vision ─────────────────────────────── */
 
-const SUGGESTED = [
-  {
-    id: 'vis-2',
-    thumb: require('../../assets/figma/vision/thumb-1.png'),
-    avatar: require('../../assets/figma/vision/avatar-1.png'),
-    duration: '12:45',
-    durW: 37,
-    title: 'Morning Mist on the Lake | 4K Nature Sounds',
-    channel: 'Nature Escapes',
-    meta: '1.4M views · 2 days ago',
-    playX: 377,
-    w: 414,
-  },
-  {
-    id: 'vis-3',
-    thumb: require('../../assets/figma/vision/thumb-2.png'),
-    avatar: require('../../assets/figma/vision/avatar-2.png'),
-    duration: '8:20',
-    durW: 33,
-    title: 'Coastal Drive to Hidden Coves | 4K Travel Vlog',
-    channel: 'Travel Diaries',
-    meta: '864K views · 1 day ago',
-    playX: 379,
-    w: 414,
-  },
-  {
-    id: 'vis-4',
-    thumb: require('../../assets/figma/vision/thumb-3.png'),
-    avatar: require('../../assets/figma/vision/avatar-3.png'),
-    duration: '15:10',
-    durW: 35,
-    title: 'Forest Stream Sounds for Focus | 4K Nature Relaxation',
-    channel: 'Calm Moments',
-    meta: '2.1M views · 3 days ago',
-    playX: 378,
-    w: 415,
-  },
-];
+type VisionItem = {
+  id: string;
+  title: string;
+  channel: string;
+  avatar: string | null;
+  isVerified: boolean;
+  thumbUri: string;
+  viewsCount: string;
+  hashtags: string[];
+};
 
 function VisionView({ onShorts }: { onShorts: () => void }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabBarH = useTabBarHeight();
+  const [videos, setVideos] = useState<VisionItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [liked, setLiked] = useState(false);
+  const [burstKey, setBurstKey] = useState(0);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
+  const lastTapRef = useRef(0);
+
+  useEffect(() => {
+    let mounted = true;
+    feedV2Api
+      .vision()
+      .then((res: any) => {
+        if (!mounted) return;
+        const raw: any[] = Array.isArray(res?.videos) ? res.videos : [];
+        const mapped: VisionItem[] = raw.map((v) => ({
+          id: String(v.id),
+          title: String(v.caption || v.title || 'INFLIQ Vision'),
+          channel: String(v.author?.name || v.author?.username || 'Creator'),
+          avatar: v.author?.avatar ? String(v.author.avatar) : null,
+          isVerified: Boolean(v.author?.isVerified),
+          thumbUri: String(v.media?.[0]?.thumbnail_url || v.media?.[0]?.cdn_url || ''),
+          viewsCount: String(v.views_count ?? '0'),
+          hashtags: Array.isArray(v.hashtags) ? v.hashtags : [],
+        }));
+        setVideos(mapped);
+        if (mapped[0]?.id) postsV2Api.incrementView(mapped[0].id).catch(() => {});
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const hero = videos[0];
+  const suggested = videos.slice(1);
+
+  const handleVideoPress = () => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 300) {
+      lastTapRef.current = 0;
+      setBurstKey((k) => k + 1);
+      if (!liked && hero?.id) {
+        setLiked(true);
+        engagementV2Api.likePost(hero.id).catch(() => {});
+      }
+    } else {
+      lastTapRef.current = now;
+    }
+  };
   const [saved, setSaved] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const topOffset = Math.max(insets.top, fx(STATUS_H));
@@ -306,93 +596,118 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ height: fx(1196) + tabBarH + fx(16) }}
+        contentContainerStyle={{ height: fx(720 + Math.max(1, suggested.length) * 122) + tabBarH + fx(16) }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero video (Figma video fill; first frame exported as poster) */}
-        <Pressable onPress={() => open('vis-1')} style={abs(0, 0, 432, 243)}>
-          <Image source={V.hero} style={styles.fill} contentFit="cover" />
-        </Pressable>
-
-        <View style={abs(0, 243, 430, 415.594)}>
-          <Text style={[styles.vTitle, abs(16, 17, 370)]}>Breathtaking Places on Earth | Peaceful Nature in 4K</Text>
-
-          <Text style={[styles.vMeta, abs(16, 76.5)]}>
-            2.5M views · 3 days ago <Text style={styles.vLink}>#Nature</Text>
-            {'  '}
-            <Text style={styles.vLink}>#Travel</Text>
-          </Text>
-
-          {/* Video actions */}
-          <View style={abs(16, 94, 398, 70)}>
-            {pill(0, 84, V.heart, liked ? '125.1K' : '125K', 54.5, () => setLiked((v) => !v))}
-            {pill(92, 91, V.share, 'Share', 58, () =>
-              Share.share({ message: 'Breathtaking Places on Earth | Peaceful Nature in 4K — on INFLIQ Vision' }),
-            )}
-            {pill(191, 85, V.download, saved ? 'Saved' : 'Save', 55, () => setSaved((v) => !v))}
-            {pill(284, 45, null, '•••', 22.5)}
+        {loading ? (
+          <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
+            <ActivityIndicator size="small" color="#5F03FF" />
           </View>
-
-          {/* Channel row */}
-          <View style={[abs(16, 164, 398, 74), styles.vChannel]}>
-            <Image source={V.rizwana} style={[abs(0, 14, 45, 45), { borderRadius: fx(22.5) }]} contentFit="cover" />
-            <Text style={[styles.vName, abs(55, 15.5)]}>Rizwana</Text>
-            <Image source={V.verified} style={abs(118.05, 19.19, 14.43, 15.63)} />
-            <Text style={[styles.vSubs, abs(55, 40.25)]}>2.8M subscribers</Text>
-            <Pressable
-              onPress={() => setSubscribed((v) => !v)}
-              style={[abs(303, 17.5, 95, 38), styles.vSubscribe, subscribed && { backgroundColor: '#F0F1F3' }]}
-            >
-              <Text style={[styles.vSubscribeText, subscribed && { color: '#101318' }]}>
-                {subscribed ? 'Subscribed' : 'Subscribe'}
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* Description */}
-          <Pressable style={[abs(16, 238, 398, 98.594), styles.vBox]}>
-            <Text style={[styles.vDescHead, abs(13, 13)]}>2.5M views · 3 days ago</Text>
-            <Text style={[styles.vDesc, abs(13, 33.4, 344)]}>
-              Escape into the quiet beauty of wild coastlines, clear water and endless horizons. Filmed in cinematic 4K...
+        ) : !hero ? (
+          <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
+            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>
+              No Vision videos available yet.
             </Text>
-            <Text style={[styles.vDesc, abs(17, 68.2)]}>more</Text>
-          </Pressable>
+          </View>
+        ) : (
+          <>
+            <Pressable onPress={() => open(hero.id)} style={abs(0, 0, 432, 243)}>
+              {hero.thumbUri ? (
+                <Image source={{ uri: hero.thumbUri }} style={styles.fill} contentFit="cover" />
+              ) : null}
+            </Pressable>
 
-          {/* Comments preview */}
-          <Pressable onPress={() => router.push('/comments' as never)} style={[abs(16, 348.59, 392, 67), styles.vBox]}>
-            <Text style={[styles.vSmall, { color: '#656B72' }, abs(13, 13)]}>Comments 12K</Text>
-            <Text style={[styles.vSmall, abs(13, 36)]}>“This is exactly what I needed today.”</Text>
-            <Text style={[styles.vSmall, abs(352.7, 36)]}>›</Text>
-          </Pressable>
-        </View>
+            <View style={abs(0, 243, 430, 415.594)}>
+              <Text style={[styles.vTitle, abs(16, 17, 370)]} numberOfLines={2}>{hero.title}</Text>
 
-        <Text style={[styles.vMoreTitle, abs(0, 682.59)]}>{'    More like this'}</Text>
+              <Text style={[styles.vMeta, abs(16, 76.5)]}>
+                {hero.viewsCount} views
+              </Text>
 
-        {/* More like this — first card */}
-        <Pressable onPress={() => open('vis-5')} style={abs(16, 712, 370, 106.734)}>
-          <Image source={V.more1} style={[abs(0, 11, 145, 95.734), { borderRadius: fx(9) }]} contentFit="cover" />
-          <Text style={[styles.vMoreCardTitle, abs(231, 31.87, 188)]}>Peaceful Ocean Sounds for Deep Relaxation</Text>
-          <Text style={[styles.vMoreMeta, abs(231, 70.87)]}>Wild Earth · 932K views · 1 week ago</Text>
-        </Pressable>
-
-        {/* Suggested videos */}
-        {SUGGESTED.map((s, i) => (
-          <Pressable key={s.id} onPress={() => open(s.id)} style={[abs(16, 842 + i * 122, s.w, 110), styles.vCard]}>
-            <View style={[abs(10, 19, 120, 68), styles.vThumb]}>
-              <Image source={s.thumb} style={styles.fill} contentFit="cover" />
-              <View style={[styles.vDur, { width: fx(s.durW) }]}>
-                <Text style={styles.vDurText}>{s.duration}</Text>
+              {/* Video actions */}
+              <View style={abs(16, 94, 398, 70)}>
+                {pill(0, 84, V.heart, liked ? 'Liked' : 'Like', 54.5, () => {
+                  const next = !liked;
+                  setLiked(next);
+                  if (next) engagementV2Api.likePost(hero.id).catch(() => {});
+                  else engagementV2Api.unlikePost(hero.id).catch(() => {});
+                })}
+                {pill(92, 91, V.share, 'Share', 58, () => {
+                  engagementV2Api.sharePost(hero.id, 'in_app').catch(() => {});
+                  Share.share({ message: `${hero.title} — on INFLIQ Vision` });
+                })}
+                {pill(191, 85, V.download, saved ? 'Saved' : 'Save', 55, () => {
+                  const next = !saved;
+                  setSaved(next);
+                  if (next) engagementV2Api.savePost(hero.id).catch(() => {});
+                  else engagementV2Api.unsavePost(hero.id).catch(() => {});
+                })}
+                {pill(284, 45, null, '•••', 22.5)}
               </View>
+
+              {/* Channel row */}
+              <View style={[abs(16, 164, 398, 74), styles.vChannel]}>
+                <View style={abs(0, 14, 45, 45)}>
+                  <UserAvatar uri={hero.avatar} size={fx(45)} />
+                </View>
+                <Text style={[styles.vName, abs(55, 15.5)]}>{hero.channel}</Text>
+                {hero.isVerified ? <Image source={V.verified} style={abs(155, 19.19, 14.43, 15.63)} /> : null}
+                <Text style={[styles.vSubs, abs(55, 40.25)]}>INFLIQ Vision</Text>
+                <Pressable
+                  onPress={() => setSubscribed((v) => !v)}
+                  style={[abs(303, 17.5, 95, 38), styles.vSubscribe, subscribed && { backgroundColor: '#F0F1F3' }]}
+                >
+                  <Text style={[styles.vSubscribeText, subscribed && { color: '#101318' }]}>
+                    {subscribed ? 'Subscribed' : 'Subscribe'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* Description */}
+              <Pressable style={[abs(16, 238, 398, 98.594), styles.vBox]}>
+                <Text style={[styles.vDescHead, abs(13, 13)]}>{hero.viewsCount} views</Text>
+                <Text style={[styles.vDesc, abs(13, 33.4, 344)]} numberOfLines={2}>
+                  {hero.title}
+                </Text>
+              </Pressable>
+
+              {/* Comments preview */}
+              <Pressable
+                onPress={() => router.push(`/comments?postId=${encodeURIComponent(hero.id)}` as never)}
+                style={[abs(16, 348.59, 392, 67), styles.vBox]}
+              >
+                <Text style={[styles.vSmall, { color: '#656B72' }, abs(13, 13)]}>Comments</Text>
+                <Text style={[styles.vSmall, abs(13, 36)]}>Tap to view or add a comment</Text>
+                <Text style={[styles.vSmall, abs(352.7, 36)]}>›</Text>
+              </Pressable>
             </View>
-            <View style={abs(142, 10, 238, 86)}>
-              <Text numberOfLines={2} style={[styles.vCardTitle, abs(0, 0, 238)]}>{s.title}</Text>
-              <Image source={s.avatar} style={abs(0, 46, 40, 40)} />
-              <Text numberOfLines={1} style={[styles.vChannelName, abs(48, 49, 190)]}>{s.channel}</Text>
-              <Text style={[styles.vCardMeta, abs(48, 67, 190)]}>{s.meta}</Text>
-            </View>
-            <Image source={V.play} style={abs(s.playX - 1, 41, 24, 24)} />
-          </Pressable>
-        ))}
+
+            {suggested.length > 0 ? (
+              <Text style={[styles.vMoreTitle, abs(0, 682.59)]}>{'    More like this'}</Text>
+            ) : null}
+
+            {/* Suggested live Vision videos */}
+            {suggested.map((s, i) => (
+              <Pressable key={s.id} onPress={() => open(s.id)} style={[abs(16, 720 + i * 122, 398, 110), styles.vCard]}>
+                <View style={[abs(10, 19, 120, 68), styles.vThumb]}>
+                  {s.thumbUri ? <Image source={{ uri: s.thumbUri }} style={styles.fill} contentFit="cover" /> : null}
+                  <View style={[styles.vDur, { width: fx(42) }]}>
+                    <Text style={styles.vDurText}>Vision</Text>
+                  </View>
+                </View>
+                <View style={abs(142, 10, 238, 86)}>
+                  <Text numberOfLines={2} style={[styles.vCardTitle, abs(0, 0, 238)]}>{s.title}</Text>
+                  <View style={abs(0, 46, 40, 40)}>
+                    <UserAvatar uri={s.avatar} size={fx(40)} />
+                  </View>
+                  <Text numberOfLines={1} style={[styles.vChannelName, abs(48, 49, 190)]}>{s.channel}</Text>
+                  <Text style={[styles.vCardMeta, abs(48, 67, 190)]}>{s.viewsCount} views</Text>
+                </View>
+                <Image source={V.play} style={abs(362, 41, 24, 24)} />
+              </Pressable>
+            ))}
+          </>
+        )}
       </ScrollView>
     </View>
   );
@@ -511,4 +826,13 @@ const styles = StyleSheet.create({
   vCardTitle: { fontFamily: infliqFonts.bold, fontSize: fx(14), lineHeight: fx(20), color: '#000000' },
   vChannelName: { fontFamily: infliqFonts.bold, fontSize: fx(12), lineHeight: fx(16), color: '#000000' },
   vCardMeta: { fontFamily: infliqFonts.regular, fontSize: fx(11), lineHeight: fx(16), color: '#595959' },
+  heartPop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

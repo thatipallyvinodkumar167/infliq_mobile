@@ -10,6 +10,7 @@
     "moduleResolution": "bundler",
     "allowJs": true,
     "noEmit": true,
+    "ignoreDeprecations": "6.0",
     "isolatedModules": true,
     "target": "esnext",
     "lib": ["esnext"],

@@ -191,9 +191,21 @@ class SocketService extends EventEmitter {
 
     try {
       // Get service URLs from environment or use defaults
+      const hasEnvSockets = Boolean(
+        config.chatServiceUrl ||
+          config.signalingServiceUrl ||
+          process.env.EXPO_PUBLIC_CHAT_SERVICE_URL ||
+          process.env.EXPO_PUBLIC_SIGNALING_SERVICE_URL,
+      );
       const defaultChatUrl = defaultServiceUrl(process.env.EXPO_PUBLIC_CHAT_SERVICE_URL, 3005);
       const defaultSignalingUrl = defaultServiceUrl(process.env.EXPO_PUBLIC_SIGNALING_SERVICE_URL, 3017);
-      
+
+      if (!hasEnvSockets) {
+        this.isInitializing = false;
+        this.setConnectionState(ConnectionState.DISCONNECTED);
+        return;
+      }
+
       this.config = {
         chatServiceUrl: config.chatServiceUrl || defaultChatUrl,
         signalingServiceUrl: config.signalingServiceUrl || defaultSignalingUrl,

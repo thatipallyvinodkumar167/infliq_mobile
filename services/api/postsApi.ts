@@ -16,6 +16,19 @@ export const postsApi = {
   createPost(input: Record<string, unknown>) {
     return apiRequest<{ success: boolean; post: Record<string, unknown> }>('/posts', { method: 'POST', body: input });
   },
+  listPosts(query?: { type?: string; feedChannel?: string; communityId?: string; authorId?: string; category?: string }) {
+    const qs = new URLSearchParams();
+    if (query?.type) qs.set('type', query.type);
+    if (query?.feedChannel) qs.set('feedChannel', query.feedChannel);
+    if (query?.communityId) qs.set('communityId', query.communityId);
+    if (query?.authorId) qs.set('authorId', query.authorId);
+    if (query?.category) qs.set('category', query.category);
+    const s = qs.toString();
+    return apiRequest<{ success: boolean; posts: Array<Record<string, unknown>> }>(`/posts${s ? `?${s}` : ''}`);
+  },
+  updatePost(postId: string, input: { caption?: string; archived?: boolean; visibility?: 'public' | 'followers' | 'private' }) {
+    return apiRequest<{ success: boolean; post: Record<string, unknown> }>(`/posts/${postId}`, { method: 'PATCH', body: input });
+  },
   listStories() {
     return apiRequest<{ success: boolean; stories: Array<Record<string, unknown>> }>('/posts/stories');
   },

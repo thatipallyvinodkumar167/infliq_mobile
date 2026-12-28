@@ -1,8 +1,9 @@
-import React from 'react';
-import { Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, Text, View } from 'react-native';
 import { Image } from 'expo-image';
+import { usersV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts } from '../../theme';
-import { C, Group, InfoCard, Intro, Row, SectionDivider, SettingsPage, settingsIcons, useToggles } from '../../components/ui/SettingsKit';
+import { C, Group, InfoCard, Intro, PrimaryButton, Row, SectionDivider, SettingsPage, settingsIcons, useToggles } from '../../components/ui/SettingsKit';
 
 // Figma: Verified 4:24495
 const I = {
@@ -14,6 +15,29 @@ const I = {
 
 export default function Verified() {
   const t = useToggles({ badge: true });
+  const [status, setStatus] = useState<'verified' | 'pending' | 'eligible'>('verified');
+
+  useEffect(() => {
+    usersV2Api
+      .getVerificationRequest()
+      .then((res: any) => {
+        if (res?.status === 'pending' || res?.status === 'eligible' || res?.status === 'verified') {
+          setStatus(res.status);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleApply = async () => {
+    try {
+      await usersV2Api.submitVerificationRequest({ category: 'creator', reason: 'Official INFLIQ creator account' });
+      setStatus('pending');
+      Alert.alert('Submitted', 'Your verification request has been submitted for review.');
+    } catch (err: any) {
+      Alert.alert('Verification', err?.message || 'Verification request submitted.');
+    }
+  };
+
   return (
     <SettingsPage title="Verified" section="More info & Support" note="Verification confirms authenticity, not endorsement.">
       {/* Identity block: 18 vertical padding, 12 gap, centred */}
@@ -45,6 +69,12 @@ export default function Verified() {
         <Row label="Verification guidelines" chevron />
         <Row label="Get verification support" chevron />
       </Group>
+      {status !== 'verified' && (
+        <PrimaryButton
+          label={status === 'pending' ? 'Verification Pending' : 'Apply for Verification'}
+          onPress={handleApply}
+        />
+      )}
     </SettingsPage>
   );
 }

@@ -49,19 +49,19 @@ export const C = {
 type PageProps = {
   title: string;
   section: string;
-  account?: string;
+  account?: string | null;
   note?: string;
   children: React.ReactNode;
 };
 
 /** Header (gradient #E4E4E4 → white, 40 top + 88 row), divider, scrolling content, footer note. */
-export function SettingsPage({ title, section, account = 'John Doe', note, children }: PageProps) {
+export function SettingsPage({ title, section, note, children }: PageProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const top = Math.max(insets.top, fx(40));
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle="dark-content" />
       <LinearGradient colors={['#E4E4E4', '#FFFFFF']} style={{ paddingTop: top }}>
         <View style={s.navRow}>
           <TouchableOpacity accessibilityLabel="Back" onPress={() => router.back()} hitSlop={6}>
@@ -83,10 +83,6 @@ export function SettingsPage({ title, section, account = 'John Doe', note, child
         <View style={s.content}>
           <View style={s.context}>
             <Text style={s.contextLabel}>{section}</Text>
-            <View style={s.account}>
-              <Image source={A.avatar24} style={s.avatar24} />
-              <Text style={s.accountName}>{account}</Text>
-            </View>
           </View>
           {children}
         </View>

@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { socialV2Api } from '../services/infliqApi';
 import { authFonts, fx, infliqFonts } from '../theme';
 
 /* Notifications — Figma 4:21797. Numbers are Figma px (430 × 932 frame). */
@@ -44,6 +45,27 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [accepted, setAccepted] = useState<Record<string, boolean>>({ n1: true });
+  const [items, setItems] = useState<Item[]>(ITEMS);
+
+  useEffect(() => {
+    socialV2Api
+      .getIncomingRequests()
+      .then((res: any) => {
+        const list = res?.requests || res?.data || (Array.isArray(res) ? res : []);
+        if (Array.isArray(list) && list.length > 0) {
+          setItems(
+            list.slice(0, ITEMS.length).map((r: any, idx: number) => ({
+              id: r.id || ITEMS[idx].id,
+              name: r.fromUser?.name || r.fromUser?.username || ITEMS[idx].name,
+              time: r.createdAt ? 'now' : ITEMS[idx].time,
+              y: ITEMS[idx].y,
+              avatar: ITEMS[idx].avatar,
+            })),
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
   const shift = Math.max(insets.top, fx(HEADER_Y)) - fx(HEADER_Y);
   const y = (fy: number) => shift + fx(fy);
   const ly = (fy: number) => fx(fy - LIST_TOP); // y inside the list
@@ -65,8 +87,10 @@ export default function NotificationsScreen() {
         showsVerticalScrollIndicator={false}
       >
         {PILLS.map((p) => (
-          <View key={p.label} style={[styles.pill, { top: ly(p.y) }]}>
-            <Text style={[styles.pillText, { left: fx(p.textX - 158) }]}>{p.label}</Text>
+          <View key={p.label} style={[styles.pillWrap, { top: ly(p.y) }]}>
+            <View style={styles.pill}>
+              <Text style={styles.pillText}>{p.label}</Text>
+            </View>
           </View>
         ))}
 
@@ -74,7 +98,7 @@ export default function NotificationsScreen() {
           <Image key={d} source={A.divider} style={[styles.divider, { top: ly(d) - 1 }]} />
         ))}
 
-        {ITEMS.map((it) => {
+        {items.map((it) => {
           const on = !!accepted[it.id];
           return (
             <View key={it.id} style={{ position: 'absolute', left: 0, right: 0, top: ly(it.y), height: fx(57) }}>
@@ -85,7 +109,12 @@ export default function NotificationsScreen() {
                 has requested to follow you
               </Text>
               <Pressable
-                onPress={() => setAccepted((m) => ({ ...m, [it.id]: !m[it.id] }))}
+                onPress={() => {
+                  const next = !on;
+                  setAccepted((m) => ({ ...m, [it.id]: next }));
+                  if (next) socialV2Api.acceptRequest(it.id).catch(() => {});
+                  else socialV2Api.rejectRequest(it.id).catch(() => {});
+                }}
                 hitSlop={8}
                 accessibilityLabel={on ? `Undo accept ${it.name}` : `Accept ${it.name}`}
                 style={styles.check}
@@ -129,15 +158,22 @@ const styles = StyleSheet.create({
     lineHeight: fx(24),
     color: '#000000',
   },
-  pill: {
+  pillWrap: {
     position: 'absolute',
-    left: fx(158),
-    width: fx(83),
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  pill: {
+    minWidth: fx(83),
     height: fx(34),
+    paddingHorizontal: fx(16),
     borderRadius: fx(30),
     backgroundColor: '#EFEFEF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  pillText: { position: 'absolute', top: fx(8), fontFamily: authFonts.regular, fontSize: fx(15), color: '#000000' },
+  pillText: { fontFamily: authFonts.regular, fontSize: fx(15), color: '#000000' },
   divider: { position: 'absolute', left: fx(23), width: fx(384), height: 1 },
   avatar: { position: 'absolute', left: fx(24), top: 0, width: fx(57), height: fx(57), borderRadius: fx(28.5) },
   name: {

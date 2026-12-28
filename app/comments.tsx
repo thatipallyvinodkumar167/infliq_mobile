@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { UserAvatar } from '../components/ui/UserAvatar';
+import { useAuth } from '../hooks/useAuth';
+import { engagementV2Api, type ReactionType } from '../services/infliqApi';
+import { validateComment } from '../services/validation';
 import { fx, infliqFonts } from '../theme';
 
 /* Comments bottom sheet — Figma 4:21004. Numbers are Figma px (430 × 932 frame). */
 
 const A = {
-  me: require('../assets/figma/comments/me.png'),
   like: require('../assets/figma/comments/like.svg'),
   heart: require('../assets/figma/comments/heart.svg'),
   smile: require('../assets/figma/comments/smile.svg'),
@@ -20,51 +23,15 @@ const A = {
   send: require('../assets/figma/comments/send.svg'),
 };
 
-const AVATARS = [
-  require('../assets/figma/comments/avatar-1.png'),
-  require('../assets/figma/comments/avatar-2.png'),
-  require('../assets/figma/comments/avatar-3.png'),
-  require('../assets/figma/comments/avatar-4.png'),
-  require('../assets/figma/comments/avatar-5.png'),
-  require('../assets/figma/comments/avatar-6.png'),
-  require('../assets/figma/comments/avatar-7.png'),
-  require('../assets/figma/comments/avatar-8.png'),
-  require('../assets/figma/comments/avatar-9.png'),
-  require('../assets/figma/comments/avatar-10.png'),
-  require('../assets/figma/comments/avatar-11.png'),
-  require('../assets/figma/comments/avatar-12.png'),
-  require('../assets/figma/comments/avatar-13.png'),
-  require('../assets/figma/comments/avatar-14.png'),
-  require('../assets/figma/comments/avatar-15.png'),
-];
-
-type Comment = { id: string; avatar: number; name: string; time: string; text: string; replies: string; mine?: boolean };
-
-const INITIAL: Comment[] = [
-  ['CoolCat123', '1h 4', 'Nice post!', '789'],
-  ['GamerGirl456', '1h', 'Great insights!', '890'],
-  ['TechieTom', '1h', 'Interesting perspective!', '901'],
-  ['NatureLover88', '1h', 'I love this!', '234'],
-  ['FoodieFan99', '1h', 'So delicious!', '345'],
-  ['TravelBug77', '1h', 'Amazing journey!', '456'],
-  ['FitnessFreak22', '1h', 'Keep it up!', '567'],
-  ['BookWorm101', '1h', 'Such a great read!', '678'],
-  ['ArtisticSoul33', '2h', 'Beautiful artwork!', '789'],
-  ['MusicLover44', '2h', 'Love this song!', '890'],
-  ['MovieBuff88', '2h', 'What a plot twist!', '901'],
-  ['Fashionista77', '2h', 'Love the style!', '234'],
-  ['GadgetGuru99', '2h', 'Tech is amazing!', '345'],
-  ['PetLover22', '2h', 'So cute!', '456'],
-  ['ScienceNerd11', '2h', 'Fascinating topic!', '567'],
-].map(([name, time, text, replies], i) => ({ id: `c${i}`, avatar: AVATARS[i], name, time, text, replies }));
+type Comment = { id: string; authorId?: string; avatar: string | null; name: string; time: string; text: string; likesCount: number; replies: number };
 
 /** Reaction buttons: 47px boxes at Figma y 767; icon rect inside each box. */
-const REACTIONS = [
+const REACTIONS: { key: ReactionType; left: number; icon: number; x: number; y: number; w: number; h: number }[] = [
   { key: 'like', left: 11, icon: A.like, x: 12.92, y: 13.92, w: 20.17, h: 18.33 },
   { key: 'love', left: 102, icon: A.heart, x: 13, y: 15, w: 20, h: 18.35 },
-  { key: 'smile', left: 193, icon: A.smile, x: 14, y: 15, w: 18, h: 18 },
+  { key: 'fire', left: 193, icon: A.smile, x: 14, y: 15, w: 18, h: 18 },
   { key: 'laugh', left: 284, icon: A.laugh, x: 13, y: 14, w: 20, h: 20 },
-  { key: 'angry', left: 375, icon: A.angry, x: 12, y: 13, w: 22, h: 22 },
+  { key: 'wow', left: 375, icon: A.angry, x: 12, y: 13, w: 22, h: 22 },
 ];
 
 const SHEET_TOP = 235;
@@ -72,16 +39,86 @@ const r = (y: number) => fx(y - SHEET_TOP); // Figma y → y inside the sheet
 
 export default function CommentsScreen() {
   const router = useRouter();
-  const [comments, setComments] = useState(INITIAL);
+  const { user } = useAuth();
+  const params = useLocalSearchParams<{ postId?: string }>();
+  const postId = typeof params.postId === 'string' ? params.postId : '';
+
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [loading, setLoading] = useState(!!postId);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
-  const [reaction, setReaction] = useState<string | null>(null);
+  const [reaction, setReaction] = useState<ReactionType | null>(null);
+  const [parentId, setParentId] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState('');
 
-  const send = () => {
+  const loadComments = useCallback(async () => {
+    if (!postId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res: any = await engagementV2Api.getComments(postId, 'newest');
+      const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
+      setComments(
+        raw.map((c) => ({
+          id: String(c.id),
+          authorId: c.author?.id || c.author_id || c.user?.id || c.user_id ? String(c.author?.id || c.author_id || c.user?.id || c.user_id) : undefined,
+          avatar: c.author?.avatar || c.user?.avatar || null,
+          name: String(c.author?.name || c.author?.username || c.user?.name || 'User'),
+          time: c.created_at || c.createdAt ? 'now' : '',
+          text: String(c.body || c.text || c.content || ''),
+          likesCount: Number(c.likes_count ?? c.likesCount ?? 0),
+          replies: Number(c.replies_count ?? c.repliesCount ?? 0),
+        })),
+      );
+    } catch (err: any) {
+      Alert.alert('Comments Error', err?.message || 'Unable to load comments.');
+    } finally {
+      setLoading(false);
+    }
+  }, [postId]);
+
+  useEffect(() => {
+    loadComments();
+  }, [loadComments]);
+
+  const send = async () => {
+    const check = validateComment(draft);
+    if (!check.valid) {
+      Alert.alert('Validation Error', check.error!);
+      return;
+    }
+    if (!postId) {
+      Alert.alert('Error', 'Missing post identifier.');
+      return;
+    }
     const text = draft.trim();
-    if (!text) return;
-    setComments((c) => [{ id: `m${Date.now()}`, avatar: A.me, name: 'You', time: 'now', text, replies: '0', mine: true }, ...c]);
     setDraft('');
+    try {
+      const res: any = await engagementV2Api.addComment(postId, text, parentId);
+      setParentId(undefined);
+      const created = res?.comment ?? res?.data ?? null;
+      if (created?.id) {
+        setComments((prev) => [
+          {
+            id: String(created.id),
+            authorId: user?.id ? String(user.id) : undefined,
+            avatar: created.author?.avatar || user?.avatar || null,
+            name: String(created.author?.name || created.author?.username || user?.name || user?.username || 'You'),
+            time: 'now',
+            text: String(created.body || created.text || text),
+            likesCount: 0,
+            replies: 0,
+          },
+          ...prev.filter((c) => c.id !== String(created.id)),
+        ]);
+      } else {
+        await loadComments();
+      }
+    } catch (err: any) {
+      setDraft(text);
+      Alert.alert('Comment Failed', err?.message || 'Unable to post comment.');
+    }
   };
 
   return (
@@ -98,38 +135,69 @@ export default function CommentsScreen() {
             style={{ position: 'absolute', left: fx(23), top: r(280), width: fx(385), height: fx(476) }}
             showsVerticalScrollIndicator={false}
           >
-            {comments.map((c) => {
-              const on = !!liked[c.id];
-              return (
-                <View key={c.id} style={{ height: fx(68) }}>
-                  <Image source={c.avatar} style={styles.avatar} contentFit="cover" />
-                  <Text style={[styles.name, { left: fx(71), top: fx(10) }]} numberOfLines={1}>{c.name}</Text>
-                  <Text style={[styles.body, { left: fx(185), top: fx(10) }]}>{c.time}</Text>
-                  <Text style={[styles.body, { left: fx(71), top: fx(28), width: fx(200) }]} numberOfLines={1}>{c.text}</Text>
+            {loading ? (
+              <ActivityIndicator size="small" color="#5F03FF" style={{ marginTop: fx(40) }} />
+            ) : comments.length === 0 ? (
+              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', textAlign: 'center', marginTop: fx(40) }}>
+                No comments yet. Be the first to comment!
+              </Text>
+            ) : (
+              comments.map((c) => {
+                const on = !!liked[c.id];
+                return (
+                  <View key={c.id} style={{ height: fx(68) }}>
+                    <Pressable
+                      onPress={() => {
+                        if (!c.authorId) return;
+                        router.back();
+                        if (user?.id && c.authorId === user.id) {
+                          router.push('/(tabs)/profile' as never);
+                        } else {
+                          router.push(`/user/${encodeURIComponent(c.authorId)}?name=${encodeURIComponent(c.name)}` as never);
+                        }
+                      }}
+                      hitSlop={6}
+                    >
+                      <View style={styles.avatar}>
+                        <UserAvatar uri={c.avatar} size={fx(48)} />
+                      </View>
+                      <Text style={[styles.name, { left: fx(71), top: fx(10) }]} numberOfLines={1}>{c.name}</Text>
+                    </Pressable>
+                    <Text style={[styles.body, { left: fx(185), top: fx(10) }]}>{c.time}</Text>
+                    <Text style={[styles.body, { left: fx(71), top: fx(28), width: fx(200) }]} numberOfLines={1}>{c.text}</Text>
 
-                  <Pressable
-                    onPress={() => setLiked((l) => ({ ...l, [c.id]: !l[c.id] }))}
-                    hitSlop={8}
-                    style={{ position: 'absolute', left: fx(274), top: fx(8), width: fx(26), height: fx(26) }}
-                  >
-                    <Image
-                      source={A.fingerLove}
-                      style={{ position: 'absolute', left: fx(5.17), top: fx(2.55), width: fx(16.35), height: fx(23.25), opacity: on ? 0.55 : 1 }}
-                    />
-                  </Pressable>
-                  <Text style={[styles.count, { left: fx(273), top: fx(36) }]}>{on ? '3.2 K' : c.mine ? '0' : '3.1 K'}</Text>
+                    <Pressable
+                      onPress={() => {
+                        const next = !on;
+                        setLiked((l) => ({ ...l, [c.id]: next }));
+                        if (next) engagementV2Api.likeComment(c.id).catch(() => setLiked((l) => ({ ...l, [c.id]: on })));
+                        else engagementV2Api.unlikeComment(c.id).catch(() => setLiked((l) => ({ ...l, [c.id]: on })));
+                      }}
+                      hitSlop={8}
+                      style={{ position: 'absolute', left: fx(274), top: fx(8), width: fx(26), height: fx(26) }}
+                    >
+                      <Image
+                        source={A.fingerLove}
+                        style={{ position: 'absolute', left: fx(5.17), top: fx(2.55), width: fx(16.35), height: fx(23.25), opacity: on ? 0.55 : 1 }}
+                      />
+                    </Pressable>
+                    <Text style={[styles.count, { left: fx(273), top: fx(36) }]}>{String(c.likesCount + (on ? 1 : 0))}</Text>
 
-                  <Pressable
-                    onPress={() => setDraft(`@${c.name} `)}
-                    hitSlop={8}
-                    style={{ position: 'absolute', left: fx(341), top: fx(8) }}
-                  >
-                    <Image source={A.reply} style={{ width: fx(28), height: fx(28) }} />
-                  </Pressable>
-                  <Text style={[styles.count, { left: fx(345), top: fx(36) }]}>{c.replies}</Text>
-                </View>
-              );
-            })}
+                    <Pressable
+                      onPress={() => {
+                        setParentId(c.id);
+                        setDraft(`@${c.name} `);
+                      }}
+                      hitSlop={8}
+                      style={{ position: 'absolute', left: fx(341), top: fx(8) }}
+                    >
+                      <Image source={A.reply} style={{ width: fx(28), height: fx(28) }} />
+                    </Pressable>
+                    <Text style={[styles.count, { left: fx(345), top: fx(36) }]}>{String(c.replies)}</Text>
+                  </View>
+                );
+              })
+            )}
           </ScrollView>
 
           <Image source={A.line} style={[styles.line, { top: r(763) }]} />
@@ -137,7 +205,14 @@ export default function CommentsScreen() {
           {REACTIONS.map((x) => (
             <Pressable
               key={x.key}
-              onPress={() => setReaction((cur) => (cur === x.key ? null : x.key))}
+              onPress={() => {
+                const next = reaction === x.key ? null : x.key;
+                setReaction(next);
+                if (postId) {
+                  if (next) engagementV2Api.reactPost(postId, next).catch(() => {});
+                  else engagementV2Api.removeReaction(postId).catch(() => {});
+                }
+              }}
               style={[
                 styles.reaction,
                 { left: fx(x.left), top: r(767) },
@@ -151,7 +226,9 @@ export default function CommentsScreen() {
 
           <Image source={A.line} style={[styles.line, { top: r(823) }]} />
 
-          <Image source={A.me} style={[styles.avatar, { left: fx(23), top: r(840) }]} />
+          <View style={[styles.avatar, { left: fx(23), top: r(840) }]}>
+            <UserAvatar uri={user?.avatar} size={fx(48)} />
+          </View>
           <TextInput
             value={draft}
             onChangeText={setDraft}

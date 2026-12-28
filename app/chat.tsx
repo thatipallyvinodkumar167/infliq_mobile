@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import SocketService, { ConnectionState, SocketEvent } from '../services/socketService';
 import { authFonts, fx, infliqFonts } from '../theme';
 
 /* Messages — Figma 4:23715 ("Chat"). Numbers are Figma px (430 × 932 frame). */
@@ -57,6 +58,20 @@ export default function ChatInboxScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
+  const [latestByChat, setLatestByChat] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const socket = SocketService.getInstance();
+    if (socket.getConnectionState() !== ConnectionState.CONNECTED) {
+      socket.initialize().catch(() => {});
+    }
+    const unsub = socket.on(SocketEvent.NEW_MESSAGE, (data: any) => {
+      if (data?.chatId && (data?.text || data?.message)) {
+        setLatestByChat((prev) => ({ ...prev, [data.chatId]: data.text || data.message }));
+      }
+    });
+    return () => unsub();
+  }, []);
   const shift = Math.max(insets.top, fx(HEADER_Y)) - fx(HEADER_Y);
   const y = (fy: number) => shift + fx(fy);
 
@@ -133,7 +148,7 @@ export default function ChatInboxScreen() {
             <Image source={c.avatar} style={styles.rowAvatar} contentFit="cover" />
             <Image source={A.dotRow} style={{ position: 'absolute', left: fx(40.81), top: fx(39.03), width: fx(14.19), height: fx(14.19) }} />
             <Text style={styles.rowName}>{c.name}</Text>
-            <Text style={styles.rowPreview} numberOfLines={1}>{PREVIEW}</Text>
+            <Text style={styles.rowPreview} numberOfLines={1}>{latestByChat[c.id] ?? PREVIEW}</Text>
           </Pressable>
         ))}
       </ScrollView>

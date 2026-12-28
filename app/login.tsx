@@ -15,7 +15,9 @@ import {
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { authApi, ApiError } from '../services/api';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '../hooks/useAuth';
+import { validateIdentifier, validatePassword } from '../services/validation';
 import { authFonts, useTheme } from '../theme';
 
 const bgPhoto = require('../assets/figma/login/bg-photo.png');
@@ -28,6 +30,8 @@ const iconKey = require('../assets/figma/login/icon-key.svg');
 export default function LoginScreen() {
   const router = useRouter();
   const { theme } = useTheme();
+  const { login } = useAuth();
+  const insets = useSafeAreaInsets();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -35,22 +39,26 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     setErrorMsg(null);
-    if (!identifier.trim() || !password) {
-      setErrorMsg('Please enter your email and password.');
+    const idCheck = validateIdentifier(identifier);
+    if (!idCheck.valid) {
+      setErrorMsg(idCheck.error!);
+      return;
+    }
+    const pwCheck = validatePassword(password, 6);
+    if (!pwCheck.valid) {
+      setErrorMsg(pwCheck.error!);
       return;
     }
     setLoading(true);
     try {
-      await authApi.login({
-        identifier: identifier.trim(),
-        password,
-        rememberMe: true,
-      });
-      router.replace('/(tabs)' as never);
-    } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Unable to sign in. Please try again.';
-      setErrorMsg(msg);
-      if (Platform.OS !== 'web') Alert.alert('Login failed', msg);
+      const res = await login(identifier.trim(), password);
+      if (res.success) {
+        router.replace('/(tabs)/explore-screen' as never);
+      } else {
+        const msg = res.error || 'Unable to sign in. Please try again.';
+        setErrorMsg(msg);
+        if (Platform.OS !== 'web') Alert.alert('Login failed', msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -58,7 +66,7 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle="light-content" />
 
       {/* Background photo from Figma 4:19318 + linear-gradient(145.89deg, rgb(0,20,135) 6.3%, rgb(112,64,189) 112.6%) multiply overlay */}
       <ExpoImage
@@ -87,7 +95,7 @@ export default function LoginScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(16, insets.bottom + 12) }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -118,7 +126,7 @@ export default function LoginScreen() {
             <Text style={styles.headline}>
               <Text style={styles.headlineMedium}>{'Redefines how the world '}</Text>
               <Text style={styles.headlineBold}>{'connects instant, '}</Text>
-              <Text style={styles.headlineMedium}>intelligent, and infinitely inspiring.</Text>
+              <Text style={styles.headlineMedium}>intelligent,   and infinitely      inspiring.</Text>
             </Text>
           </View>
 
@@ -144,7 +152,7 @@ export default function LoginScreen() {
                 <TextInput
                   value={identifier}
                   onChangeText={setIdentifier}
-                  placeholder="olivia@email.com"
+                  placeholder="Username, email, or mobile"
                   placeholderTextColor="#667085"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -302,8 +310,8 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   headline: {
-    fontSize: 44,
-    lineHeight: 53,
+    fontSize: 34,
+    lineHeight: 55,
     color: '#FFFFFF',
     textShadowColor: 'rgba(0, 0, 0, 0.25)',
     textShadowOffset: { width: 0, height: 4 },

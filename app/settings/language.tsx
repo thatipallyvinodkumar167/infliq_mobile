@@ -1,38 +1,79 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, View } from 'react-native';
 import { Image } from 'expo-image';
+import { usersV2Api } from '../../services/infliqApi';
 import { fx } from '../../theme';
-import { Group, InfoCard, Intro, Row, SearchBox, SectionDivider, SettingsPage, useToggles } from '../../components/ui/SettingsKit';
+import { C, Group, Intro, Row, SearchBox, SectionDivider, SettingsPage } from '../../components/ui/SettingsKit';
 
-// Figma: Language 4:24318
 const I = {
   check: require('../../assets/figma/settings/check.svg'),
-  languages: require('../../assets/figma/settings/languages.svg'),
 };
 
-type Lang = { name: string; detail: string };
+type Lang = { code: string; name: string; detail: string };
 const ALL: Lang[] = [
-  { name: 'English (US)', detail: 'English · United States' },
-  { name: 'Español', detail: 'Spanish' },
-  { name: 'Français', detail: 'French' },
-  { name: 'Deutsch', detail: 'German' },
-  { name: 'Português (Brasil)', detail: 'Portuguese (Brazil)' },
-  { name: 'हिन्दी', detail: 'Hindi' },
-  { name: '日本語', detail: 'Japanese' },
+  { code: 'en-US', name: 'English (US)', detail: 'English · United States' },
+  { code: 'es', name: 'Español', detail: 'Spanish' },
+  { code: 'fr', name: 'Français', detail: 'French' },
+  { code: 'de', name: 'Deutsch', detail: 'German' },
+  { code: 'pt-BR', name: 'Português (Brasil)', detail: 'Portuguese (Brazil)' },
+  { code: 'hi', name: 'हिन्दी', detail: 'Hindi' },
+  { code: 'ja', name: '日本語', detail: 'Japanese' },
 ];
 
 export default function Language() {
-  const t = useToggles({ translate: true });
-  const [current, setCurrent] = useState(ALL[0].name);
+  const [currentCode, setCurrentCode] = useState('en-US');
   const [query, setQuery] = useState('');
-  const cur = ALL.find((l) => l.name === current) ?? ALL[0];
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    usersV2Api
+      .getPreferences()
+      .then((res: any) => {
+        if (!mounted) return;
+        const code = res?.preferences?.language?.appLanguage;
+        if (typeof code === 'string' && code.trim()) {
+          setCurrentCode(code.trim());
+        }
+      })
+      .catch((err: any) => {
+        if (mounted) Alert.alert('Load Failed', err?.message || 'Unable to load language preference.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const cur = ALL.find((l) => l.code === currentCode || l.name === currentCode) ?? ALL[0];
   const others = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return ALL.filter((l) => l.name !== current && (!q || `${l.name} ${l.detail}`.toLowerCase().includes(q)));
-  }, [current, query]);
+    return ALL.filter(
+      (l) => l.code !== cur.code && (!q || `${l.name} ${l.detail} ${l.code}`.toLowerCase().includes(q)),
+    );
+  }, [cur.code, query]);
+
+  const selectLanguage = async (lang: Lang) => {
+    const prev = currentCode;
+    setCurrentCode(lang.code);
+    try {
+      await usersV2Api.updateLanguage(lang.code);
+    } catch (err: any) {
+      setCurrentCode(prev);
+      Alert.alert('Update Failed', err?.message || 'Unable to update app language.');
+    }
+  };
 
   return (
-    <SettingsPage title="Language" section="More info & Support" note="Language changes apply across the app.">
+    <SettingsPage title="Language" section="More info & Support" note="Language changes apply across your account.">
       <Intro heading="Speak your language" text="Choose the language you feel most at home in." />
+      {loading ? (
+        <View style={{ paddingVertical: fx(12), alignItems: 'center' }}>
+          <ActivityIndicator size="small" color={C.action} />
+        </View>
+      ) : null}
       <SearchBox placeholder="Search languages" value={query} onChangeText={setQuery} />
       <Group heading="Current language">
         <Row label={cur.name} detail={cur.detail} right={<Image source={I.check} style={{ width: fx(20), height: fx(20) }} />} />
@@ -40,12 +81,15 @@ export default function Language() {
       <SectionDivider />
       <Group heading="All languages">
         {others.map((l) => (
-          <Row key={l.name} label={l.name} detail={l.detail} chevron onPress={() => setCurrent(l.name)} />
+          <Row
+            key={l.code}
+            label={l.name}
+            detail={l.detail}
+            chevron
+            onPress={() => selectLanguage(l)}
+          />
         ))}
       </Group>
-      <SectionDivider />
-      <Row label="Translate posts & comments" detail={`Automatically translate into ${cur.detail.split(' ·')[0]}`} toggle={t('translate')} />
-      <InfoCard icon={I.languages} title="Your content stays yours" text="Changing your app language won't change the language of the posts you share." />
     </SettingsPage>
   );
 }

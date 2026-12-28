@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ScrollView,
   StatusBar,
@@ -6,12 +6,19 @@ import {
   Text,
   TouchableOpacity,
   View,
-  type ImageSourcePropType,
 } from 'react-native';
-import { Image } from 'expo-image';
+import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { ScrollView as GHScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BookingToast } from '../../components/events/BookingToast';
+import { EventDiscoveryModal } from '../../components/events/EventDiscoveryModal';
+import { HeaderNotification } from '../../components/events/HeaderNotification';
+import { InteractiveGlobeMap } from '../../components/home/InteractiveGlobeMap';
+import { VerifiedPostModal, type VerifiedPinData } from '../../components/home/VerifiedPostModal';
+import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
+import { feedV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
 // Figma: Home/Verified/Day (4:19426), Home/Global Pulse/Day (4:19571), Home/Ghost Note/Day "Hashtags" (4:19700).
@@ -41,9 +48,9 @@ const H = {
 type Pin = {
   x: number;
   y: number;
-  src: ImageSourcePropType;
+  src: ImageSource;
   border?: number;
-  overlay?: ImageSourcePropType;
+  overlay?: ImageSource;
   badge: [number, number];
   playBack?: boolean;
 };
@@ -65,10 +72,10 @@ const PINS: Pin[] = [
 ];
 
 // ---------- Global Pulse tab ----------
-type Card = { x: number; y: number; w: number; h: number; src: ImageSourcePropType };
-type RotCard = { bx: number; by: number; bw: number; bh: number; w: number; h: number; rot: number; src: ImageSourcePropType };
+type Card = { x: number; y: number; w: number; h: number; src: ImageSource };
+type RotCard = { bx: number; by: number; bw: number; bh: number; w: number; h: number; rot: number; src: ImageSource };
 type DateBadge = { x: number; y: number; month: string; day: string; rot?: number };
-type Avatar = { x: number; y: number; size: 30 | 31; src: ImageSourcePropType };
+type Avatar = { x: number; y: number; size: 30 | 31; src: ImageSource };
 
 const PULSE_CARDS: Card[] = [
   { x: 41, y: 340, w: 61, h: 67, src: require('../../assets/figma/home/pulse/card-2224.png') },
@@ -129,14 +136,19 @@ const GRAD = {
 const HERO_CARDS = [
   { pill: 'Trending #1', delta: '+18%', tag: '#DesignThinking', cat: 'Design', views: '24.8M views', colors: GRAD.violet },
   { pill: 'Fastest rising', delta: '+12%', tag: '#FutureOfAI', cat: 'Technology', views: '18.2M views', colors: GRAD.coral },
+  { pill: 'Top Growth', delta: '+9%', tag: '#CreatorEconomy', cat: 'Business', views: '12.6M views', colors: GRAD.blue },
+  { pill: 'Community Pick', delta: '+8%', tag: '#DigitalCulture', cat: 'Culture', views: '7.8M views', colors: GRAD.amber },
 ];
 const CHIPS = ['All', 'Technology', 'Design', 'Culture', 'Business'];
 const TRENDING = [
-  { tag: '#DesignThinking', sub: 'Design · Trending', count: '24.8M', delta: '+18%', colors: GRAD.violet },
-  { tag: '#FutureOfAI', sub: 'Technology · Hot', count: '18.2M', delta: '+12%', colors: GRAD.coral },
-  { tag: '#CreatorEconomy', sub: 'Business', count: '12.6M', delta: '+9%', colors: GRAD.blue },
-  { tag: '#BuildInPublic', sub: 'Entrepreneurship', count: '9.4M', delta: '+7%', colors: GRAD.green },
-  { tag: '#DigitalCulture', sub: 'Culture', count: '7.8M', delta: '+5%', colors: GRAD.amber },
+  { tag: '#DesignThinking', cat: 'Design', sub: 'Design · Trending', count: '24.8M', delta: '+18%', colors: GRAD.violet },
+  { tag: '#FutureOfAI', cat: 'Technology', sub: 'Technology · Hot', count: '18.2M', delta: '+12%', colors: GRAD.coral },
+  { tag: '#CreatorEconomy', cat: 'Business', sub: 'Business', count: '12.6M', delta: '+9%', colors: GRAD.blue },
+  { tag: '#BuildInPublic', cat: 'Business', sub: 'Business · Entrepreneurship', count: '9.4M', delta: '+7%', colors: GRAD.green },
+  { tag: '#DigitalCulture', cat: 'Culture', sub: 'Culture', count: '7.8M', delta: '+5%', colors: GRAD.amber },
+  { tag: '#SpatialUI', cat: 'Design', sub: 'Design · UI/UX', count: '6.5M', delta: '+11%', colors: GRAD.violet },
+  { tag: '#MobileDev', cat: 'Technology', sub: 'Technology · Engineering', count: '5.9M', delta: '+6%', colors: GRAD.blue },
+  { tag: '#StreetStories', cat: 'Culture', sub: 'Culture · Community', count: '4.3M', delta: '+4%', colors: GRAD.coral },
 ];
 
 const FIGMA_TOP = 40; // y of the header circles
@@ -145,8 +157,23 @@ export default function HomeScreen() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const insets = useSafeAreaInsets();
+  const tabBarHeight = useTabBarHeight();
   const [tab, setTab] = useState<HomeTab>('verified');
   const [chip, setChip] = useState('All');
+  const [eventsModalOpen, setEventsModalOpen] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | undefined>('evt-starlight-trek');
+  const [activeVerifiedPin, setActiveVerifiedPin] = useState<VerifiedPinData | null>(null);
+
+  useEffect(() => {
+    if (tab === 'verified') feedV2Api.verified().catch(() => {});
+    else if (tab === 'pulse') feedV2Api.globalPulse().catch(() => {});
+    else if (tab === 'hashtags') feedV2Api.ghostNotes().catch(() => {});
+  }, [tab]);
+
+  const openEventDiscovery = (eventId?: string) => {
+    setSelectedEventId(eventId || 'evt-starlight-trek');
+    setEventsModalOpen(true);
+  };
 
   // Shift the whole Figma frame down if the status bar is taller than Figma's 40px.
   const shift = Math.max(insets.top, fx(FIGMA_TOP)) - fx(FIGMA_TOP);
@@ -166,9 +193,11 @@ export default function HomeScreen() {
     { key: 'hashtags', label: 'Hashtags', x: 299, w: 128 },
   ];
 
-  const renderRotCard = (c: RotCard, i: number) => (
-    <View
+  const renderRotCard = (c: RotCard, i: number, eventId = 'evt-starlight-trek') => (
+    <TouchableOpacity
       key={i}
+      activeOpacity={0.9}
+      onPress={() => openEventDiscovery(eventId)}
       style={[
         styles.pulseCard,
         {
@@ -182,13 +211,18 @@ export default function HomeScreen() {
       ]}
     >
       <Image source={c.src} style={styles.fill} contentFit="cover" />
-    </View>
+    </TouchableOpacity>
   );
 
-  const renderCard = (c: Card, key: string) => (
-    <View key={key} style={[styles.pulseCard, abs(c.x, c.y, c.w, c.h)]}>
+  const renderCard = (c: Card, key: string, eventId = 'evt-design-atelier') => (
+    <TouchableOpacity
+      key={key}
+      activeOpacity={0.9}
+      onPress={() => openEventDiscovery(eventId)}
+      style={[styles.pulseCard, abs(c.x, c.y, c.w, c.h)]}
+    >
       <Image source={c.src} style={styles.fill} contentFit="cover" />
-    </View>
+    </TouchableOpacity>
   );
 
   const renderBadge = (b: DateBadge, key: string) => (
@@ -223,7 +257,6 @@ export default function HomeScreen() {
 
       {/* Map backgrounds (Figma 4:19427 / 4:19572) */}
       {tab === 'verified' && <Image source={H.mapVerified} style={abs(-421, -82, 1305, 914)} contentFit="cover" />}
-      {tab === 'pulse' && <Image source={H.mapPulse} style={abs(-376.3, -72.6, 1589, 1059)} contentFit="cover" />}
 
       {/* ---------- Verified pins ---------- */}
       {tab === 'verified' &&
@@ -231,7 +264,16 @@ export default function HomeScreen() {
           <TouchableOpacity
             key={i}
             activeOpacity={0.85}
-            onPress={() => router.push('/(tabs)/shorts' as never)}
+            onPress={() =>
+              setActiveVerifiedPin({
+                id: `pin-${i}`,
+                image: p.src,
+                author: 'John Doe',
+                caption:
+                  "Great Nicobar Island is one of the most beautiful places I have ever seen. I will do everything I can to protect it from those who seek to destroy India's incredible ecological wealth.",
+                hashtags: ['#Landscape', '#Nature', '#Colors', '#Infliq'],
+              })
+            }
             style={abs(p.x, p.y, 56, 58)}
           >
             <View style={[styles.pin, { borderWidth: fx(p.border ?? 2) }]}>
@@ -253,25 +295,29 @@ export default function HomeScreen() {
           </TouchableOpacity>
         ))}
 
-      {/* ---------- Global Pulse clusters (z-order as in Figma) ---------- */}
+      {/* ---------- Global Pulse interactive globe/map with pan & zoom ---------- */}
       {tab === 'pulse' && (
-        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-          {PULSE_CARDS.map((c, i) => renderCard(c, `c${i}`))}
+        <InteractiveGlobeMap
+          mapSource={H.mapPulse}
+          mapStyle={abs(-376.3, -72.6, 1589, 1059)}
+          bottomOffset={tabBarHeight}
+        >
+          {PULSE_CARDS.map((c, i) => renderCard(c, `c${i}`, 'evt-design-atelier'))}
           {PULSE_BADGES.slice(0, 3).map((b, i) => renderBadge(b, `b${i}`))}
-          {PULSE_STACK_APR.map(renderRotCard)}
+          {PULSE_STACK_APR.map((c, i) => renderRotCard(c, i, 'evt-starlight-trek'))}
           {renderBadge(PULSE_BADGES[3], 'apr')}
-          {renderCard(PULSE_CARD_FEB09, 'feb09')}
+          {renderCard(PULSE_CARD_FEB09, 'feb09', 'evt-neon-nights')}
           {renderBadge(PULSE_BADGES[4], 'feb09b')}
-          {PULSE_STACK_MAR.map(renderRotCard)}
+          {PULSE_STACK_MAR.map((c, i) => renderRotCard(c, i, 'evt-neon-nights'))}
           {renderBadge(BADGE_MAR18, 'mar18')}
           {AVATARS_A.map(renderAvatar)}
           {renderCount(356, 496, '88')}
           {renderCount(226, 758, '16')}
-          {renderCard(PULSE_CARD_MAY, 'may')}
+          {renderCard(PULSE_CARD_MAY, 'may', 'evt-tech-conf')}
           {renderBadge(BADGE_MAY02, 'may02')}
           {AVATARS_MAY.map(renderAvatar)}
           {renderCount(391, 628, '30')}
-        </View>
+        </InteractiveGlobeMap>
       )}
 
       {/* Top white fade 4:19432: white (70.65%) → transparent (93.86%), opacity 0.9, y −13…263 */}
@@ -285,54 +331,58 @@ export default function HomeScreen() {
       {/* ---------- Hashtags content 4:19739 ---------- */}
       {tab === 'hashtags' && (
         <ScrollView
-          style={{ position: 'absolute', left: fx(4), top: y(168), width: fx(403), bottom: 0 }}
-          contentContainerStyle={{ paddingTop: fx(28), paddingHorizontal: fx(20), paddingBottom: fx(128) + insets.bottom }}
+          nestedScrollEnabled
+          style={{ position: 'absolute', left: 0, right: 0, top: y(168), bottom: 0, zIndex: 5 }}
+          contentContainerStyle={{ paddingTop: fx(28), paddingBottom: fx(140) + insets.bottom }}
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.livePulse}>LIVE PULSE</Text>
-          <Text style={styles.hotTitle}>Hot right now</Text>
+          <View style={{ paddingHorizontal: fx(24) }}>
+            <Text style={styles.livePulse}>LIVE PULSE</Text>
+            <Text style={styles.hotTitle}>Hot right now</Text>
 
-          <View style={{ marginTop: fx(20), gap: fx(12) }}>
-            {HERO_CARDS.map((c) => (
-              <TouchableOpacity
-                key={c.tag}
-                activeOpacity={0.9}
-                onPress={() => router.push(`/hashtag/${c.tag.slice(1)}` as never)}
-                style={styles.heroShadow}
-              >
-                <LinearGradient colors={c.colors} start={{ x: 0.3, y: 0 }} end={{ x: 0.7, y: 1 }} style={styles.heroCard}>
-                  <Text style={styles.heroHash}>#</Text>
-                  <View style={styles.heroTop}>
-                    <View style={styles.heroPill}>
-                      <Text style={styles.heroPillText}>{c.pill.toUpperCase()}</Text>
+            <View style={{ marginTop: fx(20), gap: fx(12) }}>
+              {(chip === 'All' ? HERO_CARDS.slice(0, 2) : HERO_CARDS.filter((c) => c.cat === chip)).map((c) => (
+                <TouchableOpacity
+                  key={c.tag}
+                  activeOpacity={0.9}
+                  onPress={() => router.push(`/hashtag/${c.tag.slice(1)}` as never)}
+                  style={styles.heroShadow}
+                >
+                  <LinearGradient colors={c.colors} start={{ x: 0.3, y: 0 }} end={{ x: 0.7, y: 1 }} style={styles.heroCard}>
+                    <Text style={styles.heroHash}>#</Text>
+                    <View style={styles.heroTop}>
+                      <View style={styles.heroPill}>
+                        <Text style={styles.heroPillText}>{c.pill.toUpperCase()}</Text>
+                      </View>
+                      <View style={styles.heroDelta}>
+                        <Image source={H.trendWhite} style={{ width: fx(18), height: fx(18) }} />
+                        <Text style={styles.heroDeltaText}>{c.delta}</Text>
+                      </View>
                     </View>
-                    <View style={styles.heroDelta}>
-                      <Image source={H.trendWhite} style={{ width: fx(18), height: fx(18) }} />
-                      <Text style={styles.heroDeltaText}>{c.delta}</Text>
+                    <Text style={styles.heroTag}>{c.tag}</Text>
+                    <View style={styles.heroFooter}>
+                      <Text style={styles.heroMeta}>{c.cat}</Text>
+                      <Text style={styles.heroMeta}>{c.views}</Text>
                     </View>
-                  </View>
-                  <Text style={styles.heroTag}>{c.tag}</Text>
-                  <View style={styles.heroFooter}>
-                    <Text style={styles.heroMeta}>{c.cat}</Text>
-                    <Text style={styles.heroMeta}>{c.views}</Text>
-                  </View>
-                </LinearGradient>
+                  </LinearGradient>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={[styles.sectionRow, { marginTop: fx(36) }]}>
+              <Text style={styles.sectionTitle}>Trending hashtags</Text>
+              <TouchableOpacity onPress={() => setChip('All')}>
+                <Text style={styles.viewAll}>View all</Text>
               </TouchableOpacity>
-            ))}
+            </View>
           </View>
 
-          <View style={[styles.sectionRow, { marginTop: fx(36) }]}>
-            <Text style={styles.sectionTitle}>Trending hashtags</Text>
-            <TouchableOpacity>
-              <Text style={styles.viewAll}>View all</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
+          <GHScrollView
             horizontal
+            nestedScrollEnabled
             showsHorizontalScrollIndicator={false}
-            style={{ marginHorizontal: fx(-20), marginTop: fx(16) }}
-            contentContainerStyle={{ paddingHorizontal: fx(20), gap: fx(8), paddingBottom: fx(8) }}
+            style={{ width: '100%', marginTop: fx(16) }}
+            contentContainerStyle={{ paddingHorizontal: fx(24), gap: fx(8), paddingBottom: fx(8) }}
           >
             {CHIPS.map((c) => {
               const on = chip === c;
@@ -346,14 +396,14 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               );
             })}
-          </ScrollView>
+          </GHScrollView>
 
-          <View style={styles.listCard}>
-            {TRENDING.map((t, i) => (
+          <View style={[styles.listCard, { marginHorizontal: fx(24) }]}>
+            {(chip === 'All' ? TRENDING : TRENDING.filter((t) => t.cat === chip)).map((t, i, arr) => (
               <TouchableOpacity
                 key={t.tag}
                 onPress={() => router.push(`/hashtag/${t.tag.slice(1)}` as never)}
-                style={[styles.listRow, i < TRENDING.length - 1 && styles.listRowBorder]}
+                style={[styles.listRow, i < arr.length - 1 && styles.listRowBorder]}
               >
                 <Text style={styles.rank}>{i + 1}</Text>
                 <LinearGradient colors={t.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hashIcon}>
@@ -388,6 +438,10 @@ export default function HomeScreen() {
         <Image source={H.chatBtn} style={styles.fill} />
       </TouchableOpacity>
 
+      <View style={abs(77, 42, 46, 46)}>
+        <HeaderNotification size={46} />
+      </View>
+
       <TouchableOpacity onLongPress={toggleTheme} activeOpacity={0.9} style={abs(174.67, 59, 81.38, 21)}>
         <Image source={tab === 'hashtags' ? H.logoHashtags : H.logo} style={styles.fill} contentFit="contain" />
       </TouchableOpacity>
@@ -417,11 +471,27 @@ export default function HomeScreen() {
         // Figma inactive opacities: Verified 0.4; Global Pulse 0.33 (0.4 on Hashtags); Hashtags 0.33
         const dim = t.key === 'verified' || (t.key === 'pulse' && tab === 'hashtags') ? 0.4 : 0.33;
         return (
-          <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={{ position: 'absolute', left: fx(t.x), top: y(139), width: fx(t.w) }}>
+          <TouchableOpacity
+            key={t.key}
+            onPress={() => setTab(t.key)}
+            style={{ position: 'absolute', left: fx(t.x), top: y(139), width: fx(t.w) }}
+          >
             <Text style={[styles.tabText, on ? { color: '#5F03FF' } : { color: '#000000', opacity: dim }]}>{t.label}</Text>
           </TouchableOpacity>
         );
       })}
+
+      <EventDiscoveryModal
+        visible={eventsModalOpen}
+        initialEventId={selectedEventId}
+        onClose={() => setEventsModalOpen(false)}
+      />
+      <VerifiedPostModal
+        visible={!!activeVerifiedPin}
+        pin={activeVerifiedPin}
+        onClose={() => setActiveVerifiedPin(null)}
+      />
+      <BookingToast />
     </View>
   );
 }
@@ -458,6 +528,24 @@ const styles = StyleSheet.create({
   badge: { position: 'absolute', width: fx(20), height: fx(20) },
   badgeCheck: { position: 'absolute', left: fx(2), top: fx(2), width: fx(16), height: fx(16) },
   // Global Pulse cards: white 4px border, radius 6, shadow 0 4 4 rgba(0,0,0,.25)
+  exploreEventsPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    backgroundColor: '#5F03FF',
+    paddingHorizontal: fx(16),
+    paddingVertical: fx(9),
+    borderRadius: fx(999),
+    shadowColor: '#5F03FF',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  exploreEventsText: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(13),
+    color: '#FFFFFF',
+  },
   pulseCard: {
     borderWidth: fx(4),
     borderColor: '#FFFFFF',

@@ -1,4 +1,4 @@
-import React, { Component, type ReactNode, useEffect, useState } from 'react';
+import React, { Component, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Stack, useRouter, useSegments, useRootNavigationState, SplashScreen } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -20,6 +20,10 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StyleSheet, LogBox, View, Text, TouchableOpacity } from 'react-native';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
+import { EventsBookingProvider } from '../hooks/useEventsBooking';
+import { FollowingProvider } from '../hooks/useFollowing';
+import { PostAudioProvider } from '../hooks/usePostAudio';
+import { StoriesProvider } from '../hooks/useStories';
 import { ThemeProvider, useTheme } from '../theme';
 import { backgroundService } from '../services/backgroundService';
 import { realtime } from '../services/realtimeClient';
@@ -72,7 +76,15 @@ export default function RootLayout() {
     <AppErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
-          <RootLayoutInner />
+          <EventsBookingProvider>
+            <StoriesProvider>
+              <PostAudioProvider>
+                <FollowingProvider>
+                  <RootLayoutInner />
+                </FollowingProvider>
+              </PostAudioProvider>
+            </StoriesProvider>
+          </EventsBookingProvider>
         </AuthProvider>
       </ThemeProvider>
     </AppErrorBoundary>
@@ -144,20 +156,27 @@ function RootLayoutInner() {
 
   const segments = useSegments();
   const rootNavState = useRootNavigationState();
+  const didInitialHomeRedirectRef = useRef(false);
 
-  // Guest browsing enabled: users can open and explore Home, Explore, Shorts, and Live without logging in.
-  // Only redirect away from auth screens once the user signs in.
+  // Require sign-in on launch: show Splash -> Login when not authenticated, and Home Feed once signed in.
   useEffect(() => {
     if (isLoading || !rootNavState?.key) return;
     const first = segments[0];
     const inAuthGroup =
       first === 'login' ||
       first === 'signup' ||
-      first === 'register' ||
-      first === 'forgot-password' ||
       first === 'otp';
-    if (isAuthenticated && inAuthGroup) {
-      router.replace('/(tabs)' as never);
+    if (!isAuthenticated && !inAuthGroup) {
+      didInitialHomeRedirectRef.current = false;
+      router.replace('/login' as never);
+    } else if (isAuthenticated && inAuthGroup) {
+      didInitialHomeRedirectRef.current = true;
+      router.replace('/(tabs)/explore-screen' as never);
+    } else if (isAuthenticated && !didInitialHomeRedirectRef.current) {
+      didInitialHomeRedirectRef.current = true;
+      if (first === '(tabs)' && (segments.length <= 1 || segments[1] === 'index')) {
+        router.replace('/(tabs)/explore-screen' as never);
+      }
     }
   }, [isAuthenticated, isLoading, rootNavState?.key, segments, router]);
 
@@ -169,8 +188,12 @@ function RootLayoutInner() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="signup" options={{ headerShown: false }} />
           <Stack.Screen name="account-settings" options={{ headerShown: false }} />
+          <Stack.Screen name="edit-profile" options={{ headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="following-list" options={{ headerShown: false }} />
+          <Stack.Screen name="followers-list" options={{ headerShown: false }} />
+          <Stack.Screen name="communities" options={{ headerShown: false }} />
+          <Stack.Screen name="payments" options={{ headerShown: false }} />
           <Stack.Screen name="notifications" options={{ headerShown: false }} />
           <Stack.Screen name="chat" options={{ headerShown: false }} />
           <Stack.Screen name="chat/[id]" options={{ headerShown: false }} />
@@ -192,6 +215,7 @@ function RootLayoutInner() {
             options={{ headerShown: false, presentation: "transparentModal", animation: "none", contentStyle: { backgroundColor: "transparent" } }}
           />
           <Stack.Screen name="vision/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="user/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="vision/upload" options={{ headerShown: false, presentation: 'modal' }} />
           <Stack.Screen name="otp/MobileInputScreen" options={{ headerShown: false }} />
           <Stack.Screen name="otp/OtpVerificationScreen" options={{ headerShown: false }} />
