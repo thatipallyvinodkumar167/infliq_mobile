@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -15,19 +16,26 @@ import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Moon, Sun } from 'lucide-react-native';
 import { PostAudioPlayer } from '../../components/feed/PostAudioPlayer';
 import { PostMediaCarousel } from '../../components/feed/PostMediaCarousel';
+import { PostSocialFooter } from '../../components/feed/PostSocialFooter';
 import { StoryList } from '../../components/stories/StoryList';
 import { StoryViewer } from '../../components/stories/StoryViewer';
 import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
+import { FeedSkeleton } from '../../components/ui/Skeleton';
 import { ShareToFriendsModal, type ShareTargetItem } from '../../components/ui/ShareToFriendsModal';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../hooks/useAuth';
+import { useStories } from '../../hooks/useStories';
 import { type FeedPostItem } from '../../data/feedPosts';
 import { useFollowing } from '../../hooks/useFollowing';
 import { usePostAudio } from '../../hooks/usePostAudio';
-import { engagementV2Api, feedV2Api } from '../../services/infliqApi';
-import { useAppStore } from '../../store';
+import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
+import { contentV2Api, engagementV2Api, feedV2Api, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
+import { realtime } from '../../services/realtimeClient';
+import { appStore, useAppStore } from '../../store';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
 // Figma: Mobile-Light Theme / "Feed - Option2" (4:19899). Values are Figma px, scaled with fx().
@@ -100,15 +108,16 @@ const VIDEOS: { src: ImageSource; w: number }[] = [
 
 const FIGMA_TOP = 40;
 
-function formatNextLikes(base: string, liked: boolean): string {
-  if (!liked) return base;
+function formatNextLikes(base: string, liked: boolean, initialLiked = false): string {
+  const delta = (liked ? 1 : 0) - (initialLiked ? 1 : 0);
+  if (delta === 0) return base;
   const trimmed = base.trim();
   if (trimmed.endsWith('K')) {
     const num = parseFloat(trimmed.replace('K', '').trim());
-    if (!Number.isNaN(num)) return `${(num + 0.1).toFixed(1)} K`;
+    if (!Number.isNaN(num)) return `${Math.max(0, num + delta * 0.1).toFixed(1)} K`;
   }
   const n = parseInt(trimmed.replace(/,/g, ''), 10);
-  if (!Number.isNaN(n)) return String(n + 1);
+  if (!Number.isNaN(n)) return String(Math.max(0, n + delta));
   return base;
 }
 
@@ -118,6 +127,7 @@ function FeedPost({
   isActive,
   muted,
   onToggleMute,
+  onTogglePlay,
   onComment,
   onShare,
   onOpenProfile,
@@ -127,16 +137,105 @@ function FeedPost({
   isActive: boolean;
   muted: boolean;
   onToggleMute: () => void;
+  onTogglePlay?: () => void;
   onComment: () => void;
   onShare: () => void;
   onOpenProfile: () => void;
   onMore: () => void;
 }) {
   const { width: screenWidth } = useWindowDimensions();
-  const { theme } = useTheme();
+  const { theme, toggleTheme } = useTheme();
   const liked = useAppStore((s) => !!s.likedPostIds[post.id]);
-  const toggleLikePost = useAppStore((s) => s.toggleLikePost);
+  const sharedLikeCount = useAppStore((s) => s.postLikeCounts[post.id]);
+  const reposted = useAppStore((s) => !!s.repostedPostIds[post.id]);
+  const sharedRepostCount = useAppStore((s) => s.postRepostCounts[post.id]);
+  const hideLikes = useAppStore((s) => !!s.hiddenLikePostIds[post.id]);
+  const hideShares = useAppStore((s) => !!s.hiddenSharePostIds[post.id]);
+  const commentsOff = useAppStore((s) => !!s.commentsDisabledPostIds[post.id]);
   const setPostLiked = useAppStore((s) => s.setPostLiked);
+  const setPostLikeCount = useAppStore((s) => s.setPostLikeCount);
+  const setPostReposted = useAppStore((s) => s.setPostReposted);
+  const setPostRepostCount = useAppStore((s) => s.setPostRepostCount);
+  const likingRef = React.useRef(false);
+  const repostingRef = React.useRef(false);
+
+  const displayedRepostCount =
+    typeof sharedRepostCount === 'number'
+      ? String(sharedRepostCount)
+      : String(post.repostsCount || '0');
+
+  const toggleRepost = () => {
+    if (repostingRef.current) return;
+    repostingRef.current = true;
+    const next = !reposted;
+    const prevCount =
+      typeof sharedRepostCount === 'number'
+        ? sharedRepostCount
+        : parseInt(String(post.repostsCount || '0').replace(/,/g, ''), 10) || 0;
+    const optimistic = Math.max(0, prevCount + (next ? 1 : -1));
+    setPostReposted(post.id, next);
+    setPostRepostCount(post.id, optimistic);
+    const req = next ? engagementV2Api.repostPost(post.id) : engagementV2Api.unrepostPost(post.id);
+    req
+      .then((res: any) => {
+        const srv = res?.repostsCount ?? res?.reposts_count ?? res?.data?.repostsCount;
+        if (typeof srv === 'number' && Number.isFinite(srv)) {
+          setPostRepostCount(post.id, srv);
+        }
+        showInfliqToast({
+          title: next ? 'Reposted' : 'Repost Removed',
+          message: next ? 'Added to your Profile Reposts.' : 'Removed from your Profile Reposts.',
+          kind: 'info',
+        });
+      })
+      .catch(() => {
+        setPostReposted(post.id, !next);
+        setPostRepostCount(post.id, prevCount);
+      })
+      .finally(() => {
+        repostingRef.current = false;
+      });
+  };
+
+  const displayedLikeCount =
+    typeof sharedLikeCount === 'number'
+      ? String(sharedLikeCount)
+      : formatNextLikes(post.likesCount, liked, !!post.initialLiked);
+
+  const setLikeState = (next: boolean) => {
+    if (likingRef.current || next === liked) return;
+    likingRef.current = true;
+    const prevCount =
+      typeof sharedLikeCount === 'number'
+        ? sharedLikeCount
+        : parseInt(String(post.likesCount || '0').replace(/,/g, ''), 10) || 0;
+    const optimisticCount = Math.max(0, prevCount + (next ? 1 : -1));
+    setPostLiked(post.id, next);
+    setPostLikeCount(post.id, optimisticCount);
+    const req = next ? engagementV2Api.likePost(post.id) : engagementV2Api.unlikePost(post.id);
+    req
+      .then((res: any) => {
+        const srvCnt = res?.likesCount ?? res?.likes_count;
+        if (typeof srvCnt === 'number' && Number.isFinite(srvCnt)) {
+          setPostLikeCount(post.id, srvCnt);
+        }
+      })
+      .catch((err: any) => {
+        setPostLiked(post.id, !next);
+        setPostLikeCount(post.id, prevCount);
+        const msg = String(err?.message || '');
+        if (/No refresh token|Token refresh failed|401|Unauthorized/i.test(msg)) {
+          showInfliqToast({
+            title: 'Session Expired',
+            message: 'Please sign in again to like posts.',
+            kind: 'info',
+          });
+        }
+      })
+      .finally(() => {
+        likingRef.current = false;
+      });
+  };
 
   const cardInnerW = screenWidth - fx(28) - fx(28);
   const mediaH = Math.round(cardInnerW * 1.15);
@@ -184,13 +283,15 @@ function FeedPost({
       <View style={[styles.cardMediaWrap, { width: cardInnerW, height: mediaH }]}>
         <PostMediaCarousel
           images={post.images}
+          videoUrl={(post as any).videoUrl}
+          isActive={isActive}
           music={post.music}
           muted={muted}
           onToggleMute={onToggleMute}
+          onTogglePlay={onTogglePlay}
           onDoubleTapLike={() => {
             if (!liked) {
-              setPostLiked(post.id, true);
-              engagementV2Api.likePost(post.id).catch(() => setPostLiked(post.id, false));
+              setLikeState(true);
             }
           }}
           width={cardInnerW}
@@ -200,60 +301,87 @@ function FeedPost({
       </View>
 
       {/* Caption & Hashtags */}
-      <Text style={[styles.cardCaption, { color: textBody }]}>{post.caption}</Text>
-      <View style={styles.cardTagsRow}>
-        {post.hashtags.map((tag) => (
-          <Text key={tag} style={styles.cardTag}>
-            {tag}
-          </Text>
-        ))}
-      </View>
+      {post.caption ? <Text style={[styles.cardCaption, { color: textBody }]}>{post.caption}</Text> : null}
+      {post.hashtags.length > 0 ? (
+        <View style={styles.cardTagsRow}>
+          {post.hashtags.map((tag) => (
+            <Text key={tag} style={styles.cardTag}>
+              {tag}
+            </Text>
+          ))}
+        </View>
+      ) : null}
 
       {/* Action Bar */}
       <View style={styles.cardActionBar}>
         <TouchableOpacity
-          onPress={() => {
-            const next = !liked;
-            toggleLikePost(post.id);
-            if (next) {
-              engagementV2Api.likePost(post.id).catch(() => setPostLiked(post.id, false));
-            } else {
-              engagementV2Api.unlikePost(post.id).catch(() => setPostLiked(post.id, true));
-            }
-          }}
+          onPress={() => setLikeState(!liked)}
           style={styles.cardActionBtn}
         >
           <Image
             source={F.like}
+            tintColor={liked ? '#FF3B5C' : theme.isDark ? '#FFFFFF' : '#101828'}
             style={[{ width: fx(21), height: fx(21) }, liked && { tintColor: '#FF3B5C' }]}
             contentFit="contain"
           />
           <Text style={[styles.cardActionCount, { color: liked ? '#FF3B5C' : textPrimary }]}>
-            {formatNextLikes(post.likesCount, liked)}
+            {hideLikes ? '' : displayedLikeCount}
           </Text>
         </TouchableOpacity>
 
         <View style={[styles.cardActionDiv, { backgroundColor: borderCol }]} />
 
-        <TouchableOpacity onPress={onComment} style={styles.cardActionBtn}>
+        <TouchableOpacity
+          onPress={() => {
+            if (commentsOff) {
+              showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this post.', kind: 'info' });
+              return;
+            }
+            onComment();
+          }}
+          style={styles.cardActionBtn}
+        >
           <Image source={F.comment} style={[{ width: fx(20), height: fx(20) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
-          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{post.commentsCount}</Text>
+          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{commentsOff ? 'Off' : post.commentsCount}</Text>
         </TouchableOpacity>
 
         <View style={[styles.cardActionDiv, { backgroundColor: borderCol }]} />
 
-        <TouchableOpacity style={styles.cardActionBtn}>
-          <Image source={F.repost} style={[{ width: fx(21), height: fx(21) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
-          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{post.repostsCount}</Text>
+        <TouchableOpacity onPress={toggleRepost} style={styles.cardActionBtn} accessibilityLabel="Repost">
+          <Image
+            source={F.repost}
+            tintColor={reposted ? '#5F03FF' : theme.isDark ? '#FFFFFF' : '#101828'}
+            style={[
+              { width: fx(21), height: fx(21) },
+              { tintColor: reposted ? '#5F03FF' : theme.isDark ? '#FFFFFF' : '#101828' },
+            ]}
+            contentFit="contain"
+          />
+          <Text style={[styles.cardActionCount, { color: reposted ? '#5F03FF' : textPrimary }]}>{displayedRepostCount}</Text>
         </TouchableOpacity>
 
         <View style={[styles.cardActionDiv, { backgroundColor: borderCol }]} />
 
         <TouchableOpacity onPress={onShare} style={styles.cardActionBtn}>
           <Image source={F.share} style={[{ width: fx(21), height: fx(21) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
-          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{post.sharesCount}</Text>
+          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{hideShares ? '' : post.sharesCount}</Text>
         </TouchableOpacity>
       </View>
+
+      {!hideLikes ? (
+        <PostSocialFooter
+          postId={post.id}
+          likesCount={Number(displayedLikeCount) || 0}
+          commentsCount={Number(post.commentsCount) || 0}
+          onOpenComments={() => {
+            if (commentsOff) {
+              showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this post.', kind: 'info' });
+              return;
+            }
+            onComment();
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -297,57 +425,279 @@ function SuggestionCard({ s, onOpenProfile }: { s: (typeof SUGGESTIONS)[number];
   );
 }
 
+type SuggestedUser = {
+  id: string;
+  name: string;
+  username: string;
+  avatar: string | null;
+};
+
+function diversifyPosts(list: any[]): any[] {
+  if (list.length <= 2) return list;
+  const result: any[] = [];
+  const pool = [...list];
+  while (pool.length > 0) {
+    const prevAuthor = result.length > 0 ? String(result[result.length - 1]?.author?.id || result[result.length - 1]?.author_id || '') : '';
+    let pickIdx = pool.findIndex((p) => String(p?.author?.id || p?.author_id || '') !== prevAuthor);
+    if (pickIdx < 0) pickIdx = 0;
+    result.push(pool.splice(pickIdx, 1)[0]);
+  }
+  return result;
+}
+
 export default function FeedScreen() {
   const router = useRouter();
+  const { theme, toggleTheme } = useTheme();
+  const { user: currentUser } = useAuth();
+  const { refreshStories } = useStories();
+  const { isFollowing, toggleFollow } = useFollowing();
   const [isFocused, setIsFocused] = useState(true);
   const [feedPosts, setFeedPosts] = useState<(FeedPostItem & { verified?: boolean })[]>([]);
   const [shortsThumbs, setShortsThumbs] = useState<{ id: string; uri: string }[]>([]);
+  const [suggestedUsers, setSuggestedUsers] = useState<SuggestedUser[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
+  const seenSessionIdsRef = useRef<Set<string>>(new Set());
 
-  const loadLiveFeed = useCallback(async () => {
-    setFeedLoading(true);
+  useEffect(() => {
+    Promise.all([
+      contentV2Api.getAppConfig('android', '1.0.0').catch(() => null),
+      contentV2Api.getBanners('mobile').catch(() => null),
+    ]).then(([cfg, bRes]: [any, any]) => {
+      if (cfg?.maintenanceMode && cfg?.maintenanceMessage) {
+        showInfliqToast({ title: 'Maintenance', message: cfg.maintenanceMessage, kind: 'info' });
+      } else if (cfg?.updateRequired) {
+        showInfliqToast({ title: 'Update Required', message: 'Please update INFLIQ to the latest version.', kind: 'info' });
+      }
+      const banners = Array.isArray(bRes?.banners) ? bRes.banners : [];
+      if (banners[0]?.title || banners[0]?.message) {
+        showInfliqToast({
+          title: banners[0].title || 'Announcement',
+          message: banners[0].message || '',
+          kind: 'info',
+        });
+      }
+    });
+  }, []);
+
+  const loadLiveFeed = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setFeedLoading(true);
     setFeedError(null);
     try {
-      const [homeRes, shortsRes]: any = await Promise.all([
-        feedV2Api.home(),
+      const [homeRes, expRes, allPostsRes, visionPostsRes, shortsRes, allShortsRes]: any = await Promise.all([
+        feedV2Api.home().catch(() => ({ posts: [] })),
+        feedV2Api.explore('all').catch(() => ({ posts: [] })),
+        postsV2Api.list({ type: 'post' }).catch(() => ({ posts: [] })),
+        postsV2Api.list({ type: 'vision' }).catch(() => ({ posts: [] })),
         feedV2Api.shorts().catch(() => ({ shorts: [] })),
+        postsV2Api.list({ type: 'short' }).catch(() => ({ posts: [] })),
       ]);
-      let rawPosts: any[] = Array.isArray(homeRes?.posts) ? homeRes.posts : [];
-      if (rawPosts.length === 0) {
-        const expRes: any = await feedV2Api.explore('all');
-        rawPosts = Array.isArray(expRes?.posts) ? expRes.posts : [];
+
+      // Background hydration for likes, suggested friends, and batch metrics (never block initial feed render)
+      engagementV2Api
+        .getLiked()
+        .then((likedRes: any) => {
+          const likedRows: any[] = Array.isArray(likedRes?.posts)
+            ? likedRes.posts
+            : Array.isArray(likedRes?.liked)
+              ? likedRes.liked
+              : Array.isArray(likedRes?.data)
+                ? likedRes.data
+                : Array.isArray(likedRes)
+                  ? likedRes
+                  : [];
+          for (const lp of likedRows) {
+            const lid = lp?.id || lp?.postId || lp?.post_id;
+            if (lid) appStore.getState().setPostLiked(String(lid), true);
+          }
+        })
+        .catch(() => {});
+
+      const homeList: any[] = Array.isArray(homeRes?.posts) ? homeRes.posts : [];
+      const expList: any[] = Array.isArray(expRes?.posts) ? expRes.posts : [];
+      const postRows: any[] = Array.isArray(allPostsRes?.posts)
+        ? allPostsRes.posts
+        : Array.isArray(allPostsRes?.data)
+          ? allPostsRes.data
+          : Array.isArray(allPostsRes)
+            ? allPostsRes
+            : [];
+      const visionRows: any[] = Array.isArray(visionPostsRes?.posts)
+        ? visionPostsRes.posts
+        : Array.isArray(visionPostsRes?.data)
+          ? visionPostsRes.data
+          : Array.isArray(visionPostsRes)
+            ? visionPostsRes
+            : [];
+      const allPostsList: any[] = [...postRows, ...visionRows];
+
+      const deduped = new Map<string, any>();
+      for (const p of [...homeList, ...expList, ...allPostsList]) {
+        if (!p?.id || p?.type === 'story' || p?.type === 'short') continue;
+        if (!Array.isArray(p?.media) || p.media.length === 0) continue;
+        if (!deduped.has(String(p.id))) {
+          deduped.set(String(p.id), p);
+        }
       }
 
+      const allEligible = Array.from(deduped.values());
+      const unseen = allEligible.filter((p) => !seenSessionIdsRef.current.has(String(p.id)));
+      const seen = allEligible.filter((p) => seenSessionIdsRef.current.has(String(p.id)));
+
+      // Prioritize unseen posts first on refresh, then rotate seen posts so the order feels fresh
+      const orderedRaw = diversifyPosts(
+        unseen.length > 0
+          ? [...unseen, ...seen]
+          : isRefresh && seen.length > 1
+            ? [...seen.slice(1), seen[0]]
+            : seen,
+      );
+
+      for (const p of orderedRaw) {
+        seenSessionIdsRef.current.add(String(p.id));
+      }
+
+      // Hydrate Suggested Friends in background without blocking feed render
+      const hydrateSuggestions = async () => {
+        const [followersRes, usersSearchRes, suggestionsRes]: any = await Promise.all([
+          currentUser?.id ? socialV2Api.getFollowers(currentUser.id).catch(() => null) : Promise.resolve(null),
+          usersV2Api.search('').catch(() => null),
+          socialV2Api.getSuggestions().catch(() => null),
+        ]);
+        const userMap = new Map<string, SuggestedUser>();
+        const addCandidate = (u: any) => {
+          const uid = String(u?.id || u?.userId || '');
+          if (!uid || (currentUser?.id && uid === currentUser.id) || userMap.has(uid)) return;
+          const uname = String(u?.username || '').trim();
+          if (/^qa_/i.test(uname)) return;
+          userMap.set(uid, {
+            id: uid,
+            name: String(u?.name || uname || 'Creator'),
+            username: uname || 'creator',
+            avatar: u?.avatar ? String(u.avatar) : null,
+          });
+        };
+        const followerRows: any[] = Array.isArray(followersRes?.followers)
+          ? followersRes.followers
+          : Array.isArray(followersRes?.users)
+            ? followersRes.users
+            : Array.isArray(followersRes?.data)
+              ? followersRes.data
+              : [];
+        let searchUserRows: any[] = Array.isArray(usersSearchRes?.users)
+          ? usersSearchRes.users
+          : Array.isArray(usersSearchRes?.data)
+            ? usersSearchRes.data
+            : Array.isArray(usersSearchRes)
+              ? usersSearchRes
+              : [];
+        if (searchUserRows.length === 0) {
+          const fallbackQueries = await Promise.all(
+            ['a', 'e', 'i', 'o', 's'].map((q) => usersV2Api.search(q).catch(() => null)),
+          );
+          for (const r of fallbackQueries) {
+            const list: any[] = Array.isArray(r?.users)
+              ? r.users
+              : Array.isArray(r?.data)
+                ? r.data
+                : Array.isArray(r)
+                  ? r
+                  : [];
+            searchUserRows = [...searchUserRows, ...list];
+          }
+        }
+        const suggestionRows: any[] = Array.isArray(suggestionsRes?.suggestions)
+          ? suggestionsRes.suggestions
+          : Array.isArray(suggestionsRes?.users)
+            ? suggestionsRes.users
+            : Array.isArray(suggestionsRes?.data)
+              ? suggestionsRes.data
+              : Array.isArray(suggestionsRes)
+                ? suggestionsRes
+                : [];
+        for (const u of suggestionRows) addCandidate(u?.user ?? u);
+        for (const u of searchUserRows) addCandidate(u?.user ?? u);
+        for (const u of followerRows) addCandidate(u?.user ?? u);
+        const shortsRowsForUsers: any[] = [
+          ...(Array.isArray(shortsRes?.shorts) ? shortsRes.shorts : []),
+          ...(Array.isArray(allShortsRes?.posts) ? allShortsRes.posts : []),
+        ];
+        for (const p of [...expList, ...allPostsList, ...homeList, ...shortsRowsForUsers]) {
+          if (p?.author) addCandidate(p.author);
+        }
+        const allCandidates = Array.from(userMap.values());
+        const unfollowedCandidates = allCandidates.filter((u) => !isFollowing(u.id));
+        setSuggestedUsers(unfollowedCandidates.slice(0, 15));
+      };
+      hydrateSuggestions().catch(() => {});
+
+      const rawPosts = orderedRaw;
       const ids = rawPosts.map((p) => p?.id).filter(Boolean);
-      let metricsMap: Record<string, any> = {};
+      const metricsMap: Record<string, any> = {};
       if (ids.length > 0) {
-        const mRes: any = await engagementV2Api.batchMetrics(ids).catch(() => null);
-        if (mRes?.metrics && typeof mRes.metrics === 'object') metricsMap = mRes.metrics;
+        engagementV2Api
+          .batchMetrics(ids)
+          .then((mRes: any) => {
+            if (mRes?.metrics && typeof mRes.metrics === 'object') {
+              appStore.getState().syncPostMetrics(mRes.metrics);
+            }
+          })
+          .catch(() => {});
       }
 
-      const mapped: (FeedPostItem & { verified?: boolean })[] = rawPosts
-        .filter((p) => Array.isArray(p?.media) && p.media.length > 0)
+      const mapped: (FeedPostItem & { verified?: boolean; videoUrl?: string })[] = rawPosts
+        .filter((p) => {
+          if (!Array.isArray(p?.media) || p.media.length === 0) return false;
+          const sz = Number(p?.playback?.sizeBytes ?? p.media[0]?.size_bytes ?? 9999);
+          if (p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100)) return false;
+          return true;
+        })
         .map((p) => {
           const m = metricsMap[p.id] || {};
+          const rawViewerLiked = m.viewerLiked ?? m.isLiked ?? m.liked ?? p.viewer_liked ?? p.is_liked;
+          const serverLiked = Boolean(rawViewerLiked);
+          if (typeof rawViewerLiked === 'boolean') {
+            appStore.getState().setPostLiked(String(p.id), rawViewerLiked);
+          }
+          const rawHideLikes = p.hideLikeCount ?? p.hide_like_count;
+          if (typeof rawHideLikes === 'boolean') appStore.getState().setPostHideLikes(String(p.id), rawHideLikes);
+          const rawHideShares = p.hideShareCount ?? p.hide_share_count;
+          if (typeof rawHideShares === 'boolean') appStore.getState().setPostHideShares(String(p.id), rawHideShares);
+          const rawCommentsOff = p.commentsDisabled ?? p.comments_disabled;
+          if (typeof rawCommentsOff === 'boolean') appStore.getState().setPostCommentsDisabled(String(p.id), rawCommentsOff);
           const images = p.media
-            .map((med: any) => med?.cdn_url || med?.thumbnail_url || med?.url)
+            .map((med: any) => med?.thumbnail_url || med?.cdn_url || med?.url)
             .filter(Boolean)
             .map((uri: string) => ({ uri }));
-          return {
+          const firstMed = p.media[0];
+          const isVideoPost =
+            p.type === 'vision' ||
+            p.type === 'short' ||
+            firstMed?.kind === 'video' ||
+            /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(String(firstMed?.cdn_url || firstMed?.url || ''));
+          const videoUrl = isVideoPost
+            ? String(p?.playback?.hlsUrl || p?.playback?.cdnUrl || firstMed?.cdn_url || firstMed?.url || '')
+            : undefined;
+            const rawCaption = String(p.caption || p.title || '').trim();
+            const cleanCaption = /^shared (via infliq|a new post on infliq)/i.test(rawCaption) ? '' : rawCaption;
+            return {
             id: String(p.id),
             userId: String(p.author?.id || p.author_id || ''),
             username: String(p.author?.name || p.author?.username || 'INFLIQ User'),
             avatar: p.author?.avatar ? { uri: String(p.author.avatar) } : (null as any),
             verified: Boolean(p.author?.isVerified),
             images,
+            ...(videoUrl ? { videoUrl } : {}),
             music: null,
-            caption: String(p.caption || p.title || ''),
+            caption: cleanCaption,
             hashtags:
               Array.isArray(p.hashtags) && p.hashtags.length > 0
                 ? p.hashtags.map((h: string) => (h.startsWith('#') ? h : `#${h}`))
-                : ['#Infliq'],
+                : [],
             likesCount: String(m.likesCount ?? p.likes_count ?? 0),
+            initialLiked: serverLiked,
             commentsCount: String(m.commentsCount ?? p.comments_count ?? 0),
             repostsCount: String(m.repostsCount ?? 0),
             sharesCount: String(m.sharesCount ?? p.shares_count ?? 0),
@@ -355,38 +705,116 @@ export default function FeedScreen() {
         });
 
       setFeedPosts(mapped);
-      const rawShorts: any[] = Array.isArray(shortsRes?.shorts) ? shortsRes.shorts : [];
-      setShortsThumbs(
-        rawShorts
-          .map((s) => ({
-            id: String(s.id),
-            uri: String(s.media?.[0]?.thumbnail_url || s.media?.[0]?.cdn_url || ''),
-          }))
-          .filter((s) => !!s.uri),
-      );
+      const shortsFromFeed: any[] = Array.isArray(shortsRes?.shorts) ? shortsRes.shorts : [];
+      const shortsFromPosts: any[] = Array.isArray(allShortsRes?.posts) ? allShortsRes.posts : [];
+      const seenShorts = new Set<string>();
+      const mergedShorts: { id: string; uri: string }[] = [];
+      for (const s of [...shortsFromFeed, ...shortsFromPosts]) {
+        const sid = String(s?.id || '');
+        const uri = String(s?.media?.[0]?.thumbnail_url || s?.media?.[0]?.cdn_url || '');
+        if (!sid || !uri || seenShorts.has(sid)) continue;
+        seenShorts.add(sid);
+        mergedShorts.push({ id: sid, uri });
+      }
+      setShortsThumbs(mergedShorts);
     } catch (err: any) {
       setFeedError(err?.message || 'Unable to load feed.');
       setFeedPosts([]);
     } finally {
       setFeedLoading(false);
+      setRefreshing(false);
     }
-  }, []);
+  }, [currentUser?.id, isFollowing]);
 
   useFocusEffect(
     useCallback(() => {
       setIsFocused(true);
+      refreshStories().catch(() => {});
       loadLiveFeed();
-      return () => setIsFocused(false);
+      const offLike = realtime.on('post:like', (data: any) => {
+        if (data?.postId && typeof data?.likesCount === 'number') {
+          appStore.getState().setPostLikeCount(String(data.postId), data.likesCount);
+        }
+      });
+      return () => {
+        setIsFocused(false);
+        pausedByNavRef.current = true;
+        lastPausedPostIdRef.current = activePostIdRef.current;
+        setActivePostId(null);
+        pauseAllPlayback();
+        offLike();
+      };
     }, [loadLiveFeed]),
   );
 
-  const { theme } = useTheme();
-  const { user: currentUser } = useAuth();
+  // Live metrics sync while viewing the home feed so likes from other users appear automatically
+  useEffect(() => {
+    if (!isFocused || feedPosts.length === 0) return;
+    const ids = feedPosts.map((p) => p.id).filter(Boolean);
+    if (ids.length === 0) return;
+    const timer = setInterval(() => {
+      engagementV2Api
+        .batchMetrics(ids)
+        .then((res: any) => {
+          if (res?.metrics && typeof res.metrics === 'object') {
+            appStore.getState().syncPostMetrics(res.metrics);
+          }
+        })
+        .catch(() => {});
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [isFocused, feedPosts]);
+
   const insets = useSafeAreaInsets();
   const [storyUserId, setStoryUserId] = useState<string | null>(null);
   const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
   const [morePost, setMorePost] = useState<(FeedPostItem & { verified?: boolean }) | null>(null);
   const { activePostId, muted, setActivePostId, toggleMute } = usePostAudio();
+  const pausedByNavRef = useRef(false);
+  const activePostIdRef = useRef<string | null>(activePostId);
+  const lastPausedPostIdRef = useRef<string | null>(null);
+  activePostIdRef.current = activePostId;
+
+  useEffect(() => {
+    if (feedPosts.length > 0 && !activePostId && !pausedByNavRef.current) {
+      setActivePostId(feedPosts[0].id);
+    }
+  }, [feedPosts, activePostId, setActivePostId]);
+
+  useEffect(() => {
+    return onPauseAllPlayback(() => {
+      pausedByNavRef.current = true;
+      lastPausedPostIdRef.current = activePostIdRef.current;
+    });
+  }, []);
+
+  const homeViewabilityConfig = useRef({
+    itemVisiblePercentThreshold: 75,
+    minimumViewTime: 100,
+  }).current;
+
+  const onHomeViewableItemsChanged = useRef(({ viewableItems }: any) => {
+    if (!Array.isArray(viewableItems) || viewableItems.length === 0) return;
+    const eligible = viewableItems.filter((v: any) => v?.isViewable && v?.item?.id);
+    if (eligible.length === 0) return;
+    const currentId = activePostIdRef.current;
+    const stillVisible = eligible.some((v: any) => v.item.id === currentId);
+    const chosen = !stillVisible
+      ? eligible[0]
+      : eligible.length > 1
+        ? eligible.find((v: any) => v.item.id !== currentId) ?? eligible[0]
+        : eligible[0];
+    const nextId = chosen?.item?.id ?? null;
+    if (!nextId) return;
+    if (pausedByNavRef.current && nextId === lastPausedPostIdRef.current) {
+      return;
+    }
+    pausedByNavRef.current = false;
+    lastPausedPostIdRef.current = null;
+    if (nextId !== currentId) {
+      setActivePostId(nextId);
+    }
+  }).current;
   const shift = Math.max(insets.top, fx(FIGMA_TOP)) - fx(FIGMA_TOP);
   const y = (fy: number) => shift + fx(fy);
   const abs = (x: number, fy: number, w: number, h: number) => ({
@@ -405,40 +833,57 @@ export default function FeedScreen() {
     <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
       <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
 
-      {/* Feed scroll 4:19900: starts at y=264 and runs behind the tab bar */}
+      {/* Feed scroll 4:19900: starts at y=104 so Stories scroll naturally with the feed */}
       {feedLoading ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, top: y(264), bottom: 0, paddingVertical: fx(60), alignItems: 'center' }}>
-          <ActivityIndicator size="small" color="#5F03FF" />
+        <View style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0 }}>
+          <FeedSkeleton />
         </View>
       ) : feedError ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, top: y(264), bottom: 0, paddingVertical: fx(60), paddingHorizontal: fx(24), alignItems: 'center', gap: fx(10) }}>
+        <View style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0, paddingVertical: fx(60), paddingHorizontal: fx(24), alignItems: 'center', gap: fx(10) }}>
           <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(15), color: '#D92D20' }}>{feedError}</Text>
-          <TouchableOpacity onPress={loadLiveFeed} style={{ backgroundColor: '#5F03FF', paddingHorizontal: fx(18), paddingVertical: fx(8), borderRadius: fx(18) }}>
+          <TouchableOpacity onPress={() => loadLiveFeed(false)} style={{ backgroundColor: '#5F03FF', paddingHorizontal: fx(18), paddingVertical: fx(8), borderRadius: fx(18) }}>
             <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(13), color: '#FFFFFF' }}>Retry</Text>
           </TouchableOpacity>
         </View>
       ) : feedPosts.length === 0 ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, top: y(264), bottom: 0, paddingVertical: fx(60), alignItems: 'center' }}>
-          <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>No posts available yet.</Text>
+        <View style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0, paddingVertical: fx(60), alignItems: 'center' }}>
+          <StoryList
+            onAddStory={() => router.push('/(tabs)/create?mode=story' as never)}
+            onOpenUserStory={(uid) => setStoryUserId(uid)}
+          />
+          <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085', marginTop: fx(24) }}>No posts available yet.</Text>
         </View>
       ) : (
         <FlatList
           data={feedPosts}
           keyExtractor={(item) => item.id}
-          style={{ position: 'absolute', left: 0, right: 0, top: y(264), bottom: 0 }}
+          style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0 }}
           contentContainerStyle={{ paddingBottom: fx(120) + insets.bottom }}
           showsVerticalScrollIndicator={false}
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
+          ListHeaderComponent={
+            <View style={{ marginHorizontal: fx(22), marginTop: fx(8), marginBottom: fx(12), height: fx(137), borderRadius: fx(19), overflow: 'hidden' }}>
+              <StoryList
+                onAddStory={() => router.push('/(tabs)/create?mode=story' as never)}
+                onOpenUserStory={(uid) => setStoryUserId(uid)}
+              />
+            </View>
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                loadLiveFeed(true);
+                refreshStories().catch(() => {});
+              }}
+              tintColor="#5F03FF"
+            />
+          }
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
           windowSize={5}
           removeClippedSubviews
-          scrollEventThrottle={100}
-          onScroll={(e) => {
-            const sy = e.nativeEvent.contentOffset.y;
-            const idx = Math.max(0, Math.min(feedPosts.length - 1, Math.round(sy / fx(640))));
-            const nextId = feedPosts[idx]?.id ?? null;
-            if (nextId !== activePostId) setActivePostId(nextId);
-          }}
+          viewabilityConfig={homeViewabilityConfig}
+          onViewableItemsChanged={onHomeViewableItemsChanged}
           renderItem={({ item: post, index: idx }) => (
             <View>
               <View style={{ marginTop: idx === 0 ? 0 : fx(20) }}>
@@ -447,13 +892,19 @@ export default function FeedScreen() {
                   isActive={isFocused && !storyUserId && activePostId === post.id}
                   muted={muted}
                   onToggleMute={toggleMute}
+                  onTogglePlay={() => {
+                    const resuming = activePostId !== post.id;
+                    pausedByNavRef.current = !resuming;
+                    lastPausedPostIdRef.current = resuming ? null : post.id;
+                    setActivePostId(resuming ? post.id : null);
+                  }}
                   onComment={() => openComments(post.id)}
                   onShare={() => {
                     engagementV2Api.sharePost(post.id, 'in_app').catch(() => {});
                     setShareItem({
                       id: post.id,
                       author: post.username,
-                      title: post.caption || 'Shared post on INFLIQ',
+                      title: post.caption || '',
                       thumbnail: post.images[0],
                     });
                   }}
@@ -463,9 +914,48 @@ export default function FeedScreen() {
               </View>
               {idx === 0 && shortsThumbs.length > 0 ? (
                 <View style={styles.videoClip}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: fx(18) }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: fx(16),
+                      marginBottom: fx(10),
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: infliqFonts.bold,
+                        fontSize: fx(16),
+                        color: theme.isDark ? theme.colors.textPrimary : '#101828',
+                      }}
+                    >
+                      INFLIQ Shorts
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => router.push('/(tabs)/shorts' as never)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="View All INFLIQ Shorts"
+                    >
+                      <Text
+                        style={{
+                          fontFamily: infliqFonts.semiBold,
+                          fontSize: fx(13),
+                          color: '#5F03FF',
+                        }}
+                      >
+                        View All
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: fx(18), paddingHorizontal: fx(14) }}>
                     {shortsThumbs.map((v) => (
-                      <TouchableOpacity key={v.id} activeOpacity={0.9} onPress={() => router.push('/(tabs)/shorts' as never)}>
+                      <TouchableOpacity
+                        key={v.id}
+                        activeOpacity={0.9}
+                        onPress={() => router.push(`/(tabs)/shorts?shortId=${encodeURIComponent(v.id)}` as never)}
+                      >
                         <View style={[styles.videoTile, { width: fx(184) }]}>
                           <Image source={{ uri: v.uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
                         </View>
@@ -474,32 +964,168 @@ export default function FeedScreen() {
                   </ScrollView>
                 </View>
               ) : null}
+              {(idx === 1 || (feedPosts.length === 1 && idx === 0)) && suggestedUsers.some((su) => !isFollowing(su.id)) ? (
+                <View style={{ marginTop: fx(20) }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: fx(16),
+                      marginBottom: fx(10),
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: infliqFonts.bold,
+                        fontSize: fx(16),
+                        color: theme.isDark ? theme.colors.textPrimary : '#101828',
+                      }}
+                    >
+                      Suggested Friends
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => router.push('/search' as never)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="View All Suggested Friends"
+                    >
+                      <Text
+                        style={{
+                          fontFamily: infliqFonts.semiBold,
+                          fontSize: fx(13),
+                          color: '#5F03FF',
+                        }}
+                      >
+                        View All
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ paddingHorizontal: fx(16), gap: fx(12) }}
+                  >
+                    {suggestedUsers
+                      .filter((su) => !isFollowing(su.id))
+                      .map((su) => {
+                      const followed = isFollowing(su.id);
+                      return (
+                        <View
+                          key={su.id}
+                          style={{
+                            width: fx(130),
+                            borderRadius: fx(18),
+                            borderWidth: 1,
+                            borderColor: theme.isDark ? theme.colors.borderDefault : '#EAECF0',
+                            backgroundColor: theme.isDark ? theme.colors.surfaceCard : '#FFFFFF',
+                            padding: fx(12),
+                            alignItems: 'center',
+                            gap: fx(6),
+                          }}
+                        >
+                          <TouchableOpacity
+                            activeOpacity={0.85}
+                            onPress={() =>
+                              router.push(
+                                `/user/${encodeURIComponent(su.id)}?name=${encodeURIComponent(su.name)}&username=${encodeURIComponent(su.username)}` as never,
+                              )
+                            }
+                            style={{ alignItems: 'center', gap: fx(6) }}
+                          >
+                            <UserAvatar uri={su.avatar} size={fx(52)} />
+                            <Text
+                              style={{
+                                fontFamily: infliqFonts.bold,
+                                fontSize: fx(13),
+                                color: theme.isDark ? theme.colors.textPrimary : '#101828',
+                              }}
+                              numberOfLines={1}
+                            >
+                              {su.name}
+                            </Text>
+                            <Text
+                              style={{
+                                fontFamily: infliqFonts.regular,
+                                fontSize: fx(11),
+                                color: theme.isDark ? theme.colors.textSecondary : '#667085',
+                              }}
+                              numberOfLines={1}
+                            >
+                              @{su.username}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            activeOpacity={0.85}
+                            onPress={() => {
+                              toggleFollow({
+                                id: su.id,
+                                name: su.name,
+                                handle: su.username,
+                                about: '',
+                                avatar: su.avatar,
+                              });
+                              setTimeout(() => refreshStories().catch(() => {}), 500);
+                            }}
+                            style={{
+                              marginTop: fx(4),
+                              width: '100%',
+                              paddingVertical: fx(6),
+                              borderRadius: fx(12),
+                              backgroundColor: followed
+                                ? theme.isDark
+                                  ? theme.colors.surfaceElevated
+                                  : '#F3F4F6'
+                                : '#5F03FF',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: infliqFonts.bold,
+                                fontSize: fx(12),
+                                color: followed
+                                  ? theme.isDark
+                                    ? theme.colors.textPrimary
+                                    : '#101828'
+                                  : '#FFFFFF',
+                              }}
+                            >
+                              {followed ? 'Following' : 'Follow'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
             </View>
           )}
         />
       )}
 
-      {/* Grey top fade 4:20320: #E4E4E4 (31%) → transparent (94%), opacity 0.9, y −66…263 */}
+      {/* Top fade: light grey in day mode, deep navy in dark mode */}
       <LinearGradient
         pointerEvents="none"
-        colors={['rgba(228,228,228,0.9)', 'rgba(228,228,228,0.9)', 'rgba(255,255,255,0)']}
-        locations={[0, y(36) / y(243), 1]}
-        style={{ position: 'absolute', left: 0, right: 0, top: 0, height: y(243) }}
+        colors={
+          theme.isDark
+            ? ['rgba(11,13,24,0.92)', 'rgba(11,13,24,0.85)', 'rgba(11,13,24,0)']
+            : ['rgba(228,228,228,0.9)', 'rgba(228,228,228,0.9)', 'rgba(255,255,255,0)']
+        }
+        locations={[0, y(36) / y(116), 1]}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, height: y(116) }}
       />
-
-      {/* Stories 4:20349: clip (22,116) 386 × 137, radius 19 */}
-      <View style={[abs(22, 116, 386, 137), { borderRadius: fx(19), overflow: 'hidden', zIndex: 20 }]}>
-        <StoryList
-          onAddStory={() => router.push('/(tabs)/create?mode=story' as never)}
-          onOpenUserStory={(uid) => setStoryUserId(uid)}
-        />
-      </View>
 
       {/* Header */}
       <TouchableOpacity accessibilityLabel="Messages" onPress={() => router.push('/chat' as never)} style={abs(23, 41, 48, 48)}>
         <Image source={F.chatBtn} style={StyleSheet.absoluteFill} />
       </TouchableOpacity>
-      <Image source={F.logo} style={abs(174.67, 59, 81.38, 21)} contentFit="contain" />
+      <Image
+        source={F.logo}
+        style={[abs(174.67, 59, 81.38, 21), theme.isDark && { tintColor: '#FFFFFF' }]}
+        contentFit="contain"
+      />
       <TouchableOpacity accessibilityLabel="Search" onPress={() => router.push('/search' as never)} style={abs(360, 40, 48, 48)}>
         <Image source={F.searchBtn} style={StyleSheet.absoluteFill} />
       </TouchableOpacity>
@@ -628,13 +1254,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#5F03FF',
   },
   videoClip: {
-    marginTop: fx(2051 - 2015),
-    marginLeft: fx(1),
-    width: fx(429),
-    height: fx(253),
-    borderTopLeftRadius: fx(25),
-    borderBottomLeftRadius: fx(25),
-    overflow: 'hidden',
+    marginTop: fx(20),
+    width: '100%',
   },
   videoTile: { height: fx(253), borderRadius: fx(25), overflow: 'hidden', backgroundColor: '#D9D9D9' },
   postCard: {
@@ -730,5 +1351,16 @@ const styles = StyleSheet.create({
   cardActionDiv: {
     width: 1,
     height: fx(18),
+  },
+  themeToggleBtn: {
+    borderRadius: fx(24),
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 4,
   },
 });

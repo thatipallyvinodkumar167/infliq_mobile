@@ -2,7 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { authAPI, authApi, onAuthTokenChange, tokenStorage } from '../services/api';
+import { onSessionExpired, onTokenRefreshed, startSessionLifecycle } from '../services/auth/sessionManager';
+import { authV2Api } from '../services/infliqApi';
 import { messagingAPI, realtime } from '../services/realtimeClient';
+import { appStore } from '../store';
 import { otpService } from '../services/otpService';
 import type { LoginResponse, RegisterResponse } from '../types';
 
@@ -166,10 +169,28 @@ function useAuthState() {
 
   useEffect(() => {
     checkAuthStatus();
-    const unsubscribe = onAuthTokenChange(() => {
+    const stopLifecycle = startSessionLifecycle();
+    const unsubscribeTokens = onAuthTokenChange(() => {
       checkAuthStatus();
     });
-    return unsubscribe;
+    const unsubscribeRefresh = onTokenRefreshed((token) => {
+      void realtime.syncAccessToken(token);
+    });
+    const unsubscribeExpired = onSessionExpired(() => {
+      realtime.disconnect();
+      appStore.getState().resetEngagementState();
+      setAuthState({
+        user: null,
+        isLoading: false,
+        isAuthenticated: false,
+      });
+    });
+    return () => {
+      stopLifecycle();
+      unsubscribeTokens();
+      unsubscribeRefresh();
+      unsubscribeExpired();
+    };
   }, [checkAuthStatus]);
 
   // Login function
@@ -177,17 +198,21 @@ function useAuthState() {
     try {
       setAuthState(prev => ({ ...prev, isLoading: true }));
       
-      const response: LoginResponse = await authAPI.login(email, password);
+      const response: any = await authAPI.login(email, password);
+      if (response?.twoFactorRequired && response?.challengeToken) {
+        setAuthState(prev => ({ ...prev, isLoading: false }));
+        return {
+          success: false,
+          twoFactorRequired: true,
+          challengeToken: String(response.challengeToken),
+        };
+      }
       
-      // Store token and user data in both AsyncStorage and SecureStore
+      // Store tokens in unified SecureStore + arm proactive refresh timer
       if (response.accessToken) {
-        await AsyncStorage.setItem('auth_token', response.accessToken);
-        // Also store in SecureStore for Socket.IO
-        try {
-          await SecureStore.setItemAsync('accessToken', response.accessToken);
-        } catch (error) {
-          console.warn('[useAuth] Failed to store token in SecureStore:', error);
-        }
+        await tokenStorage.saveTokens(response.accessToken, response.refreshToken || '', response.sessionId, {
+          silent: true,
+        });
       }
       if (response.user) {
         await AsyncStorage.setItem('user_data', JSON.stringify(response.user));
@@ -215,6 +240,34 @@ function useAuthState() {
     }
   }, []);
 
+  const verify2fa = useCallback(async (challengeToken: string, code: string) => {
+    try {
+      setAuthState(prev => ({ ...prev, isLoading: true }));
+      const response: any = await authV2Api.verify2faLogin({ challengeToken, code });
+      if (response?.accessToken) {
+        await tokenStorage.saveTokens(
+          response.accessToken,
+          response.refreshToken || '',
+          response.sessionId,
+          { silent: true },
+        );
+      }
+      if (response?.user) {
+        await AsyncStorage.setItem('user_data', JSON.stringify(response.user));
+        await SecureStore.setItemAsync('userId', response.user.id || response.user.userId || '').catch(() => {});
+      }
+      setAuthState({
+        user: response?.user || null,
+        isLoading: false,
+        isAuthenticated: true,
+      });
+      return { success: true, user: response?.user };
+    } catch (error: any) {
+      setAuthState(prev => ({ ...prev, isLoading: false }));
+      return { success: false, error: error?.message || '2FA verification failed' };
+    }
+  }, []);
+
   // Register function
   const register = useCallback(async (userData: {
     username: string;
@@ -227,15 +280,14 @@ function useAuthState() {
       
       const response: RegisterResponse = await authAPI.register(userData);
       
-      // Store token and user data in both AsyncStorage and SecureStore
+      // Store tokens in unified SecureStore + arm proactive refresh timer
       if (response.accessToken) {
-        await AsyncStorage.setItem('auth_token', response.accessToken);
-        // Also store in SecureStore for Socket.IO
-        try {
-          await SecureStore.setItemAsync('accessToken', response.accessToken);
-        } catch (error) {
-          console.warn('[useAuth] Failed to store token in SecureStore:', error);
-        }
+        await tokenStorage.saveTokens(
+          response.accessToken,
+          String((response as any).refreshToken || ''),
+          (response as any).sessionId,
+          { silent: true },
+        );
       }
       if (response.user) {
         await AsyncStorage.setItem('user_data', JSON.stringify(response.user));
@@ -271,6 +323,7 @@ function useAuthState() {
         await messagingAPI.revokeDevice();
       } catch { /* device may never have registered */ }
       realtime.disconnect();
+      appStore.getState().resetEngagementState();
       try {
         await authAPI.logout();
       } catch (apiError) {
@@ -293,9 +346,9 @@ function useAuthState() {
       // Remove all keys
       await Promise.all(keysToRemove.map(key => AsyncStorage.removeItem(key)));
       
-      // Also clear SecureStore
+      // Clear unified token storage & scheduled refresh timer
+      await tokenStorage.clear().catch(() => {});
       try {
-        await SecureStore.deleteItemAsync('accessToken');
         await SecureStore.deleteItemAsync('userId');
       } catch (error) {
         console.warn('[useAuth] Failed to clear SecureStore:', error);
@@ -305,13 +358,17 @@ function useAuthState() {
       try {
         const allKeys = await AsyncStorage.getAllKeys();
         const userSpecificKeys = allKeys.filter(key => 
-          key.startsWith('infliq_') || 
+          !key.startsWith('infliq_stories_state_') &&
+          !key.startsWith('infliq_story_archive_') &&
+          !key.startsWith('infliq_highlight_snapshots_') &&
+          !key.startsWith('infliq_highlights_') &&
+          (key.startsWith('infliq_') || 
           key.startsWith('user_') ||
           key.includes('auth') ||
           key.includes('token') ||
           key.includes('message') ||
           key.includes('chat') ||
-          key.includes('follow')
+          key.includes('follow'))
         );
         if (userSpecificKeys.length > 0) {
           await Promise.all(userSpecificKeys.map(key => AsyncStorage.removeItem(key)));
@@ -431,12 +488,14 @@ function useAuthState() {
       const response = await otpService.loginWithOTP(phoneNumber, otpCode);
       
       if (response.success && response.accessToken && response.user) {
-        // Store token and user data in both AsyncStorage and SecureStore
-        await AsyncStorage.setItem('auth_token', response.accessToken);
+        await tokenStorage.saveTokens(
+          response.accessToken,
+          String((response as any).refreshToken || ''),
+          undefined,
+          { silent: true },
+        );
         await AsyncStorage.setItem('user_data', JSON.stringify(response.user));
-        // Also store in SecureStore for Socket.IO
         try {
-          await SecureStore.setItemAsync('accessToken', response.accessToken);
           await SecureStore.setItemAsync('userId', response.user.id || response.user.userId || '');
         } catch (error) {
           console.warn('[useAuth] Failed to store in SecureStore:', error);
@@ -479,12 +538,14 @@ function useAuthState() {
       const response = await otpService.registerWithOTP(userData);
       
       if (response.success && response.accessToken && response.user) {
-        // Store token and user data in both AsyncStorage and SecureStore
-        await AsyncStorage.setItem('auth_token', response.accessToken);
+        await tokenStorage.saveTokens(
+          response.accessToken,
+          String((response as any).refreshToken || ''),
+          undefined,
+          { silent: true },
+        );
         await AsyncStorage.setItem('user_data', JSON.stringify(response.user));
-        // Also store in SecureStore for Socket.IO
         try {
-          await SecureStore.setItemAsync('accessToken', response.accessToken);
           await SecureStore.setItemAsync('userId', response.user.id || response.user.userId || '');
         } catch (error) {
           console.warn('[useAuth] Failed to store in SecureStore:', error);
@@ -528,6 +589,7 @@ function useAuthState() {
   return {
     ...authState,
     login,
+    verify2fa,
     register,
     logout,
     updateUser,

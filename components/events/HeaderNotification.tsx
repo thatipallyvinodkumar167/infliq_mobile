@@ -2,7 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Bell } from 'lucide-react-native';
+import { useAuth } from '../../hooks/useAuth';
 import { useEventsBooking } from '../../hooks/useEventsBooking';
+import { notificationsV2Api } from '../../services/infliqApi';
+import { appStore, useAppStore } from '../../store';
 import { infliqFonts, useTheme } from '../../theme';
 
 interface Props {
@@ -12,7 +15,26 @@ interface Props {
 export function HeaderNotification({ size = 44 }: Props) {
   const router = useRouter();
   const { theme } = useTheme();
-  const { unreadCount } = useEventsBooking();
+  const { isAuthenticated } = useAuth();
+  const { unreadCount: eventsUnread } = useEventsBooking();
+  const apiUnread = useAppStore((s) => s.unreadNotificationsCount);
+  const unreadCount = Math.max(apiUnread, eventsUnread);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const fetchCount = () => {
+      notificationsV2Api
+        .unreadCount()
+        .then((res: any) => {
+          const cnt = Number(res?.unreadCount ?? res?.count ?? res?.unread ?? 0);
+          if (Number.isFinite(cnt)) appStore.getState().setUnreadNotificationsCount(cnt);
+        })
+        .catch(() => {});
+    };
+    fetchCount();
+    const timer = setInterval(fetchCount, 15000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated]);
 
   const prevCount = useRef(unreadCount);
   const bellRotate = useRef(new Animated.Value(0)).current;

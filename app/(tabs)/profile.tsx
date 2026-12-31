@@ -9,22 +9,31 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bookmark, Camera, Heart, Link2, Pencil, Play, Plus, PlusCircle, QrCode, Share2, Tag, UserCircle, X } from 'lucide-react-native';
+import { Bookmark, BookmarkCheck, Camera, Heart, Link2, Pencil, Play, Plus, PlusCircle, QrCode, Repeat2, Share2, Tag, UserCircle, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts, useTheme } from '../../theme';
 import { useAuth } from '../../hooks/useAuth';
 import { useFollowing } from '../../hooks/useFollowing';
+import { useTabExitToHome } from '../../hooks/useTabExitToHome';
 import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/profile/ProfilePostsFeedModal';
+import { StoryViewer } from '../../components/stories/StoryViewer';
+import { Video as ExpoVideo, posterFor } from '../../components/media/ExpoVideo';
+import type { StoryItem, StoryUser } from '../../data/stories';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { engagementV2Api, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
-import { useAppStore } from '../../store';
+import { MembershipBadge, resolveMembershipTier } from '../../components/ui/MembershipBadge';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
+import { ProfileGridSkeleton } from '../../components/ui/Skeleton';
+import { engagementV2Api, notificationsV2Api, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
+import { appStore, useAppStore } from '../../store';
 
 // Figma: Mobile-Light Theme / Profile (4:20824). All values are Figma px, scaled with fx().
 const A = {
@@ -36,20 +45,21 @@ const A = {
   chevron: require('../../assets/figma/profile/chevron-down.svg'),
   tabGrid: require('../../assets/figma/profile/tab-grid.svg'),
   tabPlay: require('../../assets/figma/profile/tab-play.svg'),
+  tabRepost: require('../../assets/figma/feed/repost.svg'),
   tabSaved: require('../../assets/figma/profile/tab-saved.svg'),
   tabLiked: require('../../assets/figma/profile/tab-liked.svg'),
   tabTagged: require('../../assets/figma/profile/tab-tagged.svg'),
 };
 
-type ProfileTab = 'grid' | 'shorts' | 'saved' | 'liked' | 'tagged';
+type ProfileTab = 'grid' | 'shorts' | 'reposts' | 'saved' | 'tagged';
 
 // Icon x-centers and sizes from Figma (frame width 430).
 const TABS: { key: ProfileTab; src: number; w: number; h: number; cx: number }[] = [
-  { key: 'grid', src: A.tabGrid, w: 19.12, h: 19.12, cx: 52.5 },
-  { key: 'shorts', src: A.tabPlay, w: 19.14, h: 19.14, cx: 138.7 },
-  { key: 'saved', src: A.tabSaved, w: 15.3, h: 19.12, cx: 222.9 },
-  { key: 'liked', src: A.tabLiked, w: 18.95, h: 18.0, cx: 307.0 },
-  { key: 'tagged', src: A.tabTagged, w: 21, h: 20, cx: 392.3 },
+  { key: 'grid', src: A.tabGrid, w: 19.12, h: 19.12, cx: 45 },
+  { key: 'shorts', src: A.tabPlay, w: 19.14, h: 19.14, cx: 130 },
+  { key: 'reposts', src: A.tabRepost, w: 19.5, h: 19.5, cx: 215 },
+  { key: 'saved', src: A.tabSaved, w: 15.3, h: 19.12, cx: 300 },
+  { key: 'tagged', src: A.tabTagged, w: 21, h: 20, cx: 385 },
 ];
 
 // Stat columns: right edge x and width in Figma.
@@ -87,6 +97,7 @@ export default function ProfileScreen() {
   const { theme } = useTheme();
   const { user, updateUser } = useAuth();
   const { followingCount } = useFollowing();
+  const unreadNotifications = useAppStore((s) => s.unreadNotificationsCount);
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<ProfileTab>('grid');
   const [me, setMe] = useState<{
@@ -115,13 +126,149 @@ export default function ProfileScreen() {
   const [userPosts, setUserPosts] = useState<any[]>([]);
   const [userShorts, setUserShorts] = useState<any[]>([]);
   const [savedPosts, setSavedPosts] = useState<any[]>([]);
+  const [repostedPosts, setRepostedPosts] = useState<any[]>([]);
   const [likedPosts, setLikedPosts] = useState<any[]>([]);
+  const storeRepostedIds = useAppStore((s) => s.repostedPostIds);
+  const storeSavedIds = useAppStore((s) => s.savedPostIds);
   const [taggedPosts, setTaggedPosts] = useState<any[]>([]);
   const [showAvatarSheet, setShowAvatarSheet] = useState(false);
   const [showProfileView, setShowProfileView] = useState(false);
   const [selectedPost, setSelectedPost] = useState<{ id?: string; imageUrl: string | null; caption: string } | null>(null);
   const [postsFeedIndex, setPostsFeedIndex] = useState<number | null>(null);
+  const [highlights, setHighlights] = useState<{ id: string; title: string; coverUrl: string | null; storyIds?: string[]; stories: any[] }[]>([]);
+  const [highlightModalOpen, setHighlightModalOpen] = useState(false);
+  const [editingHighlightId, setEditingHighlightId] = useState<string | null>(null);
+  const [highlightTitle, setHighlightTitle] = useState('');
+  const [coverStoryId, setCoverStoryId] = useState<string | null>(null);
+  const [archiveStories, setArchiveStories] = useState<any[]>([]);
+  const [selectedStoryIds, setSelectedStoryIds] = useState<Record<string, boolean>>({});
+  const [savingHighlight, setSavingHighlight] = useState(false);
+  const [viewingHighlight, setViewingHighlight] = useState<StoryUser | null>(null);
+  const [viewingHighlightId, setViewingHighlightId] = useState<string | null>(null);
   const tabBarHeight = useTabBarHeight();
+
+  const loadStoriesForHighlight = (existingStories: any[] = []) => {
+    Promise.all([
+      postsV2Api.listStoriesArchive().catch(() => null),
+      postsV2Api.listStories().catch(() => null),
+      postsV2Api.listArchived().catch(() => null),
+      user?.id ? AsyncStorage.getItem(`infliq_highlight_snapshots_${user.id}`).catch(() => null) : Promise.resolve(null),
+      user?.id ? AsyncStorage.getItem(`infliq_story_archive_${user.id}`).catch(() => null) : Promise.resolve(null),
+    ]).then(([archRes, liveRes, archivedRes, snapRaw, localArchRaw]: any) => {
+      const extract = (res: any): any[] =>
+        Array.isArray(res?.stories) ? res.stories : Array.isArray(res?.posts) ? res.posts : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      const archList = extract(archRes);
+      const liveList = extract(liveRes);
+      const archivedList = extract(archivedRes).filter((p: any) => p?.type === 'story' || p?.isStory);
+      let snapList: any[] = [];
+      if (snapRaw) {
+        try {
+          snapList = Object.values(JSON.parse(snapRaw) || {});
+        } catch {}
+      }
+      let localArchList: any[] = [];
+      if (localArchRaw) {
+        try {
+          localArchList = Object.values(JSON.parse(localArchRaw) || {});
+        } catch {}
+      }
+      const myStories: any[] = [];
+      const seen = new Set<string>();
+      for (const s of [...existingStories, ...liveList, ...archList, ...archivedList, ...localArchList, ...snapList]) {
+        const items = Array.isArray(s?.items) ? s.items : [s];
+        for (const it of items) {
+          const aid = String(it?.author?.id || it?.authorId || it?.userId || s?.userId || '');
+          if (user?.id && aid && aid !== String(user.id) && !existingStories.some((e) => String(e?.id) === String(it?.id))) continue;
+          if (it?.id && !seen.has(String(it.id))) {
+            seen.add(String(it.id));
+            myStories.push(it);
+          }
+        }
+      }
+      myStories.sort((a, b) => {
+        const ta = new Date(a?.created_at || a?.createdAt || 0).getTime();
+        const tb = new Date(b?.created_at || b?.createdAt || 0).getTime();
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      });
+      setArchiveStories(myStories);
+    });
+  };
+
+  const openCreateHighlight = () => {
+    setEditingHighlightId(null);
+    setHighlightTitle('');
+    setCoverStoryId(null);
+    setSelectedStoryIds({});
+    setHighlightModalOpen(true);
+    loadStoriesForHighlight([]);
+  };
+
+  const openEditHighlight = (hl: { id: string; title: string; stories: any[] }) => {
+    setEditingHighlightId(hl.id);
+    setHighlightTitle(hl.title);
+    setCoverStoryId(hl.stories?.[0]?.id ? String(hl.stories[0].id) : null);
+    const pre: Record<string, boolean> = {};
+    (hl.stories || []).forEach((s: any) => {
+      if (s?.id) pre[String(s.id)] = true;
+    });
+    setSelectedStoryIds(pre);
+    setHighlightModalOpen(true);
+    loadStoriesForHighlight(hl.stories || []);
+  };
+
+  const handleSaveHighlight = async () => {
+    const title = highlightTitle.trim() || 'Highlights';
+    const storyIds = Array.from(new Set(Object.keys(selectedStoryIds).filter((id) => selectedStoryIds[id])));
+    if (storyIds.length === 0) {
+      showInfliqToast({ title: 'Select Story', message: 'Pick at least one story for this highlight.', kind: 'info' });
+      return;
+    }
+    setSavingHighlight(true);
+    try {
+      const chosenCoverId = coverStoryId && storyIds.includes(coverStoryId) ? coverStoryId : storyIds[0];
+      const coverStory = archiveStories.find((s) => String(s.id) === chosenCoverId);
+      const med = Array.isArray(coverStory?.media) ? coverStory.media[0] : null;
+      const coverUrl = med?.thumbnail_url || med?.cdn_url || med?.url || coverStory?.mediaUrl || null;
+      const selectedItems = archiveStories.filter((s) => storyIds.includes(String(s.id)));
+
+      // Persist permanent local snapshots so stories stay playable even after 24h expiry or story deletion
+      if (user?.id) {
+        const snapKey = `infliq_highlight_snapshots_${user.id}`;
+        const existingRaw = await AsyncStorage.getItem(snapKey).catch(() => null);
+        const snapMap: Record<string, any> = existingRaw ? JSON.parse(existingRaw) : {};
+        selectedItems.forEach((st) => {
+          if (st?.id) snapMap[String(st.id)] = st;
+        });
+        await AsyncStorage.setItem(snapKey, JSON.stringify(snapMap)).catch(() => {});
+      }
+
+      let nextList: typeof highlights;
+      if (editingHighlightId) {
+        await postsV2Api.updateHighlight(editingHighlightId, { title, storyIds, ...(coverUrl ? { coverUrl } : {}) });
+        nextList = highlights.map((h) =>
+          h.id === editingHighlightId ? { ...h, title, coverUrl: coverUrl || h.coverUrl, storyIds, stories: selectedItems } : h,
+        );
+      } else {
+        const res: any = await postsV2Api.createHighlight({ title, storyIds, ...(coverUrl ? { coverUrl } : {}) });
+        const createdId = String(res?.highlight?.id || res?.id || `hl-${Date.now()}`);
+        nextList = [{ id: createdId, title, coverUrl, storyIds, stories: selectedItems }, ...highlights];
+      }
+      setHighlights(nextList);
+      if (user?.id) {
+        AsyncStorage.setItem(`infliq_highlights_${user.id}`, JSON.stringify(nextList)).catch(() => {});
+      }
+      setHighlightModalOpen(false);
+      showInfliqToast({
+        title: editingHighlightId ? 'Highlight Updated' : 'Highlight Added',
+        message: `"${title}" is now on your profile.`,
+        kind: 'published',
+      });
+    } catch (err: any) {
+      showInfliqToast({ title: 'Highlight Failed', message: err?.message || 'Unable to save highlight.', kind: 'error' });
+    } finally {
+      setSavingHighlight(false);
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -130,20 +277,128 @@ export default function ProfileScreen() {
         setContentLoading(true);
       }
 
+      if (user?.id) {
+        Promise.all([
+          usersV2Api.getHighlights(user.id),
+          postsV2Api.listStories().catch(() => null),
+          postsV2Api.listStoriesArchive().catch(() => null),
+          AsyncStorage.getItem(`infliq_highlight_snapshots_${user.id}`).catch(() => null),
+        ])
+          .then(async ([res, liveRes, archRes, snapRaw]: [any, any, any, string | null]) => {
+            if (!active) return;
+            const raw: any[] = Array.isArray(res?.highlights)
+              ? res.highlights
+              : Array.isArray(res?.data)
+                ? res.data
+                : Array.isArray(res)
+                  ? res
+                  : [];
+
+            // Build lookup map of all known stories (live + archive + saved snapshots)
+            const storyById = new Map<string, any>();
+            if (snapRaw) {
+              try {
+                const snapObj = JSON.parse(snapRaw);
+                Object.entries(snapObj || {}).forEach(([k, v]) => storyById.set(String(k), v));
+              } catch {}
+            }
+            const collect = (src: any) => {
+              const list: any[] = Array.isArray(src?.stories) ? src.stories : Array.isArray(src?.posts) ? src.posts : Array.isArray(src) ? src : [];
+              list.forEach((s: any) => {
+                const items = Array.isArray(s?.items) ? s.items : [s];
+                items.forEach((it: any) => {
+                  if (it?.id) storyById.set(String(it.id), it);
+                });
+              });
+            };
+            collect(archRes);
+            collect(liveRes);
+
+            // Hydrate any story_ids missing from local map via GET /api/posts/{id}
+            const missingIds = new Set<string>();
+            raw.forEach((h: any) => {
+              const ids: string[] = Array.isArray(h?.story_ids) ? h.story_ids : Array.isArray(h?.storyIds) ? h.storyIds : [];
+              ids.forEach((sid) => {
+                if (sid && !storyById.has(String(sid))) missingIds.add(String(sid));
+              });
+            });
+            if (missingIds.size > 0) {
+              await Promise.all(
+                Array.from(missingIds).map((sid) =>
+                  postsV2Api
+                    .getById(sid)
+                    .then((r: any) => {
+                      const p = r?.post ?? r?.data ?? r;
+                      if (p?.id) storyById.set(String(p.id), p);
+                    })
+                    .catch(() => {}),
+                ),
+              );
+            }
+            if (!active) return;
+
+            const mapped = raw.map((h: any) => {
+              const ids: string[] = Array.isArray(h?.story_ids)
+                ? h.story_ids.map(String)
+                : Array.isArray(h?.storyIds)
+                  ? h.storyIds.map(String)
+                  : [];
+              const embedded = Array.isArray(h?.stories) ? h.stories : [];
+              const stories =
+                embedded.length > 0
+                  ? embedded
+                  : ids.map((sid) => storyById.get(sid)).filter(Boolean);
+              const firstMed = Array.isArray(stories[0]?.media) ? stories[0].media[0] : null;
+              const cover =
+                h?.coverUrl ||
+                h?.cover_url ||
+                firstMed?.thumbnail_url ||
+                firstMed?.cdn_url ||
+                firstMed?.url ||
+                null;
+              return {
+                id: String(h.id),
+                title: String(h.title || 'Highlight'),
+                coverUrl: cover ? String(cover) : null,
+                storyIds: ids,
+                stories,
+              };
+            });
+            setHighlights(mapped);
+            AsyncStorage.setItem(`infliq_highlights_${user.id}`, JSON.stringify(mapped)).catch(() => {});
+          })
+          .catch(() => {
+            AsyncStorage.getItem(`infliq_highlights_${user.id}`)
+              .then((raw) => {
+                if (!active || !raw) return;
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) setHighlights(parsed);
+              })
+              .catch(() => {});
+          });
+        notificationsV2Api
+          .unreadCount()
+          .then((res: any) => {
+            const cnt = Number(res?.unreadCount ?? res?.count ?? res?.unread ?? 0);
+            if (Number.isFinite(cnt)) appStore.getState().setUnreadNotificationsCount(cnt);
+          })
+          .catch(() => {});
+      }
+
       const mePromise = usersV2Api
         .getMe()
         .then((res: any) => {
           if (!active) return null;
           const u = res?.user ?? res;
           if (!u) return null;
-          setMe({
-            name: u.name || '',
-            username: u.username || '',
-            bio: u.bio || '',
-            email: u.email || '',
-            location: u.location || '',
-            avatar: u.avatar || null,
-          });
+          setMe((prev) => ({
+            name: u.name || prev.name || user?.name || '',
+            username: u.username || prev.username || user?.username || '',
+            bio: u.bio ?? prev.bio ?? user?.bio ?? '',
+            email: u.email || prev.email || user?.email || '',
+            location: u.location || prev.location || user?.location || '',
+            avatar: u.avatar || prev.avatar || user?.avatar || null,
+          }));
           if (
             user &&
             (u.name !== user.name ||
@@ -170,12 +425,29 @@ export default function ProfileScreen() {
         Promise.all([
           socialV2Api.getStats(targetId).catch(() => null),
           postsV2Api.list({ type: 'post', authorId: targetId }).catch(() => null),
+          postsV2Api.list({ type: 'vision', authorId: targetId }).catch(() => null),
           postsV2Api.list({ type: 'short', authorId: targetId }).catch(() => null),
         ])
-          .then(([st, pr, sr]: any) => {
+          .then(([st, pr, vr, sr]: any) => {
             if (!active) return;
             const d = st?.stats ?? st;
-            const postsOnly: any[] = Array.isArray(pr?.posts) ? pr.posts : Array.isArray(pr?.data) ? pr.data : Array.isArray(pr) ? pr : [];
+            const rawPosts: any[] = Array.isArray(pr?.posts) ? pr.posts : Array.isArray(pr?.data) ? pr.data : Array.isArray(pr) ? pr : [];
+            const rawVision: any[] = Array.isArray(vr?.posts) ? vr.posts : Array.isArray(vr?.data) ? vr.data : Array.isArray(vr) ? vr : [];
+            const postMap = new Map<string, any>();
+            const seenMedia = new Set<string>();
+            for (const p of [...rawPosts, ...rawVision]) {
+              if (!p?.id) continue;
+              const med = Array.isArray(p?.media) ? p.media[0] : null;
+              const sz = Number(p?.playback?.sizeBytes ?? med?.size_bytes ?? 9999);
+              if (p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100)) continue;
+              const mKey = String(p?.playback?.mediaId || med?.id || med?.cdn_url || '');
+              if (mKey && seenMedia.has(mKey)) continue;
+              if (!postMap.has(String(p.id))) {
+                postMap.set(String(p.id), p);
+                if (mKey) seenMedia.add(mKey);
+              }
+            }
+            const postsOnly: any[] = Array.from(postMap.values());
             const shortsOnly: any[] = Array.isArray(sr?.posts) ? sr.posts : Array.isArray(sr?.shorts) ? sr.shorts : Array.isArray(sr?.data) ? sr.data : Array.isArray(sr) ? sr : [];
 
             setUserPosts(postsOnly);
@@ -199,10 +471,14 @@ export default function ProfileScreen() {
               engagementV2Api.getSaved().catch(() => null),
               engagementV2Api.getActivity().catch(() => null),
               postsV2Api.list().catch(() => null),
-            ]).then(([sv, act, allRes]: any) => {
+              postsV2Api.list({ type: 'vision' }).catch(() => null),
+              postsV2Api.list({ type: 'short' }).catch(() => null),
+            ]).then(([sv, act, allRes, visionRes, shortsAllRes]: any) => {
               if (!active) return;
               const allPosts: any[] = Array.isArray(allRes?.posts) ? allRes.posts : Array.isArray(allRes?.data) ? allRes.data : Array.isArray(allRes) ? allRes : [];
-              for (const p of allPosts) {
+              const allVisions: any[] = Array.isArray(visionRes?.posts) ? visionRes.posts : Array.isArray(visionRes?.data) ? visionRes.data : Array.isArray(visionRes) ? visionRes : [];
+              const allShorts: any[] = Array.isArray(shortsAllRes?.posts) ? shortsAllRes.posts : Array.isArray(shortsAllRes?.data) ? shortsAllRes.data : Array.isArray(shortsAllRes) ? shortsAllRes : [];
+              for (const p of [...allPosts, ...allVisions, ...allShorts]) {
                 if (p?.id) byId.set(String(p.id), p);
               }
 
@@ -215,9 +491,21 @@ export default function ProfileScreen() {
                     : Array.isArray(sv)
                       ? sv
                       : [];
-              const savedArr = rawSaved
-                .map((s: any) => s?.post ?? (s?.post_id ? byId.get(String(s.post_id)) ?? s : s))
-                .filter(Boolean);
+              const savedMap = new Map<string, any>();
+              for (const s of rawSaved) {
+                const resolved = s?.post ?? (s?.post_id ? byId.get(String(s.post_id)) ?? s : s);
+                if (resolved?.id) savedMap.set(String(resolved.id), resolved);
+              }
+              for (const [pid, isSaved] of Object.entries(appStore.getState().savedPostIds)) {
+                if (isSaved && !savedMap.has(pid) && byId.has(pid)) {
+                  savedMap.set(pid, byId.get(pid));
+                }
+              }
+              const savedArr = Array.from(savedMap.values()).filter((p: any) => {
+                const med = Array.isArray(p?.media) ? p.media[0] : null;
+                const sz = Number(p?.playback?.sizeBytes ?? med?.size_bytes ?? 9999);
+                return !(p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100));
+              });
 
               const rawLikes: any[] = Array.isArray(act?.activity?.likes)
                 ? act.activity.likes
@@ -228,7 +516,7 @@ export default function ProfileScreen() {
                     : Array.isArray(act)
                       ? act
                       : [];
-              const storeLiked = useAppStore.getState().likedPostIds;
+              const storeLiked = appStore.getState().likedPostIds;
               const likedMap = new Map<string, any>();
               for (const a of rawLikes) {
                 const p = a?.post ?? (a?.post_id ? byId.get(String(a.post_id)) ?? a : a);
@@ -252,7 +540,37 @@ export default function ProfileScreen() {
                 );
               });
 
+              const rawReposts: any[] = Array.isArray(act?.activity?.reposts)
+                ? act.activity.reposts
+                : Array.isArray(act?.reposts)
+                  ? act.reposts
+                  : Array.isArray(act?.activity)
+                    ? act.activity.filter((a: any) => a.type === 'repost')
+                    : [];
+              const repostMap = new Map<string, any>();
+              for (const r of rawReposts) {
+                const p = r?.post ?? (r?.post_id ? byId.get(String(r.post_id)) ?? r : r);
+                if (p?.id) repostMap.set(String(p.id), p);
+              }
+              for (const [pid, isRep] of Object.entries(appStore.getState().repostedPostIds)) {
+                if (isRep && !repostMap.has(pid) && byId.has(pid)) {
+                  repostMap.set(pid, byId.get(pid));
+                }
+              }
+              const repostedArr = Array.from(repostMap.values()).filter((p: any) => {
+                const med = Array.isArray(p?.media) ? p.media[0] : null;
+                const sz = Number(p?.playback?.sizeBytes ?? med?.size_bytes ?? 9999);
+                return !(p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100));
+              });
+              setRepostedPosts(repostedArr);
+              repostedArr.forEach((p: any) => {
+                if (p?.id) appStore.getState().setPostReposted(String(p.id), true);
+              });
+
               setSavedPosts(savedArr);
+        savedArr.forEach((p: any) => {
+          if (p?.id) appStore.getState().setPostSaved(String(p.id), true);
+        });
               setLikedPosts(Array.from(likedMap.values()));
               setTaggedPosts(taggedArr);
             });
@@ -290,8 +608,26 @@ export default function ProfileScreen() {
   const circleBg = theme.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)';
   const activeTabCx = TABS.find((t) => t.key === activeTab)?.cx ?? 52.5;
 
+  const { panHandlers: profileExitPanHandlers } = useTabExitToHome({
+    onBeforeExit: () => {
+      if (showAvatarSheet) {
+        setShowAvatarSheet(false);
+        return true;
+      }
+      if (showProfileView) {
+        setShowProfileView(false);
+        return true;
+      }
+      if (highlightModalOpen) {
+        setHighlightModalOpen(false);
+        return true;
+      }
+      return false;
+    },
+  });
+
   return (
-    <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
+    <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]} {...profileExitPanHandlers}>
       <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
 
       {/* Top fade 4:20838: #E4E4E4 (31%) → transparent (94%), opacity 0.9, spans Figma y -66…263 */}
@@ -316,13 +652,14 @@ export default function ProfileScreen() {
             style={[styles.bellIcon, styles.mirror, theme.isDark && { tintColor: '#FFFFFF' }]}
             contentFit="contain"
           />
-          <Image source={A.redDot} style={styles.redDot} />
+          {unreadNotifications > 0 ? <Image source={A.redDot} style={styles.redDot} /> : null}
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.nameDrop} activeOpacity={0.7}>
           <Text style={[styles.headerName, { color: textPrimary }]} numberOfLines={1}>
             {me.name || (me.username ? `@${me.username}` : 'Profile')}
           </Text>
+          <MembershipBadge tier={resolveMembershipTier(user as any)} size={fx(16)} />
           <Image
             source={A.chevron}
             style={[styles.chevron, theme.isDark && { tintColor: '#FFFFFF' }]}
@@ -344,124 +681,252 @@ export default function ProfileScreen() {
         
     </View>
 
-      {/* Avatar 4:20872: 69px photo at (30,120) inside 75px gradient ring at (27,117) */}
-      <TouchableOpacity
-        activeOpacity={0.85}
-        onPress={() => setShowAvatarSheet(true)}
-        accessibilityLabel="Profile options"
-        style={[styles.avatarBox, { top: y(117) }]}
+      {/* Responsive Profile Content Column below top header (scrolls together, non-sticky) */}
+      <ScrollView
+        style={{ flex: 1, marginTop: y(104) }}
+        contentContainerStyle={{ paddingTop: fx(4), paddingBottom: Math.max(fx(34), tabBarHeight + fx(16)) }}
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.avatarImg}>
-          <UserAvatar uri={me.avatar} size={fx(69)} />
-          
-    </View>
-        <Image source={A.avatarRing} style={styles.avatarRing} />
-      </TouchableOpacity>
-
-      {/* Stats: number DM Sans Bold 20, label DM Sans Medium 12 #939393, right-aligned */}
-      {STATS.map((s) => (
-        <TouchableOpacity
-          key={s.label}
-          onPress={() => {
-            if (s.route) router.push(s.route as never);
-            else if (s.tab) setActiveTab(s.tab);
-          }}
-          style={[styles.statCol, { top: y(134), left: fx(s.right - s.w - 20), width: fx(s.w + 20) }]}
-        >
-          <Text style={[styles.statNum, { color: textPrimary }]}>
-            {s.label === 'Following'
-              ? String(stats.following)
-              : s.label === 'Followers'
-                ? String(stats.followers)
-                : s.label === 'Posts'
-                  ? String(stats.posts)
-                  : String(stats.shorts)}
-          </Text>
-          <Text style={styles.statLabel}>{s.label}</Text>
-        </TouchableOpacity>
-      ))}
-
-      {/* Name + bio 4:20876–4:20880 */}
-      <View style={[styles.bioBlock, { top: y(206) }]}>
-        <Text style={[styles.bioTitle, { color: textPrimary }]}>
-          {me.name || (me.username ? `@${me.username}` : '')}
-        </Text>
-        {me.username ? <Text style={styles.bioLine}>@{me.username}</Text> : null}
-        {me.bio ? <Text style={styles.bioLine} numberOfLines={2}>{me.bio}</Text> : null}
-        {me.email || me.location ? (
-          <Text style={[styles.bioLine, styles.bioEmail]}>{me.email || me.location}</Text>
-        ) : null}
-        
-    </View>
-
-      {/* Buttons 4:20884 / 4:20882: 175 × 44, radius 50, gap 35 */}
-      <View style={[styles.btnRow, { top: y(308) }]}>
-        <TouchableOpacity
-          onPress={() => router.push('/edit-profile' as never)}
-          style={[
-            styles.pill,
-            { backgroundColor: theme.isDark ? '#161B2E' : '#EFEFEF' },
-          ]}
-        >
-          <Text style={[styles.pillText, { color: textPrimary }]}>Edit Profile</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => Alert.alert('Contact', me.email || (me.username ? `@${me.username}` : 'No contact email set'))}
-          style={[styles.pill, { backgroundColor: theme.isDark ? '#5F03FF' : '#313131' }]}
-        >
-          <Text style={[styles.pillText, { color: '#FFFFFF' }]}>Contact</Text>
-        </TouchableOpacity>
-        
-    </View>
-
-      {/* Icon tabs at y=387, active bar 34 × 2 at y=422, divider at y=424 */}
-      <View style={[styles.tabsRow, { top: y(377) }]}>
-        {TABS.map((t) => (
+        {/* Avatar + Stats Row */}
+        <View style={styles.profileTopRow}>
           <TouchableOpacity
-            key={t.key}
-            accessibilityLabel={t.key}
-            onPress={() => setActiveTab(t.key)}
-            style={[styles.tabHit, { left: fx(t.cx - 24) }]}
+            activeOpacity={0.85}
+            onPress={() => setShowAvatarSheet(true)}
+            accessibilityLabel="Profile options"
+            style={styles.avatarBox}
           >
-            <Image
-              source={t.src}
-              style={{ width: fx(t.w), height: fx(t.h), marginTop: fx(10) }}
-              contentFit="contain"
-            />
+            <View style={styles.avatarImg}>
+              <UserAvatar uri={me.avatar || user?.avatar} size={fx(73)} />
+            </View>
+            <Image source={A.avatarRing} style={styles.avatarRing} pointerEvents="none" />
           </TouchableOpacity>
-        ))}
-        <View style={[styles.activeBar, { left: fx(activeTabCx - 17) }]} />
-        
-    </View>
-      <View
-        style={[
-          styles.divider,
-          { top: y(424), backgroundColor: theme.isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' },
-        ]}
-      />
 
-      {/* Tab content: each icon bar tab renders live user data (zero mock/fallback images) */}
-      <View style={[styles.gridClip, { top: y(442), bottom: tabBarHeight - fx(34) }]}>
+          <View style={styles.statsRow}>
+            {STATS.map((s) => (
+              <TouchableOpacity
+                key={s.label}
+                onPress={() => {
+                  if (s.route) router.push(s.route as never);
+                  else if (s.tab) setActiveTab(s.tab);
+                }}
+                style={styles.statCol}
+              >
+                <Text style={[styles.statNum, { color: textPrimary }]}>
+                  {s.label === 'Following'
+                    ? String(stats.following)
+                    : s.label === 'Followers'
+                      ? String(stats.followers)
+                      : s.label === 'Posts'
+                        ? String(stats.posts)
+                        : String(stats.shorts)}
+                </Text>
+                <Text style={styles.statLabel} allowFontScaling={false}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        {/* Name + bio */}
+        <View style={styles.bioBlock}>
+          <Text style={[styles.bioTitle, { color: textPrimary }]}>
+            {me.name || (me.username ? `@${me.username}` : 'Creator')}
+          </Text>
+          {me.username ? <Text style={styles.bioLine}>@{me.username}</Text> : null}
+          {me.bio ? <Text style={styles.bioLine} numberOfLines={3}>{me.bio}</Text> : null}
+          {me.email || me.location ? (
+            <Text style={[styles.bioLine, styles.bioEmail]}>{me.email || me.location}</Text>
+          ) : null}
+        </View>
+
+        {/* Edit Profile / Contact */}
+        <View style={styles.btnRow}>
+          <TouchableOpacity
+            onPress={() => router.push('/edit-profile' as never)}
+            style={[
+              styles.pill,
+              { backgroundColor: theme.isDark ? '#161B2E' : '#EFEFEF' },
+            ]}
+          >
+            <Text style={[styles.pillText, { color: textPrimary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} allowFontScaling={false}>Edit Profile</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => Alert.alert('Contact', me.email || (me.username ? `@${me.username}` : 'No contact email set'))}
+            style={[styles.pill, { backgroundColor: theme.isDark ? '#5F03FF' : '#313131' }]}
+          >
+            <Text style={[styles.pillText, { color: '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} allowFontScaling={false}>Contact</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Instagram-style Story Highlights Strip */}
         <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: fx(34) }}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.highlightsRow}
+          style={{ flexGrow: 0, flexShrink: 0, minHeight: fx(98) }}
         >
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={openCreateHighlight}
+            style={styles.highlightItem}
+            accessibilityLabel="New Highlight"
+          >
+            <View
+              style={[
+                styles.highlightCircle,
+                {
+                  borderColor: theme.isDark ? theme.colors.borderDefault : '#D0D5DD',
+                  backgroundColor: theme.isDark ? theme.colors.surfaceElevated : '#F9FAFB',
+                },
+              ]}
+            >
+              <Plus size={fx(22)} color={textPrimary} />
+            </View>
+            <Text style={[styles.highlightLabel, { color: textPrimary, paddingHorizontal: fx(2) }]} numberOfLines={1} allowFontScaling={false}>
+              New
+            </Text>
+          </TouchableOpacity>
+
+          {highlights.map((hl) => (
+            <TouchableOpacity
+              key={hl.id}
+              activeOpacity={0.85}
+              onPress={() => {
+                const storyItems: StoryItem[] = (hl.stories || []).map((st: any) => {
+                  const med = Array.isArray(st?.media) ? st.media[0] : null;
+                  const url = String(med?.cdn_url || med?.url || st?.mediaUrl || hl.coverUrl || '');
+                  const thumb = String(med?.thumbnail_url || med?.thumbnailUrl || hl.coverUrl || url);
+                  const isVid = med?.kind === 'video' || /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(url);
+                  const rawTs = st?.created_at || st?.createdAt || hl?.created_at || hl?.createdAt;
+                  const formatRelTime = (v?: string): string => {
+                    if (!v) return '';
+                    const ms = Date.now() - new Date(v).getTime();
+                    if (!Number.isFinite(ms) || ms < 60000) return 'now';
+                    const mins = Math.floor(ms / 60000);
+                    if (mins < 60) return `${mins}m ago`;
+                    const hrs = Math.floor(mins / 60);
+                    if (hrs <= 24) return `${hrs}h ago`;
+                    const days = Math.floor(hrs / 24);
+                    if (days < 7) return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+                    const weeks = Math.floor(days / 7);
+                    return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`;
+                  };
+                  return {
+                    id: String(st?.id || hl.id),
+                    type: isVid ? 'video' : 'image',
+                    media: { uri: url },
+                    thumbnailUrl: thumb,
+                    duration: isVid ? 15000 : 5000,
+                    timestamp: formatRelTime(rawTs),
+                    viewsCount: Number(st?.views_count ?? st?.viewsCount ?? 0),
+                    likesCount: Number(st?.likes_count ?? st?.likesCount ?? 0),
+                    commentsCount: Number(st?.comments_count ?? st?.commentsCount ?? 0),
+                  };
+                });
+                const fallbackItems: StoryItem[] =
+                  storyItems.length > 0
+                    ? storyItems
+                    : hl.coverUrl
+                      ? [
+                          {
+                            id: hl.storyIds?.[0] || hl.id,
+                            type: 'image',
+                            media: { uri: hl.coverUrl },
+                            thumbnailUrl: hl.coverUrl,
+                            duration: 5000,
+                            timestamp: 'Highlight',
+                            viewsCount: 0,
+                            likesCount: 0,
+                            commentsCount: 0,
+                          },
+                        ]
+                      : [];
+                if (fallbackItems.length > 0) {
+                  setViewingHighlightId(hl.id);
+                  setViewingHighlight({
+                    userId: String(user?.id || 'highlight'),
+                    username: hl.title,
+                    avatar: hl.coverUrl || me.avatar || user?.avatar || null,
+                    isSelf: true,
+                    items: fallbackItems,
+                  });
+                } else {
+                  openEditHighlight(hl);
+                }
+              }}
+              onLongPress={() => {
+                Alert.alert('Manage Highlight', `Edit or remove "${hl.title}"?`, [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Edit', onPress: () => openEditHighlight(hl) },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: () => {
+                      const prev = highlights;
+                      const next = prev.filter((h) => h.id !== hl.id);
+                      setHighlights(next);
+                      postsV2Api.deleteHighlight(hl.id).catch(() => setHighlights(prev));
+                    },
+                  },
+                ]);
+              }}
+              style={styles.highlightItem}
+            >
+              <View style={[styles.highlightCircle, { borderColor: '#5F03FF' }]}>
+                {hl.coverUrl ? (
+                  <Image source={{ uri: hl.coverUrl }} style={styles.highlightImg} contentFit="cover" />
+                ) : (
+                  <UserAvatar uri={me.avatar || user?.avatar} size={fx(56)} />
+                )}
+              </View>
+              <Text style={[styles.highlightLabel, { color: textPrimary }]} numberOfLines={1}>
+                {hl.title}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        {/* Icon tabs */}
+        <View style={styles.tabsRow}>
+          {TABS.map((t) => (
+            <TouchableOpacity
+              key={t.key}
+              accessibilityLabel={t.key}
+              onPress={() => setActiveTab(t.key)}
+              style={[styles.tabHit, { left: fx(t.cx - 24) }]}
+            >
+              <Image
+                source={t.src}
+                style={{ width: fx(t.w), height: fx(t.h), marginTop: fx(10) }}
+                contentFit="contain"
+              />
+            </TouchableOpacity>
+          ))}
+          <View style={[styles.activeBar, { left: fx(activeTabCx - 17) }]} />
+        </View>
+        <View
+          style={[
+            styles.divider,
+            { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' },
+          ]}
+        />
+
+        {/* Tab content: each icon bar tab renders live user data */}
+        <View style={{ paddingTop: fx(4) }}>
           {contentLoading ? (
-            <View style={styles.emptyBox}>
-              <ActivityIndicator size="small" color="#5F03FF" />
-              
-    </View>
+            <ProfileGridSkeleton />
           ) : (
             (() => {
+              const visibleReposts = repostedPosts.filter((p) => p?.id && storeRepostedIds[String(p.id)] !== false);
+              const visibleSaved = savedPosts.filter((p) => p?.id && storeSavedIds[String(p.id)] !== false);
               const items =
                 activeTab === 'grid'
                   ? userPosts
                   : activeTab === 'shorts'
                     ? userShorts
-                    : activeTab === 'saved'
-                      ? savedPosts
-                      : activeTab === 'liked'
-                        ? likedPosts
+                    : activeTab === 'reposts'
+                      ? visibleReposts
+                      : activeTab === 'saved'
+                        ? visibleSaved
                         : taggedPosts;
 
               if (items.length === 0) {
@@ -483,15 +948,15 @@ export default function ProfileScreen() {
                     route: '/(tabs)/create?mode=short',
                     Icon: Play,
                   },
+                  reposts: {
+                    title: 'No Reposts Yet',
+                    sub: 'Posts, Shorts, and Vision videos you repost will appear here.',
+                    Icon: Repeat2,
+                  },
                   saved: {
                     title: 'Nothing Saved Yet',
                     sub: 'Save posts you want to revisit and they will show up here.',
                     Icon: Bookmark,
-                  },
-                  liked: {
-                    title: 'No Liked Posts Yet',
-                    sub: 'Posts you like across INFLIQ will appear here.',
-                    Icon: Heart,
                   },
                   tagged: {
                     title: 'No Tagged Posts',
@@ -532,36 +997,71 @@ export default function ProfileScreen() {
                 <View style={styles.twoColGrid}>
                   {items.map((item, idx) => {
                     const mediaUrl =
+                      item?.playback?.thumbnailUrl ||
                       item?.media?.[0]?.thumbnail_url ||
                       item?.media?.[0]?.cdn_url ||
                       item?.media?.[0]?.thumbnailUrl ||
                       item?.media?.[0]?.url ||
+                      item?.playback?.cdnUrl ||
                       item?.mediaUrls?.[0] ||
                       item?.thumbnail_url ||
                       item?.thumbnailUrl ||
                       item?.imageUrl ||
                       null;
                     const isShort = activeTab === 'shorts' || item?.type === 'short';
+                    const isVision = item?.type === 'vision';
+                    const isVideoTile =
+                      isShort ||
+                      isVision ||
+                      item?.media?.[0]?.kind === 'video' ||
+                      /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(String(mediaUrl || ''));
+                    const rawThumb =
+                      item?.playback?.thumbnailUrl ||
+                      item?.media?.[0]?.thumbnail_url ||
+                      item?.media?.[0]?.thumbnailUrl ||
+                      item?.thumbnail_url ||
+                      item?.thumbnailUrl ||
+                      null;
                     return (
                       <TouchableOpacity
                         key={item?.id || `${activeTab}-${idx}`}
                         activeOpacity={0.9}
                         onPress={() => {
                           if (isShort) {
-                            const uid = user?.id ? String(user.id) : '';
                             const sid = item?.id ? String(item.id) : '';
-                            router.push(
-                              (uid
-                                ? `/(tabs)/shorts?authorId=${encodeURIComponent(uid)}&shortId=${encodeURIComponent(sid)}`
-                                : '/(tabs)/shorts') as never,
-                            );
+                            if (activeTab === 'saved' || activeTab === 'reposts') {
+                              router.push((sid ? `/(tabs)/shorts?shortId=${encodeURIComponent(sid)}` : '/(tabs)/shorts') as never);
+                            } else {
+                              const uid = user?.id ? String(user.id) : '';
+                              router.push(
+                                (uid
+                                  ? `/(tabs)/shorts?authorId=${encodeURIComponent(uid)}&shortId=${encodeURIComponent(sid)}`
+                                  : '/(tabs)/shorts') as never,
+                              );
+                            }
+                          } else if (isVision && item?.id) {
+                            router.push(`/vision/${encodeURIComponent(String(item.id))}` as never);
                           } else {
                             setPostsFeedIndex(idx);
                           }
                         }}
                         style={isShort ? styles.shortCard : styles.squareCard}
                       >
-                        {mediaUrl ? (
+                        {isVideoTile && mediaUrl && !rawThumb ? (
+                          <View style={[StyleSheet.absoluteFill, { backgroundColor: '#0D1117' }]}>
+                            {posterFor(mediaUrl) ? (
+                              <Image
+                                source={{ uri: posterFor(mediaUrl) }}
+                                style={StyleSheet.absoluteFill}
+                                contentFit="cover"
+                                cachePolicy="memory-disk"
+                              />
+                            ) : null}
+                            <View style={styles.topRightPill}>
+                              <Play size={12} color="#FFFFFF" fill="#FFFFFF" />
+                            </View>
+                          </View>
+                        ) : mediaUrl ? (
                           <Image source={{ uri: mediaUrl }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
                         ) : (
                           <View
@@ -579,14 +1079,13 @@ export default function ProfileScreen() {
                         )}
                         {activeTab === 'saved' ? (
                           <View style={styles.topRightPill}>
-                            <Bookmark size={12} color="#FFFFFF" fill="#FFFFFF" />
+                            <BookmarkCheck size={14} color="#FFFFFF" />
                             
     </View>
-                        ) : activeTab === 'liked' ? (
-                          <View style={[styles.topRightPill, { backgroundColor: 'rgba(239,68,68,0.88)' }]}>
-                            <Heart size={12} color="#FFFFFF" fill="#FFFFFF" />
-                            
-    </View>
+                        ) : activeTab === 'reposts' ? (
+                          <View style={styles.topRightPill}>
+                            <Repeat2 size={13} color="#FFFFFF" />
+                          </View>
                         ) : activeTab === 'tagged' ? (
                           <View style={styles.topRightPill}>
                             <Tag size={12} color="#FFFFFF" />
@@ -601,7 +1100,9 @@ export default function ProfileScreen() {
                             />
                             <View style={styles.cardBottomRow}>
                               <Play size={12} color="#FFFFFF" fill="#FFFFFF" />
-                              <Text style={styles.cardBadgeText}>{item?.viewsCount ?? 0}</Text>
+                              <Text style={styles.cardBadgeText}>
+                          {Number(item?.viewersCount ?? item?.viewers_count ?? item?.views_count ?? item?.viewsCount ?? 0)}
+                        </Text>
                               
     </View>
                           </>
@@ -614,9 +1115,8 @@ export default function ProfileScreen() {
               );
             })()
           )}
-        </ScrollView>
-        
-    </View>
+        </View>
+      </ScrollView>
 
       {/* Two-option sheet: Add Story & View Profile Image */}
       <Modal
@@ -818,29 +1318,39 @@ export default function ProfileScreen() {
         title={
           activeTab === 'saved'
             ? 'Saved'
-            : activeTab === 'liked'
-              ? 'Liked'
+            : activeTab === 'reposts'
+              ? 'Reposts'
               : activeTab === 'tagged'
                 ? 'Tagged'
                 : 'Posts'
         }
         posts={(
           activeTab === 'saved'
-            ? savedPosts
-            : activeTab === 'liked'
-              ? likedPosts
+            ? savedPosts.filter((p) => p?.id && storeSavedIds[String(p.id)] !== false)
+            : activeTab === 'reposts'
+              ? repostedPosts.filter((p) => p?.id && storeRepostedIds[String(p.id)] !== false)
               : activeTab === 'tagged'
                 ? taggedPosts
                 : userPosts
         ).map((it): ProfileFeedPost => {
           const img =
-            it?.media?.[0]?.cdn_url ||
-            it?.media?.[0]?.url ||
             it?.media?.[0]?.thumbnail_url ||
             it?.media?.[0]?.thumbnailUrl ||
+            it?.media?.[0]?.cdn_url ||
+            it?.media?.[0]?.url ||
             it?.mediaUrls?.[0] ||
             it?.imageUrl ||
             null;
+          const vid =
+            it?.playback?.cdnUrl ||
+            it?.media?.[0]?.cdn_url ||
+            it?.media?.[0]?.url ||
+            null;
+          const isVid =
+            it?.type === 'vision' ||
+            it?.type === 'short' ||
+            it?.media?.[0]?.kind === 'video' ||
+            /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(String(vid || img || ''));
           return {
             id: String(it?.id || ''),
             authorId: String(it?.author_id || it?.author?.id || user?.id || ''),
@@ -848,16 +1358,43 @@ export default function ProfileScreen() {
             authorUsername: String(it?.author?.username || me.username || 'user'),
             authorAvatar: it?.author?.avatar ? String(it.author.avatar) : me.avatar,
             imageUrl: img ? String(img) : null,
-            caption: String(it?.caption || it?.content || ''),
+            videoUrl: isVid && vid ? String(vid) : undefined,
+            isVideo: isVid,
+            caption: /^shared (via infliq|a new (post|story|short|video) on infliq)\.?$/i.test(String(it?.caption || it?.content || '').trim())
+              ? ''
+              : String(it?.caption || it?.content || ''),
             likesCount: Number(it?.likes_count ?? it?.likesCount ?? 0),
             commentsCount: Number(it?.comments_count ?? it?.commentsCount ?? 0),
             sharesCount: Number(it?.shares_count ?? it?.sharesCount ?? 0),
+            isSaved: activeTab === 'saved' || Boolean(it?.isSaved || it?.saved),
           };
         })}
         initialIndex={postsFeedIndex ?? 0}
         currentUserId={user?.id}
         onClose={() => setPostsFeedIndex(null)}
         onDeleted={(deletedId) => setUserPosts((prev) => prev.filter((p) => p?.id !== deletedId))}
+        onToggleSave={(id, nextSaved) => {
+          if (!nextSaved) {
+            setSavedPosts((prev) => {
+              const remaining = prev.filter((p) => String(p.id) !== id);
+              if (activeTab === 'saved' && remaining.length === 0) {
+                setPostsFeedIndex(null);
+              }
+              return remaining;
+            });
+          }
+        }}
+        onToggleRepost={(id, nextReposted) => {
+          if (!nextReposted) {
+            setRepostedPosts((prev) => {
+              const remaining = prev.filter((p) => String(p.id) !== id);
+              if (activeTab === 'reposts' && remaining.length === 0) {
+                setPostsFeedIndex(null);
+              }
+              return remaining;
+            });
+          }
+        }}
       />
       <Modal
         visible={!!selectedPost}
@@ -910,6 +1447,267 @@ export default function ProfileScreen() {
           ) : null}
         </View>
       </Modal>
+
+      <StoryViewer
+        visible={!!viewingHighlight}
+        initialUserId={viewingHighlight?.userId ?? null}
+        customUser={viewingHighlight}
+        highlightConfig={
+          viewingHighlight && viewingHighlightId
+            ? (() => {
+                const activeHl = highlights.find((h) => h.id === viewingHighlightId);
+                return {
+                  highlightId: viewingHighlightId,
+                  title: activeHl?.title || viewingHighlight.username,
+                  isOwner: true,
+                  onAddStories: () => {
+                    if (activeHl) openEditHighlight(activeHl);
+                    else openCreateHighlight();
+                  },
+                  onEditHighlight: () => {
+                    if (activeHl) openEditHighlight(activeHl);
+                  },
+                  onEditCover: () => {
+                    if (activeHl) openEditHighlight(activeHl);
+                  },
+                  onRemoveStory: async (storyId: string) => {
+                    if (!activeHl) return;
+                    const remainingIds = (activeHl.storyIds || []).filter((id) => id !== storyId);
+                    const remainingStories = activeHl.stories.filter((s: any) => String(s?.id) !== storyId);
+                    if (remainingIds.length === 0) {
+                      await postsV2Api.deleteHighlight(activeHl.id).catch(() => {});
+                      const next = highlights.filter((h) => h.id !== activeHl.id);
+                      setHighlights(next);
+                      if (user?.id) AsyncStorage.setItem(`infliq_highlights_${user.id}`, JSON.stringify(next)).catch(() => {});
+                      return;
+                    }
+                    await postsV2Api.updateHighlight(activeHl.id, {
+                      title: activeHl.title,
+                      storyIds: remainingIds,
+                      ...(activeHl.coverUrl ? { coverUrl: activeHl.coverUrl } : {}),
+                    }).catch(() => {});
+                    const next = highlights.map((h) =>
+                      h.id === activeHl.id ? { ...h, storyIds: remainingIds, stories: remainingStories } : h,
+                    );
+                    setHighlights(next);
+                    if (user?.id) AsyncStorage.setItem(`infliq_highlights_${user.id}`, JSON.stringify(next)).catch(() => {});
+                    showInfliqToast({ title: 'Removed', message: 'Story removed from highlight.', kind: 'info' });
+                  },
+                  onDeleteHighlight: async () => {
+                    if (!activeHl) return;
+                    const prev = highlights;
+                    const next = prev.filter((h) => h.id !== activeHl.id);
+                    setHighlights(next);
+                    if (user?.id) AsyncStorage.setItem(`infliq_highlights_${user.id}`, JSON.stringify(next)).catch(() => {});
+                    await postsV2Api.deleteHighlight(activeHl.id).catch(() => setHighlights(prev));
+                    showInfliqToast({ title: 'Deleted', message: `"${activeHl.title}" highlight deleted.`, kind: 'info' });
+                  },
+                };
+              })()
+            : null
+        }
+        onClose={() => {
+          setViewingHighlight(null);
+          setViewingHighlightId(null);
+        }}
+      />
+
+      {/* Create / Edit Story Highlight Modal (Full Story History Grid) */}
+      <Modal
+        visible={highlightModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setHighlightModalOpen(false)}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={() => setHighlightModalOpen(false)}>
+          <Pressable
+            onPress={() => {}}
+            style={[
+              styles.avatarSheet,
+              {
+                backgroundColor: theme.isDark ? theme.colors.surfaceCard : '#FFFFFF',
+                paddingBottom: Math.max(insets.bottom, fx(20)),
+                maxHeight: '85%',
+              },
+            ]}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: fx(10) }}>
+              <Text style={[styles.highlightModalTitle, { color: textPrimary, marginBottom: 0 }]}>
+                {editingHighlightId ? 'Edit Highlight' : 'Add to Highlight'}
+              </Text>
+              <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12.5), color: '#5F03FF' }}>
+                {Object.values(selectedStoryIds).filter(Boolean).length} selected
+              </Text>
+            </View>
+            {highlights.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: fx(8), marginBottom: fx(10) }}
+              >
+                <TouchableOpacity
+                  onPress={() => {
+                    setEditingHighlightId(null);
+                    setHighlightTitle('');
+                  }}
+                  style={{
+                    paddingHorizontal: fx(12),
+                    paddingVertical: fx(6),
+                    borderRadius: fx(16),
+                    backgroundColor: !editingHighlightId ? '#5F03FF' : theme.isDark ? theme.colors.surfaceSubtle : '#F2F4F7',
+                  }}
+                >
+                  <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), color: !editingHighlightId ? '#FFFFFF' : textPrimary }}>
+                    + New
+                  </Text>
+                </TouchableOpacity>
+                {highlights.map((hl) => {
+                  const activeTarget = editingHighlightId === hl.id;
+                  return (
+                    <TouchableOpacity
+                      key={hl.id}
+                      onPress={() => {
+                        setEditingHighlightId(hl.id);
+                        setHighlightTitle(hl.title);
+                        const merged: Record<string, boolean> = { ...selectedStoryIds };
+                        (hl.storyIds || []).forEach((id) => {
+                          merged[id] = true;
+                        });
+                        setSelectedStoryIds(merged);
+                      }}
+                      style={{
+                        paddingHorizontal: fx(12),
+                        paddingVertical: fx(6),
+                        borderRadius: fx(16),
+                        backgroundColor: activeTarget ? '#5F03FF' : theme.isDark ? theme.colors.surfaceSubtle : '#F2F4F7',
+                      }}
+                    >
+                      <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), color: activeTarget ? '#FFFFFF' : textPrimary }} numberOfLines={1}>
+                        {hl.title}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+            <TextInput
+              value={highlightTitle}
+              onChangeText={setHighlightTitle}
+              placeholder="Highlight Name (e.g. Travel)"
+              placeholderTextColor="#9CA3AF"
+              style={[
+                styles.highlightInput,
+                {
+                  color: textPrimary,
+                  borderColor: theme.isDark ? theme.colors.borderDefault : '#D0D5DD',
+                  backgroundColor: theme.isDark ? theme.colors.surfaceSubtle : '#F9FAFB',
+                },
+              ]}
+            />
+            {archiveStories.length === 0 ? (
+              <View style={{ paddingVertical: fx(24), alignItems: 'center', gap: fx(10) }}>
+                <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(13), color: '#667085' }}>
+                  No stories found yet. Add a story first!
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setHighlightModalOpen(false);
+                    router.push('/(tabs)/create?mode=story' as never);
+                  }}
+                  style={styles.highlightSaveBtn}
+                >
+                  <Text style={styles.highlightSaveText}>Create Story</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  style={{ maxHeight: fx(350), width: '100%' }}
+                  contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: fx(8), paddingVertical: fx(8) }}
+                >
+                  {archiveStories.map((st: any) => {
+                    const sid = String(st.id);
+                    const picked = !!selectedStoryIds[sid];
+                    const isCover = coverStoryId === sid;
+                    const med = Array.isArray(st?.media) ? st.media[0] : null;
+                    const uri = med?.thumbnail_url || med?.cdn_url || med?.url || st?.mediaUrl;
+                    const isVid = med?.kind === 'video' || (med?.mime_type || '').startsWith('video/');
+                    const rawDate = st?.created_at || st?.createdAt;
+                    const dateLabel = rawDate
+                      ? new Date(rawDate).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: '2-digit' })
+                      : '';
+                    return (
+                      <TouchableOpacity
+                        key={sid}
+                        onPress={() => setSelectedStoryIds((p) => ({ ...p, [sid]: !p[sid] }))}
+                        onLongPress={() => {
+                          setSelectedStoryIds((p) => ({ ...p, [sid]: true }));
+                          setCoverStoryId(sid);
+                          showInfliqToast({ title: 'Cover Selected', message: 'This story will be used as the highlight cover.', kind: 'info' });
+                        }}
+                        style={[
+                          styles.highlightStoryPick,
+                          picked && { borderColor: '#5F03FF', borderWidth: 3 },
+                        ]}
+                      >
+                        {uri ? (
+                          <Image source={{ uri: String(uri) }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                        ) : null}
+                        {isVid ? (
+                          <View style={{ position: 'absolute', left: fx(6), top: fx(6), backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: fx(10), padding: fx(3) }}>
+                            <Play size={10} color="#FFFFFF" fill="#FFFFFF" />
+                          </View>
+                        ) : null}
+                        {dateLabel ? (
+                          <View style={{ position: 'absolute', left: fx(5), bottom: fx(5), backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: fx(6), paddingHorizontal: fx(5), paddingVertical: fx(2) }}>
+                            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(9.5), color: '#FFFFFF' }}>{dateLabel}</Text>
+                          </View>
+                        ) : null}
+                        {picked ? (
+                          <TouchableOpacity
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              setCoverStoryId(sid);
+                            }}
+                            style={{
+                              position: 'absolute',
+                              right: fx(5),
+                              top: fx(5),
+                              paddingHorizontal: fx(6),
+                              paddingVertical: fx(2),
+                              borderRadius: fx(8),
+                              backgroundColor: isCover ? '#5F03FF' : 'rgba(0,0,0,0.65)',
+                            }}
+                          >
+                            <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(9), color: '#FFFFFF' }}>
+                              {isCover ? 'Cover' : '✓'}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+                <TouchableOpacity
+                  disabled={savingHighlight}
+                  onPress={handleSaveHighlight}
+                  style={[styles.highlightSaveBtn, savingHighlight && { opacity: 0.6 }]}
+                >
+                  {savingHighlight ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.highlightSaveText}>
+                      {editingHighlightId ? 'Save Changes' : 'Save Highlight'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -940,39 +1738,126 @@ const styles = StyleSheet.create({
   nameDrop: { flexDirection: 'row', alignItems: 'center', gap: fx(5) },
   headerName: { fontFamily: infliqFonts.semiBold, fontSize: fx(18) },
   chevron: { width: fx(12), height: fx(7), marginTop: fx(2) },
-  avatarBox: { position: 'absolute', left: fx(27), width: fx(75), height: fx(75) },
-  avatarImg: {
-    position: 'absolute',
-    left: fx(3),
-    top: fx(3),
-    width: fx(69),
-    height: fx(69),
-    borderRadius: fx(34.5),
+  profileTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: fx(23),
   },
-  avatarRing: { position: 'absolute', left: fx(-3), top: fx(-3), width: fx(81), height: fx(81) },
-  statCol: { position: 'absolute', alignItems: 'flex-end' },
+  avatarBox: { width: fx(81), height: fx(81), alignItems: 'center', justifyContent: 'center' },
+  avatarImg: {
+    width: fx(73),
+    height: fx(73),
+    borderRadius: fx(36.5),
+    overflow: 'hidden',
+  },
+  avatarRing: { position: 'absolute', left: 0, top: 0, width: fx(81), height: fx(81) },
+  statsRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    marginLeft: fx(12),
+  },
+  statCol: { alignItems: 'center', paddingHorizontal: fx(2) },
   statNum: { fontFamily: infliqFonts.bold, fontSize: fx(20), lineHeight: fx(26) },
-  statLabel: { fontFamily: infliqFonts.medium, fontSize: fx(12), lineHeight: fx(16), color: '#939393' },
-  bioBlock: { position: 'absolute', left: fx(23), right: fx(23) },
-  bioTitle: { fontFamily: infliqFonts.semiBold, fontSize: fx(18), lineHeight: fx(23), marginBottom: fx(5) },
+  statLabel: { fontFamily: infliqFonts.medium, fontSize: fx(12), lineHeight: fx(16), color: '#939393', textAlign: 'center', paddingHorizontal: fx(4), includeFontPadding: false },
+  bioBlock: { paddingHorizontal: fx(23), marginTop: fx(12) },
+  bioTitle: { fontFamily: infliqFonts.semiBold, fontSize: fx(18), lineHeight: fx(23), marginBottom: fx(3) },
   bioLine: { fontFamily: infliqFonts.medium, fontSize: fx(14), lineHeight: fx(20), color: '#7B7B7B' },
   bioEmail: { color: '#5F03FF' },
   btnRow: {
-    position: 'absolute',
-    left: fx(23),
-    right: fx(22),
+    paddingHorizontal: fx(23),
+    marginTop: fx(14),
     flexDirection: 'row',
-    gap: fx(35),
+    gap: fx(16),
   },
   pill: {
     flex: 1,
+    minWidth: 0,
     height: fx(44),
+    paddingHorizontal: fx(10),
     borderRadius: fx(50),
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pillText: { fontFamily: infliqFonts.medium, fontSize: fx(16) },
-  tabsRow: { position: 'absolute', left: 0, right: 0, height: fx(47) },
+  pillText: {
+    width: '100%',
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(15),
+    textAlign: 'center',
+    includeFontPadding: false,
+    paddingHorizontal: fx(4),
+  },
+  highlightsRow: {
+    paddingHorizontal: fx(23),
+    marginTop: fx(14),
+    gap: fx(12),
+    alignItems: 'center',
+  },
+  highlightItem: {
+    alignItems: 'center',
+    width: fx(72),
+    gap: fx(5),
+  },
+  highlightCircle: {
+    width: fx(62),
+    height: fx(62),
+    borderRadius: fx(31),
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  highlightImg: {
+    width: fx(56),
+    height: fx(56),
+    borderRadius: fx(28),
+  },
+  highlightLabel: {
+    width: '100%',
+    textAlign: 'center',
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(11.5),
+    textAlign: 'center',
+  },
+  highlightModalTitle: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(17),
+    marginBottom: fx(12),
+    textAlign: 'center',
+  },
+  highlightInput: {
+    height: fx(46),
+    borderRadius: fx(12),
+    borderWidth: 1,
+    paddingHorizontal: fx(14),
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(14),
+    marginBottom: fx(10),
+  },
+  highlightStoryPick: {
+    width: fx(110),
+    height: fx(162),
+    borderRadius: fx(12),
+    overflow: 'hidden',
+    backgroundColor: '#E5E7EB',
+  },
+  highlightSaveBtn: {
+    height: fx(46),
+    borderRadius: fx(14),
+    backgroundColor: '#5F03FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: fx(24),
+    marginTop: fx(8),
+  },
+  highlightSaveText: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(14),
+    color: '#FFFFFF',
+  },
+  tabsRow: { marginTop: fx(14), height: fx(47), width: '100%' },
   tabHit: { position: 'absolute', top: 0, width: fx(48), height: fx(45), alignItems: 'center' },
   activeBar: {
     position: 'absolute',
@@ -983,11 +1868,11 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: fx(20),
     borderTopRightRadius: fx(20),
   },
-  divider: { position: 'absolute', left: 0, right: 0, height: 1 },
+  divider: { width: '100%', height: 1 },
   gridClip: {
-    position: 'absolute',
-    left: fx(23),
-    width: fx(385),
+    flex: 1,
+    marginTop: fx(14),
+    marginHorizontal: fx(23),
     borderTopLeftRadius: fx(18),
     borderTopRightRadius: fx(18),
     overflow: 'hidden',
@@ -1001,14 +1886,14 @@ const styles = StyleSheet.create({
     gap: fx(10),
   },
   shortCard: {
-    width: fx(187),
+    width: '48.5%',
     height: fx(280),
     borderRadius: fx(20),
     overflow: 'hidden',
     backgroundColor: '#D9D9D9',
   },
   squareCard: {
-    width: fx(187),
+    width: '48.5%',
     height: fx(200),
     borderRadius: fx(20),
     overflow: 'hidden',

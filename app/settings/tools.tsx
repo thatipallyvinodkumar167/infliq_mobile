@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useAuth } from '../../hooks/useAuth';
@@ -31,17 +31,22 @@ export default function Tools() {
   const [accountType, setAccountType] = useState<AccountType>('personal');
   const [savedCount, setSavedCount] = useState<string>('0');
   const [archivedCount, setArchivedCount] = useState<string>('0');
+  const [archivedList, setArchivedList] = useState<any[]>([]);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [storyArchiveList, setStoryArchiveList] = useState<any[]>([]);
+  const [storyArchiveOpen, setStoryArchiveOpen] = useState(false);
   const [exports, setExports] = useState<ExportItem[]>([]);
   const [cacheCleared, setCacheCleared] = useState(false);
 
   const loadToolsData = useCallback(async () => {
     setLoading(true);
     try {
-      const [meRes, expRes, savedRes, archRes]: any = await Promise.all([
+      const [meRes, expRes, savedRes, archRes, storyArchRes]: any = await Promise.all([
         usersV2Api.getMe(),
         usersV2Api.getDataExports(),
         engagementV2Api.getSaved().catch(() => null),
         postsV2Api.listArchived().catch(() => null),
+        postsV2Api.listStoriesArchive().catch(() => null),
       ]);
 
       const u = meRes?.user ?? meRes;
@@ -62,7 +67,12 @@ export default function Tools() {
       setSavedCount(String(Array.isArray(savedArr) ? savedArr.length : 0));
 
       const archArr = archRes?.posts || archRes?.items || (Array.isArray(archRes) ? archRes : []);
-      setArchivedCount(String(Array.isArray(archArr) ? archArr.length : 0));
+      const normalizedArch = Array.isArray(archArr) ? archArr : [];
+      setArchivedList(normalizedArch);
+      setArchivedCount(String(normalizedArch.length));
+
+      const storyArchArr = storyArchRes?.stories || storyArchRes?.posts || storyArchRes?.data || (Array.isArray(storyArchRes) ? storyArchRes : []);
+      setStoryArchiveList(Array.isArray(storyArchArr) ? storyArchArr : []);
     } catch (err: any) {
       Alert.alert('Load Failed', err?.message || 'Unable to load account tools.');
     } finally {
@@ -158,6 +168,28 @@ export default function Tools() {
     );
   };
 
+  const handleCancelDeletion = () => {
+    Alert.alert(
+      'Cancel Scheduled Deletion',
+      'Cancel your pending account deletion request and keep your account active?',
+      [
+        { text: 'No', style: 'cancel' },
+        {
+          text: 'Yes, Cancel Deletion',
+          onPress: async () => {
+            try {
+              const res: any = await usersV2Api.cancelAccountDeletion();
+              Alert.alert('Deletion Cancelled', res?.message || 'Your account deletion request has been cancelled.');
+              await loadToolsData();
+            } catch (err: any) {
+              Alert.alert('Request Failed', err?.message || 'No pending deletion request found.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const clearCache = () =>
     Alert.alert('Clear cache?', 'Images and videos will download again when you need them.', [
       { text: 'Cancel', style: 'cancel' },
@@ -215,9 +247,18 @@ export default function Tools() {
         <Row
           icon={I.archive}
           label="Archive"
-          detail="Archived posts"
+          detail="Archived posts, videos & shorts"
           value={archivedCount}
           chevron
+          onPress={() => setArchivedOpen(true)}
+        />
+        <Row
+          icon={I.archive}
+          label="Story Archive"
+          detail="Expired 24h stories"
+          value={String(storyArchiveList.length)}
+          chevron
+          onPress={() => setStoryArchiveOpen(true)}
         />
       </Group>
 
@@ -268,7 +309,116 @@ export default function Tools() {
           chevron
           onPress={handleDeleteAccount}
         />
+        <Row
+          label="Cancel scheduled deletion"
+          detail="Keep your account if deletion is pending"
+          chevron
+          onPress={handleCancelDeletion}
+        />
       </Group>
+
+      <Modal visible={archivedOpen} transparent animationType="slide" onRequestClose={() => setArchivedOpen(false)}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }} onPress={() => setArchivedOpen(false)}>
+          <Pressable style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: fx(22), borderTopRightRadius: fx(22), padding: fx(20), maxHeight: '75%' }} onPress={() => {}}>
+            <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(17), color: '#101828', marginBottom: fx(12) }}>
+              Archived Content ({archivedList.length})
+            </Text>
+            {archivedList.length === 0 ? (
+              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', paddingVertical: fx(20), textAlign: 'center' }}>
+                No archived posts, videos, or shorts yet.
+              </Text>
+            ) : (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <View style={{ gap: fx(10) }}>
+                  {archivedList.map((post: any, idx: number) => {
+                    const pid = String(post?.id || '');
+                    const uri = post?.playback?.thumbnailUrl || post?.media?.[0]?.thumbnail_url || post?.media?.[0]?.cdn_url || post?.media?.[0]?.url;
+                    return (
+                      <View key={pid || idx} style={{ flexDirection: 'row', alignItems: 'center', gap: fx(12), paddingVertical: fx(8), borderBottomWidth: 1, borderBottomColor: '#F2F4F7' }}>
+                        <View style={{ width: fx(52), height: fx(52), borderRadius: fx(10), overflow: 'hidden', backgroundColor: '#F3F4F6' }}>
+                          {uri ? <Image source={{ uri: String(uri) }} style={{ width: '100%', height: '100%' }} contentFit="cover" /> : null}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(13.5), color: '#101828' }} numberOfLines={1}>
+                            {String(post?.caption || post?.title || post?.type || 'Post')}
+                          </Text>
+                          <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(11.5), color: '#667085' }}>
+                            {String(post?.type || 'post').toUpperCase()}
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => {
+                            if (!pid) return;
+                            postsV2Api
+                              .update(pid, { archived: false })
+                              .then(() => {
+                                setArchivedList((prev) => {
+                                  const next = prev.filter((x) => String(x?.id) !== pid);
+                                  setArchivedCount(String(next.length));
+                                  return next;
+                                });
+                              })
+                              .catch((e: any) => Alert.alert('Restore Failed', e?.message || 'Unable to restore.'));
+                          }}
+                          style={{ backgroundColor: '#5F03FF', paddingHorizontal: fx(12), paddingVertical: fx(6), borderRadius: fx(10) }}
+                        >
+                          <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), color: '#FFFFFF' }}>Restore</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            if (!pid) return;
+                            postsV2Api
+                              .remove(pid)
+                              .then(() => {
+                                setArchivedList((prev) => {
+                                  const next = prev.filter((x) => String(x?.id) !== pid);
+                                  setArchivedCount(String(next.length));
+                                  return next;
+                                });
+                              })
+                              .catch((e: any) => Alert.alert('Delete Failed', e?.message || 'Unable to delete.'));
+                          }}
+                          style={{ backgroundColor: '#FEE4E2', paddingHorizontal: fx(10), paddingVertical: fx(6), borderRadius: fx(10) }}
+                        >
+                          <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), color: '#D92D20' }}>Delete</Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={storyArchiveOpen} transparent animationType="slide" onRequestClose={() => setStoryArchiveOpen(false)}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }} onPress={() => setStoryArchiveOpen(false)}>
+          <Pressable style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: fx(22), borderTopRightRadius: fx(22), padding: fx(20), maxHeight: '70%' }} onPress={() => {}}>
+            <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(17), color: '#101828', marginBottom: fx(12) }}>
+              Story Archive ({storyArchiveList.length})
+            </Text>
+            {storyArchiveList.length === 0 ? (
+              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', paddingVertical: fx(20), textAlign: 'center' }}>
+                No archived stories yet.
+              </Text>
+            ) : (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: fx(10) }}>
+                  {storyArchiveList.map((st: any, idx: number) => {
+                    const uri = st?.media?.[0]?.thumbnail_url || st?.media?.[0]?.cdn_url || st?.media?.[0]?.url || st?.mediaUrl;
+                    return (
+                      <View key={st?.id || idx} style={{ width: fx(104), height: fx(160), borderRadius: fx(14), overflow: 'hidden', backgroundColor: '#F3F4F6' }}>
+                        {uri ? <Image source={{ uri: String(uri) }} style={{ width: '100%', height: '100%' }} contentFit="cover" /> : null}
+                      </View>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SettingsPage>
   );
 }

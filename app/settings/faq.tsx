@@ -1,46 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { LayoutAnimation, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, LayoutAnimation, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { fx, infliqFonts } from '../../theme';
 import { C, Group, Intro, SearchBox, SectionDivider, SettingsPage } from '../../components/ui/SettingsKit';
+import { contentV2Api } from '../../services/infliqApi';
+import { getCachedSettingsBundle, loadSettingsBundle } from '../../services/content/settingsContentCache';
 
-// Figma: FAQ 4:24717. The first answer is from Figma; Figma shows the others collapsed.
+// Figma: FAQ 4:24717
 const chevronRight = require('../../assets/figma/settings/chevron.svg');
 const chevronUp = require('../../assets/figma/settings/chevron-up.svg');
 
-type QA = { q: string; a: string };
-const SECTIONS: { heading: string; items: QA[] }[] = [
-  {
-    heading: 'Account & profile',
-    items: [
-      {
-        q: 'How do I update my personal details?',
-        a: 'Go to Profile Settings → Personal Information. Edit your name, email or phone number, then tap Save changes. A new email address will need verification.',
-      },
-      { q: 'How do I reset my password?', a: 'On the login screen tap Forgot Password?, or go to Profile Settings → Password & Security → Change password. We will send you a code to set a new one.' },
-      { q: 'Can I make my account private?', a: 'Yes. Go to Profile Settings → Friends & Social and choose who can send you friend requests and messages.' },
-    ],
-  },
-  {
-    heading: 'Community & content',
-    items: [
-      { q: 'How do I manage who can message me?', a: 'Open Profile Settings → Friends & Social → Who can message you, then pick Everyone, Friends or No one.' },
-      { q: 'How do I report a post or account?', a: 'Tap the ⋯ menu on the post or profile and choose Report. Our team reviews every report.' },
-      { q: 'What happens when I block someone?', a: 'They can no longer see your profile, posts or stories, or message you. They are not told that you blocked them.' },
-    ],
-  },
-  {
-    heading: 'Getting more from INFLIQ',
-    items: [
-      { q: 'How do I get verified?', a: 'Go to Profile Settings → Verified and follow the steps to confirm your identity with a government-issued ID.' },
-      { q: 'Where can I find creator tools?', a: 'Open Profile Settings → Tools. Insights and Scheduled posts are under Creator tools.' },
-    ],
-  },
-];
+type QA = { id: string; q: string; a: string; category: string };
 
 function FaqItem({ item, open, onToggle }: { item: QA; open: boolean; onToggle: () => void }) {
   if (open) {
-    // Expanded answer: 14 vertical padding, 10 gap, bold question + 18px chevron-up, answer 14 Regular #595959
     return (
       <Pressable onPress={onToggle} style={{ paddingVertical: fx(14), gap: fx(10) }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: fx(12) }}>
@@ -60,13 +33,60 @@ function FaqItem({ item, open, onToggle }: { item: QA; open: boolean; onToggle: 
 }
 
 export default function Faq() {
-  const [openQ, setOpenQ] = useState<string | null>(SECTIONS[0].items[0].q);
+  const cached = getCachedSettingsBundle();
+  const initialFaqs: QA[] = (cached?.faqs ?? []).map((r: any) => ({
+    id: String(r.id || r.question),
+    q: String(r.question || ''),
+    a: String(r.answer || ''),
+    category: String(r.category || 'General'),
+  }));
+  const [faqs, setFaqs] = useState<QA[]>(initialFaqs);
+  const [loading, setLoading] = useState(initialFaqs.length === 0);
+  const [openQ, setOpenQ] = useState<string | null>(initialFaqs[0]?.q ?? null);
   const [query, setQuery] = useState('');
-  const sections = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return SECTIONS;
-    return SECTIONS.map((s) => ({ ...s, items: s.items.filter((i) => `${i.q} ${i.a}`.toLowerCase().includes(q)) })).filter((s) => s.items.length);
+
+  useEffect(() => {
+    let active = true;
+    const trimmed = query.trim();
+    if (!trimmed && initialFaqs.length > 0) {
+      setLoading(false);
+    } else if (faqs.length === 0) {
+      setLoading(true);
+    }
+    const req = trimmed
+      ? contentV2Api.getFaqs({ q: trimmed })
+      : loadSettingsBundle().then((b) => (b?.faqs?.length ? { faqs: b.faqs } : contentV2Api.getFaqs()));
+    req
+      .then((res: any) => {
+        if (!active) return;
+        const rows = Array.isArray(res?.faqs) ? res.faqs : Array.isArray(res) ? res : [];
+        const mapped: QA[] = rows.map((r: any) => ({
+          id: String(r.id || r.question),
+          q: String(r.question || ''),
+          a: String(r.answer || ''),
+          category: String(r.category || 'General'),
+        }));
+        setFaqs(mapped);
+        if (mapped.length > 0 && !openQ) setOpenQ(mapped[0].q);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [query]);
+
+  const sections = useMemo(() => {
+    const map = new Map<string, QA[]>();
+    faqs.forEach((f) => {
+      const list = map.get(f.category) || [];
+      list.push(f);
+      map.set(f.category, list);
+    });
+    return Array.from(map.entries()).map(([heading, items]) => ({ heading, items }));
+  }, [faqs]);
 
   const toggle = (q: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -77,12 +97,17 @@ export default function Faq() {
     <SettingsPage title="FAQ" section="Other" note="Can't find an answer? Visit Help for personal support.">
       <Intro heading="A little clarity" text="Quick answers to the questions we hear most." />
       <SearchBox placeholder="Search frequently asked questions" value={query} onChangeText={setQuery} />
+      {loading && faqs.length === 0 ? (
+        <View style={{ paddingVertical: fx(24), alignItems: 'center' }}>
+          <ActivityIndicator size="small" color="#7D3CF8" />
+        </View>
+      ) : null}
       {sections.map((s, i) => (
         <React.Fragment key={s.heading}>
           {i > 0 ? <SectionDivider /> : null}
           <Group heading={s.heading}>
             {s.items.map((it) => (
-              <FaqItem key={it.q} item={it} open={openQ === it.q} onToggle={() => toggle(it.q)} />
+              <FaqItem key={it.id} item={it} open={openQ === it.q} onToggle={() => toggle(it.q)} />
             ))}
           </Group>
         </React.Fragment>

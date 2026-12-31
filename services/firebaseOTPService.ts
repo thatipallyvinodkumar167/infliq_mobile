@@ -1,42 +1,26 @@
-// Temporarily disabled Firebase to fix RNFBAppModule error
-// import auth from '@react-native-firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authAPI } from './api';
 
-// The mock accepts any code, so it is only usable in development builds with mock mode enabled.
-// Otherwise sign-in fails and otpService falls back to the backend OTP endpoints.
-const MOCK_OTP_ALLOWED = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_MOCK_MODE === 'true';
-
-// Mock Firebase auth to prevent RNFBAppModule errors
-const mockAuth = () => ({
-  signInWithPhoneNumber: async (phoneNumber: string) => {
-    if (!MOCK_OTP_ALLOWED) {
-      throw new Error('Phone sign-in provider is not configured');
+// Safely load @react-native-firebase/auth when native Firebase (google-services.json) is configured.
+function getFirebaseAuth() {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fbAuth = require('@react-native-firebase/auth').default;
+    if (typeof fbAuth === 'function') {
+      return fbAuth();
     }
-    return {
-      confirm: async (_otp: string) => {
-        return {
-          user: {
-            uid: 'mock-user-id',
-            phoneNumber: phoneNumber,
-            getIdToken: async () => 'mock-firebase-token'
-          }
-        };
-      }
-    };
-  },
-  signOut: async () => {
-    return Promise.resolve();
+  } catch {
+    // Native RNFBAppModule not initialized in this build
   }
-});
-
-const auth = mockAuth;
+  return null;
+}
 
 export interface FirebaseOTPResponse {
   success: boolean;
   message?: string;
   error?: string;
   confirmation?: any;
+  idToken?: string;
 }
 
 export interface FirebaseLoginResponse {
@@ -70,15 +54,15 @@ export class FirebaseOTPService {
    * Format phone number to international format
    */
   private formatPhoneNumber(phoneNumber: string): string {
-    // Remove all non-digit characters
-    const cleaned = phoneNumber.replace(/\D/g, '');
-    
-    // Add + if not present
-    if (!phoneNumber.startsWith('+')) {
+    const trimmed = phoneNumber.trim();
+    const cleaned = trimmed.replace(/\D/g, '');
+    if (trimmed.startsWith('+')) {
       return `+${cleaned}`;
     }
-    
-    return phoneNumber;
+    if (cleaned.length === 10) {
+      return `+91${cleaned}`;
+    }
+    return `+${cleaned}`;
   }
 
   /**
@@ -135,9 +119,21 @@ export class FirebaseOTPService {
       }
 
       const formattedPhone = this.formatPhoneNumber(phoneNumber);
-      
-      // Send OTP using Firebase Auth
-      this.confirmation = await auth().signInWithPhoneNumber(formattedPhone);
+      const fbAuth = getFirebaseAuth();
+      if (!fbAuth) {
+        return {
+          success: false,
+          error: 'Firebase Phone Auth requires google-services.json in the native Android build.',
+        };
+      }
+
+      // On Android emulators / dev builds where Play Integrity is unavailable, use Firebase's reCAPTCHA flow.
+      if (__DEV__ && fbAuth.settings) {
+        fbAuth.settings.forceRecaptchaFlowForTesting = true;
+      }
+
+      // Send OTP using Firebase Auth (project infliq-12e15)
+      this.confirmation = await fbAuth.signInWithPhoneNumber(formattedPhone);
       
       // Store session data
       await this.storeOTPSession(formattedPhone);
@@ -202,12 +198,16 @@ export class FirebaseOTPService {
       const result = await this.confirmation.confirm(otpCode);
       
       if (result.user) {
+        const idToken = typeof result.user.getIdToken === 'function'
+          ? await result.user.getIdToken()
+          : undefined;
         // Clear session data
         await this.clearOTPSession();
         
         return {
           success: true,
-          message: 'OTP verified successfully'
+          message: 'OTP verified successfully',
+          idToken,
         };
       } else {
         return {
@@ -391,7 +391,10 @@ export class FirebaseOTPService {
    */
   async signOut(): Promise<void> {
     try {
-      await auth().signOut();
+      const fbAuth = getFirebaseAuth();
+      if (fbAuth && typeof fbAuth.signOut === 'function') {
+        await fbAuth.signOut();
+      }
       await this.clearAllOTPData();
     } catch (error) {
       console.error('Firebase sign out error:', error);

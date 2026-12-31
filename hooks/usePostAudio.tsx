@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { onPauseAllPlayback } from '../services/media/playbackManager';
 
 interface PostAudioContextValue {
   activePostId: string | null;
@@ -12,6 +13,12 @@ const PostAudioContext = createContext<PostAudioContextValue | null>(null);
 export function PostAudioProvider({ children }: { children: React.ReactNode }) {
   const [activePostId, setActivePostId] = useState<string | null>('post-1');
   const [muted, setMuted] = useState<boolean>(false);
+
+  useEffect(() => {
+    return onPauseAllPlayback(() => {
+      setActivePostId(null);
+    });
+  }, []);
 
   const toggleMute = useCallback(() => {
     setMuted((m) => !m);

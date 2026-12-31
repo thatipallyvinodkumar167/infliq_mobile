@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -12,21 +14,27 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
+import QRCode from 'react-native-qrcode-svg';
+import { showInfliqToast } from './InfliqToast';
+import { useAppStore } from '../../store';
 import {
   Archive,
   BarChart2,
   Bookmark,
+  BookmarkCheck,
   CopyPlus,
+  Eye,
   EyeOff,
   Flag,
+  Heart,
   HeartOff,
-  Info,
+  MessageSquare,
   MessageSquareOff,
   QrCode,
-  Repeat,
+  Share2,
   Sparkles,
   Trash2,
-  TrendingUp,
+  X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { engagementV2Api, postsV2Api } from '../../services/infliqApi';
@@ -38,14 +46,17 @@ export interface PostOptionsTarget {
   authorName: string;
   caption?: string;
   thumbnailUri?: string;
+  mediaUri?: string;
   likesCount?: number;
   commentsCount?: number;
   sharesCount?: number;
+  viewsCount?: number;
+  durationSeconds?: number | null;
 }
 
 interface Props {
   visible: boolean;
-  variant: 'short' | 'post';
+  variant: 'short' | 'post' | 'vision';
   item: PostOptionsTarget | null;
   isOwner: boolean;
   autoScroll?: boolean;
@@ -68,30 +79,61 @@ export function PostOptionsSheet({
 }: Props) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [saved, setSaved] = useState(false);
-  const [hideLikes, setHideLikes] = useState(false);
-  const [hideShares, setHideShares] = useState(false);
-  const [commentsOff, setCommentsOff] = useState(false);
+  const saved = useAppStore((s) => !!(item?.id && s.savedPostIds[item.id]));
+  const setPostSaved = useAppStore((s) => s.setPostSaved);
+  const hideLikes = useAppStore((s) => !!(item?.id && s.hiddenLikePostIds[item.id]));
+  const setPostHideLikes = useAppStore((s) => s.setPostHideLikes);
+  const hideShares = useAppStore((s) => !!(item?.id && s.hiddenSharePostIds[item.id]));
+  const setPostHideShares = useAppStore((s) => s.setPostHideShares);
+  const commentsOff = useAppStore((s) => !!(item?.id && s.commentsDisabledPostIds[item.id]));
+  const setPostCommentsDisabled = useAppStore((s) => s.setPostCommentsDisabled);
+
+  const [qrOpen, setQrOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsData, setInsightsData] = useState<{
+    views: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!visible) {
+      setQrOpen(false);
+      setInsightsOpen(false);
+    }
+  }, [visible]);
 
   if (!item) return null;
 
+  const typeLabel = variant === 'short' ? 'short' : variant === 'vision' ? 'video' : 'post';
+  const shareUrl = `https://infliq.app/${variant === 'vision' ? 'vision' : variant === 'short' ? 'shorts' : 'post'}/${item.id}`;
+
   const handleSave = () => {
     const next = !saved;
-    setSaved(next);
+    setPostSaved(item.id, next);
     const req = next ? engagementV2Api.savePost(item.id) : engagementV2Api.unsavePost(item.id);
     req
       .then(() => {
-        Alert.alert(next ? 'Saved' : 'Unsaved', next ? 'Added to your saved items.' : 'Removed from saved items.');
+        showInfliqToast({
+          title: next ? 'Saved' : 'Removed from Saved',
+          message: next
+            ? `Added this ${variant === 'short' ? 'Short' : 'post'} to your saved collection.`
+            : `Removed this ${variant === 'short' ? 'Short' : 'post'} from saved items.`,
+          kind: 'saved',
+        });
       })
       .catch((e: any) => {
-        setSaved(!next);
-        Alert.alert('Error', e?.message || 'Unable to update save state.');
+        setPostSaved(item.id, !next);
+        showInfliqToast({ title: 'Save Failed', message: e?.message || 'Unable to update save state.', kind: 'error' });
       });
   };
 
   const handleDelete = () => {
     Alert.alert(
-      variant === 'short' ? 'Delete Short' : 'Delete Post',
+      variant === 'short' ? 'Delete Short' : variant === 'vision' ? 'Delete Video' : 'Delete Post',
       'Are you sure you want to delete this?',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -105,11 +147,68 @@ export function PostOptionsSheet({
                 onClose();
                 onDeleted?.(item.id);
               })
-              .catch((e: any) => Alert.alert('Delete Failed', e?.message || 'Unable to delete.'));
+              .catch((e: any) => showInfliqToast({ title: 'Delete Failed', message: e?.message || 'Unable to delete.', kind: 'error' }));
           },
         },
       ],
     );
+  };
+
+  const handleToggleHideLikes = () => {
+    const next = !hideLikes;
+    setPostHideLikes(item.id, next);
+    postsV2Api.update(item.id, { hideLikeCount: next }).catch(() => {});
+    showInfliqToast({
+      title: next ? 'Like Count Hidden' : 'Like Count Visible',
+      message: next ? 'Public like count is now hidden.' : 'Public like count is visible again.',
+      kind: 'info',
+    });
+  };
+
+  const handleToggleHideShares = () => {
+    const next = !hideShares;
+    setPostHideShares(item.id, next);
+    postsV2Api.update(item.id, { hideShareCount: next }).catch(() => {});
+    showInfliqToast({
+      title: next ? 'Share Count Hidden' : 'Share Count Visible',
+      message: next ? 'Public share count is now hidden.' : 'Public share count is visible again.',
+      kind: 'info',
+    });
+  };
+
+  const handleToggleComments = () => {
+    const next = !commentsOff;
+    setPostCommentsDisabled(item.id, next);
+    postsV2Api.update(item.id, { commentsDisabled: next }).catch(() => {});
+    showInfliqToast({
+      title: next ? 'Commenting Turned Off' : 'Commenting Turned On',
+      message: next ? 'Comments are disabled for this content.' : 'Comments are now enabled.',
+      kind: 'info',
+    });
+  };
+
+  const openInsights = () => {
+    setInsightsOpen(true);
+    setInsightsLoading(true);
+    Promise.all([
+      engagementV2Api.batchMetrics([item.id]).catch(() => null),
+      isOwner ? postsV2Api.getViewers(item.id).catch(() => null) : Promise.resolve(null),
+      postsV2Api.getById(item.id).catch(() => null),
+    ])
+      .then(([mRes, vRes, pRes]: any[]) => {
+        const m = mRes?.metrics?.[item.id] || {};
+        const p = pRes?.post ?? pRes ?? {};
+        const viewersArr: any[] = Array.isArray(vRes?.viewers) ? vRes.viewers : Array.isArray(vRes?.users) ? vRes.users : [];
+        const uniqViews = viewersArr.length > 0 ? viewersArr.length : Number(vRes?.totalCount ?? vRes?.viewersCount ?? p?.views_count ?? item.viewsCount ?? 0);
+        setInsightsData({
+          views: uniqViews,
+          likes: Number(m.likesCount ?? p?.likes_count ?? item.likesCount ?? 0),
+          comments: Number(m.commentsCount ?? p?.comments_count ?? item.commentsCount ?? 0),
+          shares: Number(m.sharesCount ?? p?.shares_count ?? item.sharesCount ?? 0),
+          saves: Number(m.savesCount ?? p?.saves_count ?? 0),
+        });
+      })
+      .finally(() => setInsightsLoading(false));
   };
 
   const handleArchive = () => {
@@ -118,9 +217,9 @@ export function PostOptionsSheet({
       .then(() => {
         onClose();
         onArchived?.(item.id);
-        Alert.alert('Archived', 'Moved to your archived posts.');
+        showInfliqToast({ title: 'Archived', message: 'Moved to your archived posts.', kind: 'info' });
       })
-      .catch((e: any) => Alert.alert('Archive Failed', e?.message || 'Unable to archive.'));
+      .catch((e: any) => showInfliqToast({ title: 'Archive Failed', message: e?.message || 'Unable to archive.', kind: 'error' }));
   };
 
   const handleReport = () => {
@@ -128,9 +227,9 @@ export function PostOptionsSheet({
       .report({ targetType: 'post', targetId: item.id, reason: 'Inappropriate content' })
       .then(() => {
         onClose();
-        Alert.alert('Reported', 'Thank you. Your report has been submitted.');
+        showInfliqToast({ title: 'Reported', message: 'Thank you. Your report has been submitted.', kind: 'info' });
       })
-      .catch((e: any) => Alert.alert('Report Failed', e?.message || 'Unable to submit report.'));
+      .catch((e: any) => showInfliqToast({ title: 'Report Failed', message: e?.message || 'Unable to submit report.', kind: 'error' }));
   };
 
   return (
@@ -142,9 +241,8 @@ export function PostOptionsSheet({
         >
           <View style={styles.handle} />
 
-          {variant === 'short' ? (
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: fx(540) }}>
-              {/* Top audio/thumbnail header */}
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: fx(560) }}>
+            {variant === 'short' ? (
               <View style={styles.shortHeader}>
                 {item.thumbnailUri ? (
                   <Image source={{ uri: item.thumbnailUri }} style={styles.shortThumb} contentFit="cover" />
@@ -158,39 +256,74 @@ export function PostOptionsSheet({
                   <Text style={styles.shortSub}>Audio · {item.authorName}</Text>
                 </View>
               </View>
+            ) : null}
 
-              <Row
-                icon={<Repeat size={20} color="#101828" />}
-                label="Remix and sequence"
-                onPress={() => {
-                  onClose();
-                  router.push('/(tabs)/create?mode=short' as never);
-                }}
-              />
-              <View style={styles.sep} />
-              <Row
-                icon={<Bookmark size={20} color="#101828" fill={saved ? '#101828' : 'none'} />}
-                label={saved ? 'Saved' : 'Save'}
-                onPress={handleSave}
-              />
+            {/* Top 2 quick-action cards: Save + QR code */}
+            <View style={styles.quickRow}>
+              <TouchableOpacity activeOpacity={0.85} onPress={handleSave} style={styles.quickCard}>
+                {saved ? (
+                  <BookmarkCheck size={22} color="#5F03FF" strokeWidth={2.4} />
+                ) : (
+                  <Bookmark size={22} color="#667085" strokeWidth={1.6} />
+                )}
+                <Text style={[styles.quickLabel, saved && { color: '#5F03FF', fontWeight: '700' }]}>
+                  {saved ? 'Saved' : `Save ${typeLabel}`}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity activeOpacity={0.85} onPress={() => setQrOpen(true)} style={styles.quickCard}>
+                <QrCode size={22} color="#101828" />
+                <Text style={styles.quickLabel}>QR code</Text>
+              </TouchableOpacity>
+            </View>
+
+            {isOwner ? (
+              <>
+                <Row icon={<Archive size={20} color="#101828" />} label="Archive" onPress={handleArchive} />
+                <Row
+                  icon={hideLikes ? <Heart size={20} color="#5F03FF" /> : <HeartOff size={20} color="#101828" />}
+                  label={hideLikes ? 'Unhide like count' : 'Hide like count'}
+                  labelColor={hideLikes ? '#5F03FF' : '#101828'}
+                  onPress={handleToggleHideLikes}
+                />
+                <Row
+                  icon={hideShares ? <Eye size={20} color="#5F03FF" /> : <EyeOff size={20} color="#101828" />}
+                  label={hideShares ? 'Unhide share count' : 'Hide share count'}
+                  labelColor={hideShares ? '#5F03FF' : '#101828'}
+                  onPress={handleToggleHideShares}
+                />
+                <Row
+                  icon={commentsOff ? <MessageSquare size={20} color="#5F03FF" /> : <MessageSquareOff size={20} color="#101828" />}
+                  label={commentsOff ? 'Turn on commenting' : 'Turn off commenting'}
+                  labelColor={commentsOff ? '#5F03FF' : '#101828'}
+                  onPress={handleToggleComments}
+                />
+              </>
+            ) : null}
+
+            {variant !== 'short' || isOwner ? (
               <Row
                 icon={<CopyPlus size={20} color="#101828" />}
-                label="Remix This Short"
+                label={variant === 'short' ? 'Remix This Short' : `Create short from this ${typeLabel}`}
                 onPress={() => {
                   onClose();
-                  router.push('/(tabs)/create?mode=short' as never);
+                  router.push({
+                    pathname: '/(tabs)/create',
+                    params: {
+                      mode: 'short',
+                      ...(item.mediaUri || item.thumbnailUri ? { mediaUri: item.mediaUri || item.thumbnailUri } : {}),
+                      ...(item.caption ? { caption: item.caption } : {}),
+                      sourcePostId: item.id,
+                    },
+                  } as never);
                 }}
               />
-              <View style={styles.sep} />
-              <Row
-                icon={<TrendingUp size={20} color="#5F03FF" />}
-                label="Boost short"
-                labelColor="#5F03FF"
-                onPress={() => {
-                  onClose();
-                  router.push('/payments' as never);
-                }}
-              />
+            ) : null}
+
+            {isOwner ? (
+              <Row icon={<BarChart2 size={20} color="#101828" />} label="View Insights" onPress={openInsights} />
+            ) : null}
+
+            {variant === 'short' ? (
               <View style={styles.row}>
                 <View style={styles.rowIcon}>
                   <Sparkles size={20} color="#101828" />
@@ -202,103 +335,114 @@ export function PostOptionsSheet({
                   trackColor={{ false: '#D0D5DD', true: '#5F03FF' }}
                 />
               </View>
-              <Row
-                icon={<Info size={20} color="#101828" />}
-                label="Why you're seeing this post"
-                onPress={() => Alert.alert('About this Short', `Shared publicly by ${item.authorName} on INFLIQ.`)}
-              />
-              {!isOwner ? (
-                <Row
-                  icon={<Flag size={20} color="#D92D20" />}
-                  label="Report"
-                  labelColor="#D92D20"
-                  onPress={handleReport}
-                />
-              ) : (
-                <Row
-                  icon={<Trash2 size={20} color="#D92D20" />}
-                  label="Delete"
-                  labelColor="#D92D20"
-                  onPress={handleDelete}
-                />
-              )}
-            </ScrollView>
-          ) : (
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: fx(540) }}>
-              {/* Top 2 quick-action cards: Save + QR code */}
-              <View style={styles.quickRow}>
-                <TouchableOpacity activeOpacity={0.85} onPress={handleSave} style={styles.quickCard}>
-                  <Bookmark size={22} color="#101828" fill={saved ? '#101828' : 'none'} />
-                  <Text style={styles.quickLabel}>{saved ? 'Saved' : 'Save'}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() =>
-                    Alert.alert('Post QR Code', `INFLIQ Post by ${item.authorName}\nhttps://infliq.app/post/${item.id}`)
-                  }
-                  style={styles.quickCard}
-                >
-                  <QrCode size={22} color="#101828" />
-                  <Text style={styles.quickLabel}>QR code</Text>
-                </TouchableOpacity>
-              </View>
+            ) : null}
 
-              {isOwner ? (
-                <Row icon={<Archive size={20} color="#101828" />} label="Archive" onPress={handleArchive} />
-              ) : null}
+            {!isOwner ? (
               <Row
-                icon={<HeartOff size={20} color="#101828" />}
-                label={hideLikes ? 'Unhide like count' : 'Hide like count'}
-                onPress={() => setHideLikes((v) => !v)}
+                icon={<Flag size={20} color="#D92D20" />}
+                label="Report"
+                labelColor="#D92D20"
+                onPress={handleReport}
               />
+            ) : (
               <Row
-                icon={<EyeOff size={20} color="#101828" />}
-                label={hideShares ? 'Unhide share count' : 'Hide share count'}
-                onPress={() => setHideShares((v) => !v)}
+                icon={<Trash2 size={20} color="#D92D20" />}
+                label="Delete"
+                labelColor="#D92D20"
+                onPress={handleDelete}
               />
-              <Row
-                icon={<MessageSquareOff size={20} color="#101828" />}
-                label={commentsOff ? 'Turn on commenting' : 'Turn off commenting'}
-                onPress={() => setCommentsOff((v) => !v)}
-              />
-              <Row
-                icon={<CopyPlus size={20} color="#101828" />}
-                label="Create short from this post"
-                onPress={() => {
-                  onClose();
-                  router.push('/(tabs)/create?mode=short' as never);
-                }}
-              />
-              <Row
-                icon={<BarChart2 size={20} color="#101828" />}
-                label="View Insights"
-                onPress={() =>
-                  Alert.alert(
-                    'Post Insights',
-                    `Likes: ${item.likesCount ?? 0}\nComments: ${item.commentsCount ?? 0}\nShares: ${item.sharesCount ?? 0}`,
-                  )
-                }
-              />
-              {!isOwner ? (
-                <Row
-                  icon={<Flag size={20} color="#D92D20" />}
-                  label="Report"
-                  labelColor="#D92D20"
-                  onPress={handleReport}
-                />
-              ) : (
-                <Row
-                  icon={<Trash2 size={20} color="#D92D20" />}
-                  label="Delete"
-                  labelColor="#D92D20"
-                  onPress={handleDelete}
-                />
-              )}
-            </ScrollView>
-          )}
+            )}
+          </ScrollView>
         </Pressable>
       </Pressable>
+
+      {/* Scannable QR Code Modal */}
+      <Modal visible={qrOpen} transparent animationType="fade" onRequestClose={() => setQrOpen(false)}>
+        <Pressable style={styles.modalCenterBackdrop} onPress={() => setQrOpen(false)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <View style={styles.modalCardHeader}>
+              <Text style={styles.modalCardTitle}>QR Code</Text>
+              <TouchableOpacity onPress={() => setQrOpen(false)} hitSlop={8}>
+                <X size={20} color="#667085" />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.qrBox}>
+              <QRCode value={shareUrl} size={fx(180)} color="#101828" backgroundColor="#FFFFFF" />
+            </View>
+            <Text style={styles.qrSub} numberOfLines={1}>
+              @{item.authorName} · {typeLabel.toUpperCase()}
+            </Text>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              style={styles.primaryBtn}
+              onPress={() => {
+                Share.share({ message: `Check out this ${typeLabel} on INFLIQ: ${shareUrl}` }).catch(() => {});
+              }}
+            >
+              <Share2 size={16} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>Share Link</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Instagram-Style Insights Modal */}
+      <Modal visible={insightsOpen} transparent animationType="slide" onRequestClose={() => setInsightsOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setInsightsOpen(false)}>
+          <Pressable style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, fx(20)) }]} onPress={() => {}}>
+            <View style={styles.handle} />
+            <View style={styles.modalCardHeader}>
+              <Text style={styles.modalCardTitle}>Insights</Text>
+              <TouchableOpacity onPress={() => setInsightsOpen(false)} hitSlop={8}>
+                <X size={20} color="#667085" />
+              </TouchableOpacity>
+            </View>
+            {insightsLoading ? (
+              <View style={{ paddingVertical: fx(32), alignItems: 'center' }}>
+                <ActivityIndicator size="small" color="#5F03FF" />
+              </View>
+            ) : (
+              <View style={{ gap: fx(10), paddingBottom: fx(10) }}>
+                <View style={styles.insightGrid}>
+                  <InsightStat label="Views" value={String(insightsData?.views ?? 0)} />
+                  <InsightStat label="Likes" value={String(insightsData?.likes ?? 0)} />
+                  <InsightStat label="Comments" value={String(insightsData?.comments ?? 0)} />
+                  <InsightStat label="Shares" value={String(insightsData?.shares ?? 0)} />
+                  <InsightStat label="Saves" value={String(insightsData?.saves ?? 0)} />
+                  <InsightStat
+                    label="Engagement"
+                    value={
+                      (insightsData?.views ?? 0) > 0
+                        ? `${Math.min(
+                            100,
+                            Math.round(
+                              (((insightsData?.likes ?? 0) +
+                                (insightsData?.comments ?? 0) +
+                                (insightsData?.shares ?? 0) +
+                                (insightsData?.saves ?? 0)) /
+                                Math.max(1, insightsData?.views ?? 1)) *
+                                100,
+                            ),
+                          )}%`
+                        : '0%'
+                    }
+                  />
+                </View>
+              </View>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </Modal>
+  );
+}
+
+function InsightStat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.insightCard}>
+      <Text style={styles.insightVal}>{value}</Text>
+      <Text style={styles.insightLabel}>{label}</Text>
+    </View>
   );
 }
 
@@ -404,5 +548,85 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     backgroundColor: '#E5E7EB',
     marginVertical: fx(4),
+  },
+  modalCenterBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: fx(24),
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: fx(340),
+    backgroundColor: '#FFFFFF',
+    borderRadius: fx(22),
+    padding: fx(20),
+    alignItems: 'center',
+    gap: fx(14),
+  },
+  modalCardHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalCardTitle: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(17),
+    color: '#101828',
+  },
+  qrBox: {
+    padding: fx(14),
+    borderRadius: fx(16),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EAECF0',
+  },
+  qrSub: {
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(13),
+    color: '#667085',
+  },
+  primaryBtn: {
+    width: '100%',
+    height: fx(44),
+    borderRadius: fx(12),
+    backgroundColor: '#5F03FF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: fx(8),
+  },
+  primaryBtnText: {
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(14),
+    color: '#FFFFFF',
+  },
+  insightGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: fx(10),
+  },
+  insightCard: {
+    width: '31%',
+    backgroundColor: '#F9FAFB',
+    borderRadius: fx(14),
+    paddingVertical: fx(14),
+    paddingHorizontal: fx(10),
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#EAECF0',
+  },
+  insightVal: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(18),
+    color: '#101828',
+  },
+  insightLabel: {
+    fontFamily: infliqFonts.medium,
+    fontSize: fx(12),
+    color: '#667085',
+    marginTop: fx(2),
   },
 });

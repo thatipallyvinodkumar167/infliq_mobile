@@ -14,10 +14,10 @@ import { ScrollView as GHScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookingToast } from '../../components/events/BookingToast';
 import { EventDiscoveryModal } from '../../components/events/EventDiscoveryModal';
-import { HeaderNotification } from '../../components/events/HeaderNotification';
 import { InteractiveGlobeMap } from '../../components/home/InteractiveGlobeMap';
 import { VerifiedPostModal, type VerifiedPinData } from '../../components/home/VerifiedPostModal';
 import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
+import { useAuth } from '../../hooks/useAuth';
 import { feedV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
@@ -155,6 +155,7 @@ const FIGMA_TOP = 40; // y of the header circles
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useTabBarHeight();
@@ -268,7 +269,7 @@ export default function HomeScreen() {
               setActiveVerifiedPin({
                 id: `pin-${i}`,
                 image: p.src,
-                author: 'John Doe',
+                author: (user as any)?.displayName || user?.name || user?.username || 'Verified Creator',
                 caption:
                   "Great Nicobar Island is one of the most beautiful places I have ever seen. I will do everything I can to protect it from those who seek to destroy India's incredible ecological wealth.",
                 hashtags: ['#Landscape', '#Nature', '#Colors', '#Infliq'],
@@ -438,12 +439,12 @@ export default function HomeScreen() {
         <Image source={H.chatBtn} style={styles.fill} />
       </TouchableOpacity>
 
-      <View style={abs(77, 42, 46, 46)}>
-        <HeaderNotification size={46} />
-      </View>
-
       <TouchableOpacity onLongPress={toggleTheme} activeOpacity={0.9} style={abs(174.67, 59, 81.38, 21)}>
-        <Image source={tab === 'hashtags' ? H.logoHashtags : H.logo} style={styles.fill} contentFit="contain" />
+        <Image
+          source={tab === 'hashtags' ? H.logoHashtags : H.logo}
+          style={[styles.fill, theme.isDark && { tintColor: '#FFFFFF' }]}
+          contentFit="contain"
+        />
       </TouchableOpacity>
 
       {tab === 'hashtags' ? (

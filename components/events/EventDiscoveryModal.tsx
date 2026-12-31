@@ -76,6 +76,7 @@ export function EventDiscoveryModal({ visible, initialEventId, onClose }: Props)
   }, [visible, initialEventId, events, entranceAnim]);
 
   const activeEvent = events[activeIndex] ?? events[0];
+  if (!activeEvent) return null;
   const isBooked = !!bookedIds[activeEvent.id];
 
   const handleCycleNext = () => {

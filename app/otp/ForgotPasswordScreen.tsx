@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Eye, EyeOff } from 'lucide-react-native';
 import { ApiError, authApi } from '../../services/api';
 import { validateIdentifier, validateOtp, validatePassword } from '../../services/validation';
 import {
@@ -23,11 +25,14 @@ export default function ForgotPasswordScreen() {
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [sending, setSending] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resetSuccess, setResetSuccess] = useState(false);
+  const [accountsList, setAccountsList] = useState<Array<{ id: string; username: string; name?: string }>>([]);
   const autoSent = useRef(false);
 
   const sendCode = async () => {
@@ -58,7 +63,7 @@ export default function ForgotPasswordScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleReset = async () => {
+  const handleReset = async (selectedUserId?: string) => {
     setErrorMsg(null);
     const otpCheck = validateOtp(code);
     if (!otpCheck.valid) {
@@ -81,16 +86,22 @@ export default function ForgotPasswordScreen() {
         code: code.trim(),
         newPassword,
         confirmPassword,
+        ...(selectedUserId ? { userId: selectedUserId } : {}),
       });
+      setAccountsList([]);
       setResetSuccess(true);
       setTimeout(() => router.replace('/login'), 1600);
     } catch (err) {
-      if (__DEV__ && process.env.EXPO_PUBLIC_ENABLE_MOCK_MODE === 'true' && !(err instanceof ApiError && err.status >= 400 && err.status < 500)) {
-        setResetSuccess(true);
-        setTimeout(() => router.replace('/login'), 1600);
-        return;
+      if (
+        err instanceof ApiError &&
+        err.code === 'ACCOUNT_SELECTION_REQUIRED' &&
+        Array.isArray((err.details as any)?.accounts)
+      ) {
+        setAccountsList((err.details as any).accounts);
+        setErrorMsg('Multiple accounts use this contact. Select the account to reset:');
+      } else {
+        setErrorMsg(err instanceof ApiError ? err.message : 'Password reset failed.');
       }
-      setErrorMsg(err instanceof ApiError ? err.message : 'Password reset failed.');
     } finally {
       setLoading(false);
     }
@@ -132,19 +143,62 @@ export default function ForgotPasswordScreen() {
         value={newPassword}
         onChangeText={setNewPassword}
         placeholder="Enter new password"
-        secureTextEntry
+        secureTextEntry={!showNewPassword}
+        right={
+          <TouchableOpacity
+            onPress={() => setShowNewPassword((v) => !v)}
+            hitSlop={8}
+            accessibilityLabel={showNewPassword ? 'Hide password' : 'Show password'}
+          >
+            {showNewPassword ? <Eye size={20} color="#667085" /> : <EyeOff size={20} color="#667085" />}
+          </TouchableOpacity>
+        }
       />
       <AuthInput
         icon={authIcons.key}
         value={confirmPassword}
         onChangeText={setConfirmPassword}
         placeholder="Confirm password"
-        secureTextEntry
-        onSubmitEditing={handleReset}
+        secureTextEntry={!showConfirmPassword}
+        onSubmitEditing={() => handleReset()}
+        right={
+          <TouchableOpacity
+            onPress={() => setShowConfirmPassword((v) => !v)}
+            hitSlop={8}
+            accessibilityLabel={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+          >
+            {showConfirmPassword ? <Eye size={20} color="#667085" /> : <EyeOff size={20} color="#667085" />}
+          </TouchableOpacity>
+        }
       />
       <AuthMessage text={errorMsg} kind="error" />
       <AuthMessage text={errorMsg ? null : info} kind="info" />
-      <AuthButton label="Reset" onPress={handleReset} loading={loading} />
+      {accountsList.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          {accountsList.map((acc) => (
+            <TouchableOpacity
+              key={acc.id}
+              onPress={() => handleReset(acc.id)}
+              style={{
+                paddingVertical: 12,
+                paddingHorizontal: 14,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: '#5F03FF',
+                backgroundColor: '#F5F0FF',
+              }}
+            >
+              <Text style={{ fontWeight: '700', color: '#101828', fontSize: 14 }}>
+                @{acc.username}
+              </Text>
+              {acc.name ? (
+                <Text style={{ color: '#667085', fontSize: 12 }}>{acc.name}</Text>
+              ) : null}
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+      <AuthButton label="Reset" onPress={() => handleReset()} loading={loading} />
     </AuthPage>
   );
 }

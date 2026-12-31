@@ -1,6 +1,7 @@
 import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { apiOrigin, getImageUrl } from './api';
+import { getValidAccessToken, refreshAccessToken } from './auth/sessionManager';
 import { uploadMultipart } from './mediaUpload';
 import { ensureGuestSession } from './guestSession';
 
@@ -44,12 +45,30 @@ export function mediaUrl(path: string | null | undefined): string | null {
   return getImageUrl(path);
 }
 
-async function authHeaders(): Promise<Record<string, string>> {
-  const token = (await SecureStore.getItemAsync('accessToken')) || (await SecureStore.getItemAsync('guestAccessToken'));
+async function authHeaders(overrideToken?: string): Promise<Record<string, string>> {
+  const token =
+    overrideToken ||
+    (await getValidAccessToken()) ||
+    (await SecureStore.getItemAsync('guestAccessToken'));
   return {
     Accept: 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
+}
+
+async function visionFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const baseHeaders = await authHeaders();
+  const mergedHeaders = { ...baseHeaders, ...(init.headers as Record<string, string> | undefined) };
+  let response = await fetch(url, { ...init, headers: mergedHeaders });
+  if (response.status === 401) {
+    const usedToken = mergedHeaders.Authorization?.replace(/^Bearer\s+/i, '');
+    const refreshed = await refreshAccessToken(usedToken);
+    if (refreshed) {
+      const retryHeaders = { ...(await authHeaders(refreshed)), ...(init.headers as Record<string, string> | undefined) };
+      response = await fetch(url, { ...init, headers: retryHeaders });
+    }
+  }
+  return response;
 }
 
 async function readJson(response: Response) {
@@ -64,7 +83,7 @@ export async function fetchVisionFeed(options: { q?: string; category?: string; 
   if (options.category && options.category !== 'All') params.set('category', options.category);
   params.set('offset', String(options.offset || 0));
   params.set('limit', String(options.limit || 12));
-  const response = await fetch(`${apiOrigin()}/api/vision/feed?${params}`, { headers: await authHeaders() });
+  const response = await visionFetch(`${apiOrigin()}/api/vision/feed?${params}`);
   const payload = await readJson(response);
   return {
     videos: (Array.isArray(payload.videos) ? payload.videos : []) as VisionVideo[],
@@ -74,15 +93,15 @@ export async function fetchVisionFeed(options: { q?: string; category?: string; 
 }
 
 export async function fetchVision(id: string): Promise<{ video: VisionVideo; comments: VisionComment[]; related: VisionVideo[] }> {
-  const response = await fetch(`${apiOrigin()}/api/vision/${id}`, { headers: await authHeaders() });
+  const response = await visionFetch(`${apiOrigin()}/api/vision/${id}`);
   return readJson(response);
 }
 
 async function postJson(path: string, body?: unknown) {
   await ensureGuestSession().catch(() => undefined);
-  const response = await fetch(`${apiOrigin()}/api${path}`, {
+  const response = await visionFetch(`${apiOrigin()}/api${path}`, {
     method: 'POST',
-    headers: { ...(await authHeaders()), 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
   return readJson(response);
@@ -107,10 +126,9 @@ export async function uploadVision(options: {
   onProgress?: (fraction: number) => void;
 }): Promise<VisionVideo> {
   await ensureGuestSession();
-  const headers = await authHeaders();
-  const created = await readJson(await fetch(`${apiOrigin()}/api/vision/uploads`, {
+  const created = await readJson(await visionFetch(`${apiOrigin()}/api/vision/uploads`, {
     method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       filename: options.name,
       mimeType: options.mimeType,
@@ -134,10 +152,9 @@ export async function uploadVision(options: {
   while (offset < options.size) {
     const end = Math.min(options.size, offset + CHUNK);
     const chunk = file.slice(offset, end);
-    const response = await fetch(`${apiOrigin()}/api/vision/uploads/${created.id}`, {
+    const response = await visionFetch(`${apiOrigin()}/api/vision/uploads/${created.id}`, {
       method: 'PUT',
       headers: {
-        ...(await authHeaders()),
         'Content-Type': 'application/octet-stream',
         'Content-Range': `bytes ${offset}-${end - 1}/${options.size}`,
       },
@@ -152,9 +169,8 @@ export async function uploadVision(options: {
     offset = Number(payload.received);
     options.onProgress?.(options.size ? offset / options.size : 0);
   }
-  const finished = await readJson(await fetch(`${apiOrigin()}/api/vision/uploads/${created.id}/complete`, {
+  const finished = await readJson(await visionFetch(`${apiOrigin()}/api/vision/uploads/${created.id}/complete`, {
     method: 'POST',
-    headers: await authHeaders(),
   }));
   return finished as VisionVideo;
 }

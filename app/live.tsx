@@ -15,8 +15,9 @@ import {
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '../hooks/useAuth';
 import { useSFURoom } from '../hooks/useSFURoom';
 import { fx, infliqFonts } from '../theme';
 
@@ -48,23 +49,7 @@ const HEARTS = [
 
 type Msg = { id: string; user: string; text: string };
 
-const INITIAL: Msg[] = [
-  ['Rahul_07', 'Anyone here from Hyderabad?'],
-  ['PriyaDesigns', 'Just finished my project finally 😅'],
-  ['TechGuru99', 'Bro the update is live now, check it!'],
-  ['Sneha_Art', 'Wow this looks amazing 🔥'],
-  ['ArjunK', 'Can someone share the link again?'],
-  ['Megha_23', 'Good evening everyone!'],
-  ['Vikram_OP', 'Facing login issue, is it only me?'],
-  ['FoodieRavi', 'Ordered biryani while watching this 😂'],
-  ['AnjaliWrites', 'This discussion is actually helpful 👍'],
-  ['Devil_XD', 'Lag ho raha hai thoda 🤔'],
-  ['KarthikUI', 'Waiting for the demo to start.'],
-  ['NishaSpark', 'First time joining this live!'],
-  ['SamTech', 'Audio clear aa raha hai?'],
-  ['Lavanya_89', 'Super excited for this announcement 😍'],
-  ['RohitGamer', 'Who else is watching from mobile?'],
-].map(([user, text], i) => ({ id: `m${i}`, user, text }));
+const INITIAL: Msg[] = [];
 
 /** One heart that floats up the right side of the stream, then loops. */
 function FloatingHeart({ index, burst }: { index: number; burst: number }) {
@@ -108,7 +93,12 @@ function FloatingHeart({ index, burst }: { index: number; burst: number }) {
 
 export default function GoLiveScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ title?: string }>();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const hostName = (user as any)?.displayName || user?.name || user?.username || 'Live Host';
+  const hostAvatar = (user as any)?.avatarUrl || user?.avatar || undefined;
+  const topicTitle = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : '';
   const {
     localStream,
     publishAudio,
@@ -126,7 +116,7 @@ export default function GoLiveScreen() {
   const send = () => {
     const text = draft.trim();
     if (!text) return;
-    setMessages((m) => [...m, { id: `u${Date.now()}`, user: 'You', text }]);
+    setMessages((m) => [...m, { id: `u${Date.now()}`, user: user?.username || hostName, text }]);
     setDraft('');
     requestAnimationFrame(() => chatRef.current?.scrollToEnd({ animated: true }));
   };
@@ -148,8 +138,29 @@ export default function GoLiveScreen() {
       />
 
       {/* Host */}
-      <Image source={A.avatar} style={{ position: 'absolute', left: fx(23), top: y(35), width: fx(43), height: fx(43) }} />
-      <Text style={[styles.host, { top: y(45) }]}>John Doe</Text>
+      {hostAvatar ? (
+        <Image source={{ uri: hostAvatar }} style={{ position: 'absolute', left: fx(23), top: y(35), width: fx(43), height: fx(43), borderRadius: fx(21.5) }} contentFit="cover" />
+      ) : (
+        <View style={{ position: 'absolute', left: fx(23), top: y(35), width: fx(43), height: fx(43), borderRadius: fx(21.5), backgroundColor: '#7D3CF8', alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(17), color: '#FFFFFF' }}>{hostName.charAt(0).toUpperCase()}</Text>
+        </View>
+      )}
+      <Text style={[styles.host, { top: y(45) }]}>{hostName}</Text>
+      <View
+        style={{
+          position: 'absolute',
+          left: fx(74),
+          top: y(66),
+          backgroundColor: 'rgba(95,3,255,0.85)',
+          paddingHorizontal: fx(8),
+          paddingVertical: fx(2),
+          borderRadius: fx(10),
+        }}
+      >
+        <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(10), color: '#FFFFFF' }}>
+          Live · Coming Soon
+        </Text>
+      </View>
 
       {/* Mute + close */}
       <Pressable onPress={togglePublishAudio} style={{ position: 'absolute', left: fx(272), top: y(10) }} accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
@@ -166,15 +177,17 @@ export default function GoLiveScreen() {
       </View>
 
       {/* Topic */}
-      <LinearGradient
-        colors={['#FC0069', '#FF5500']}
-        start={{ x: 0, y: 0.5 }}
-        end={{ x: 1.873, y: 0.5 }}
-        style={[styles.topic, { top: y(377) }]}
-      >
-        <Image source={A.star} style={{ position: 'absolute', left: fx(9), top: fx(8), width: fx(12), height: fx(12) }} />
-        <Text style={styles.topicText}>Design discussion</Text>
-      </LinearGradient>
+      {topicTitle ? (
+        <LinearGradient
+          colors={['#FC0069', '#FF5500']}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1.873, y: 0.5 }}
+          style={[styles.topic, { top: y(377) }]}
+        >
+          <Image source={A.star} style={{ position: 'absolute', left: fx(9), top: fx(8), width: fx(12), height: fx(12) }} />
+          <Text style={styles.topicText}>{topicTitle}</Text>
+        </LinearGradient>
+      ) : null}
 
       {/* Chat: x23 y411, 385 × 392 */}
       <ScrollView

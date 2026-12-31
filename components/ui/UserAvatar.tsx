@@ -40,6 +40,7 @@ export function UserAvatar({ uri, size, ringColor, ringWidth = 0 }: UserAvatarPr
           source={{ uri: uri!.trim() }}
           style={{ width: size - ringWidth * 2, height: size - ringWidth * 2, borderRadius: radius }}
           contentFit="cover"
+          contentPosition="top"
         />
       ) : (
         <User size={Math.round(size * 0.52)} color={iconColor} strokeWidth={1.8} />

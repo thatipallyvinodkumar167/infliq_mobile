@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -10,17 +11,24 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  TouchableWithoutFeedback,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { Eye, EyeOff } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthBackground } from '../components/ui/FigmaAuth';
+import { showInfliqToast } from '../components/ui/InfliqToast';
 import { useAuth } from '../hooks/useAuth';
+import { useAndroidKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { validateIdentifier, validatePassword } from '../services/validation';
+import { authV2Api } from '../services/infliqApi';
+import { apiClient, tokenStorage } from '../services/api';
 import { authFonts, useTheme } from '../theme';
 
-const bgPhoto = require('../assets/figma/login/bg-photo.png');
 const logoRing = require('../assets/figma/login/logo-ring.svg');
 const logoSparkle = require('../assets/figma/login/logo-sparkle.svg');
 const logoWordmark = require('../assets/figma/login/logo-wordmark.svg');
@@ -30,10 +38,27 @@ const iconKey = require('../assets/figma/login/icon-key.svg');
 export default function LoginScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const { login } = useAuth();
+  const { login, verify2fa } = useAuth();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const keyboardHeight = useAndroidKeyboardHeight();
+  const showHeadline = keyboardHeight === 0 && windowHeight >= 700;
+  const scrollRef = useRef<ScrollView>(null);
+  const passwordRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    if (keyboardHeight > 0) {
+      const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      return () => clearTimeout(t);
+    }
+  }, [keyboardHeight]);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState('');
+  const [selectionToken, setSelectionToken] = useState<string | null>(null);
+  const [accountsList, setAccountsList] = useState<Array<{ id: string; username: string; name?: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -51,13 +76,32 @@ export default function LoginScreen() {
     }
     setLoading(true);
     try {
-      const res = await login(identifier.trim(), password);
+      if (challengeToken) {
+        if (twoFaCode.trim().length < 6) {
+          setErrorMsg('Enter the 6-digit 2FA verification code.');
+          return;
+        }
+        const res = await verify2fa(challengeToken, twoFaCode.trim());
+        if (res.success) {
+          router.replace('/(tabs)/explore-screen' as never);
+        } else {
+          setErrorMsg(res.error || 'Invalid 2FA code.');
+        }
+        return;
+      }
+      const res: any = await login(identifier.trim(), password);
       if (res.success) {
         router.replace('/(tabs)/explore-screen' as never);
+      } else if (res.twoFactorRequired && res.challengeToken) {
+        setChallengeToken(res.challengeToken);
+        setTwoFaCode('');
+      } else if (res.selectionToken && Array.isArray(res.accounts)) {
+        setSelectionToken(res.selectionToken);
+        setAccountsList(res.accounts);
       } else {
         const msg = res.error || 'Unable to sign in. Please try again.';
         setErrorMsg(msg);
-        if (Platform.OS !== 'web') Alert.alert('Login failed', msg);
+        showInfliqToast({ title: 'Login Failed', message: msg, kind: 'error' });
       }
     } finally {
       setLoading(false);
@@ -68,41 +112,31 @@ export default function LoginScreen() {
     <View style={styles.root}>
       <StatusBar barStyle="light-content" />
 
-      {/* Background photo from Figma 4:19318 + linear-gradient(145.89deg, rgb(0,20,135) 6.3%, rgb(112,64,189) 112.6%) multiply overlay */}
-      <ExpoImage
-        source={bgPhoto}
-        style={styles.bgPhoto}
-        contentFit="cover"
-        contentPosition={{ left: '68%', top: '50%' }}
-      />
-      <LinearGradient
-        colors={
-          Platform.OS === 'web'
-            ? ['rgb(0, 20, 135)', 'rgb(112, 64, 189)']
-            : ['rgba(0, 20, 135, 0.80)', 'rgba(112, 64, 189, 0.82)']
-        }
-        locations={[0.063, 1]}
-        start={{ x: 0.22, y: 0.04 }}
-        end={{ x: 0.78, y: 0.96 }}
-        style={[
-          styles.bgOverlay,
-          Platform.OS === 'web' ? ({ mixBlendMode: 'multiply' } as object) : null,
-        ]}
-      />
+      <AuthBackground />
 
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <ScrollView
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(16, insets.bottom + 12) }]}
+          ref={scrollRef}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: keyboardHeight > 0 ? Math.max(insets.top + 16, 44) : showHeadline ? Math.max(insets.top + 48, 110) : Math.max(insets.top + 24, 56),
+              paddingBottom: Math.max(16, insets.bottom + 12) + keyboardHeight,
+            },
+          ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
-          {/* Top Brand + Headline Block (Figma top: 129px, left: 15px) */}
+          <View style={[styles.innerWrap, !showHeadline && { justifyContent: 'flex-start', gap: 18 }]}>
+          {/* Top Brand + Headline Block */}
           <View style={styles.heroSection}>
             {/* Figma INFLIQ Logo Assembly */}
-            <View style={styles.logoRow}>
+            <View style={[styles.logoRow, !showHeadline && { marginBottom: 4, justifyContent: 'center' }]}>
               <View style={styles.logoMarkBox}>
                 <ExpoImage
                   source={logoRing}
@@ -122,18 +156,21 @@ export default function LoginScreen() {
               />
             </View>
 
-            {/* Figma Headline: 44px, Medium + Bold on "connects instant,", drop shadow 0 4 4 rgba(0,0,0,0.25) */}
-            <Text style={styles.headline}>
-              <Text style={styles.headlineMedium}>{'Redefines how the world '}</Text>
-              <Text style={styles.headlineBold}>{'connects instant, '}</Text>
-              <Text style={styles.headlineMedium}>intelligent,   and infinitely      inspiring.</Text>
-            </Text>
+            {/* Show tagline only on large screens when the keyboard is closed */}
+            {showHeadline ? (
+              <Text style={styles.headline}>
+                <Text style={styles.headlineMedium}>{'Redefines how the world '}</Text>
+                <Text style={styles.headlineBold}>{'connects instant, '}</Text>
+                <Text style={styles.headlineMedium}>intelligent,   and infinitely      inspiring.</Text>
+              </Text>
+            ) : null}
           </View>
 
           {/* Bottom White Card: 398 x 348, radius 32, shadow 0 4 14 rgba(0,0,0,0.3) */}
           <View
             style={[
               styles.card,
+              { marginTop: !showHeadline ? 24 : 16 },
               theme.isDark && { backgroundColor: theme.colors.surfaceCard },
             ]}
           >
@@ -157,6 +194,11 @@ export default function LoginScreen() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="email-address"
+                  returnKeyType="next"
+                  onFocus={() => {
+                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
+                  }}
+                  onSubmitEditing={() => passwordRef.current?.focus()}
                   style={[
                     styles.input,
                     theme.isDark && { color: theme.colors.textPrimary },
@@ -176,19 +218,87 @@ export default function LoginScreen() {
               >
                 <ExpoImage source={iconKey} style={styles.keyIcon} contentFit="contain" />
                 <TextInput
+                  ref={passwordRef}
                   value={password}
                   onChangeText={setPassword}
                   placeholder="Password"
                   placeholderTextColor="#667085"
-                  secureTextEntry
+                  secureTextEntry={!showPassword}
                   autoCapitalize="none"
+                  returnKeyType="done"
+                  onFocus={() => {
+                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
+                  }}
                   style={[
                     styles.input,
                     theme.isDark && { color: theme.colors.textPrimary },
                   ]}
                   onSubmitEditing={handleLogin}
                 />
+                <TouchableOpacity
+                  onPress={() => setShowPassword((v) => !v)}
+                  hitSlop={8}
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <Eye size={20} color="#667085" /> : <EyeOff size={20} color="#667085" />}
+                </TouchableOpacity>
               </View>
+
+              {selectionToken && accountsList.length > 0 ? (
+              <View style={{ gap: 8, marginBottom: 12 }}>
+                <Text style={[styles.label, { color: theme.colors.textPrimary }]}>Select an account</Text>
+                {accountsList.map((acc) => (
+                  <TouchableOpacity
+                    key={acc.id}
+                    style={[styles.inputBox, { paddingHorizontal: 14, justifyContent: 'space-between', flexDirection: 'row', alignItems: 'center' }]}
+                    onPress={async () => {
+                      setLoading(true);
+                      try {
+                        const sel: any = await authV2Api.selectAccount({ selectionToken, userId: acc.id });
+                        if (sel?.accessToken) {
+                          await tokenStorage.saveTokens(sel.accessToken, sel.refreshToken || '', sel.sessionId);
+                          router.replace('/(tabs)/explore-screen' as never);
+                        }
+                      } catch (e: any) {
+                        setErrorMsg(e?.message || 'Unable to select account.');
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                  >
+                    <Text style={{ fontWeight: '600', color: '#111827' }}>@{acc.username}</Text>
+                    <Text style={{ color: '#7D3CF8', fontWeight: '600' }}>Continue</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+
+            {challengeToken ? (
+                <View
+                  style={[
+                    styles.inputWrap,
+                    theme.isDark && {
+                      backgroundColor: theme.colors.surfaceSubtle,
+                      borderColor: theme.colors.borderDefault,
+                    },
+                  ]}
+                >
+                  <ExpoImage source={iconKey} style={styles.keyIcon} contentFit="contain" />
+                  <TextInput
+                    value={twoFaCode}
+                    onChangeText={setTwoFaCode}
+                    placeholder="Enter 6-digit 2FA code"
+                    placeholderTextColor="#667085"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    style={[
+                      styles.input,
+                      theme.isDark && { color: theme.colors.textPrimary },
+                    ]}
+                    onSubmitEditing={handleLogin}
+                  />
+                </View>
+              ) : null}
 
               {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
@@ -202,7 +312,7 @@ export default function LoginScreen() {
                 {loading ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.loginBtnText}>Login</Text>
+                  <Text style={styles.loginBtnText}>{challengeToken ? 'Verify 2FA' : 'Login'}</Text>
                 )}
               </TouchableOpacity>
 
@@ -238,6 +348,7 @@ export default function LoginScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -272,6 +383,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 129,
     paddingBottom: 16,
+  },
+  innerWrap: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
   },
   heroSection: {
     width: '100%',
@@ -396,6 +511,8 @@ const styles = StyleSheet.create({
     fontFamily: authFonts.medium,
     fontSize: 16,
     color: '#FFFFFF',
+    paddingHorizontal: 8,
+    textAlign: 'center',
   },
   forgotBtn: {
     alignSelf: 'flex-end',
@@ -405,11 +522,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     color: '#667085',
+    paddingHorizontal: 4,
   },
   createAccountBtn: {
     alignSelf: 'center',
     marginTop: 16,
     paddingVertical: 4,
+    paddingHorizontal: 8,
   },
   createAccountText: {
     fontFamily: authFonts.regular,
@@ -417,5 +536,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     color: '#000000',
     textDecorationLine: 'underline',
+    paddingHorizontal: 4,
+    textAlign: 'center',
   },
 });

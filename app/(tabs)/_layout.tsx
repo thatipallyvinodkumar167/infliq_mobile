@@ -8,6 +8,7 @@ export default function TabsLayout() {
   return (
     <Tabs
       initialRouteName="explore-screen"
+      backBehavior="initialRoute"
       tabBar={(props) => <InfliqTabBar {...props} />}
       screenOptions={{ headerShown: false }}
     >

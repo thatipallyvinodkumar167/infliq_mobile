@@ -1,7 +1,8 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
-import { useVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
+import { createVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
+import { claimPlayback, isAppInForeground, releasePlayback } from '../../services/media/playbackManager';
 
 export const ResizeMode = {
   COVER: 'cover',
@@ -17,6 +18,7 @@ type PlaybackStatus = {
   isLoaded: boolean;
   isPlaying?: boolean;
   isBuffering?: boolean;
+  didJustFinish?: boolean;
   error?: string | null;
 };
 
@@ -37,6 +39,7 @@ type Props = {
 export type VideoHandle = {
   pauseAsync: () => Promise<void>;
   playAsync: () => Promise<void>;
+  replayAsync: () => Promise<void>;
   reloadAsync: () => Promise<void>;
 };
 
@@ -66,10 +69,10 @@ function label(key: string | number | null): string {
   return key.split('/').pop()?.slice(0, 18) || key;
 }
 
-function useDiagnostics(player: VideoPlayer, key: string | number | null, shouldPlay: boolean) {
+function useDiagnostics(player: VideoPlayer | null, key: string | number | null, shouldPlay: boolean) {
   const created = useRef(0);
   useEffect(() => {
-    if (!__DEV__) return;
+    if (!__DEV__ || !player) return;
     created.current = Date.now();
     playerSerial += 1;
     const id = playerSerial;
@@ -131,7 +134,12 @@ function useDiagnostics(player: VideoPlayer, key: string | number | null, should
   }, [player, key]);
 
   useEffect(() => {
-    if (__DEV__) player.timeUpdateEventInterval = shouldPlay ? 1 : 0;
+    if (!__DEV__ || !player) return;
+    try {
+      player.timeUpdateEventInterval = shouldPlay ? 1 : 0;
+    } catch {
+      // ignore if already released
+    }
   }, [player, shouldPlay]);
 }
 
@@ -153,12 +161,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     return typeof key === 'number' ? key : { uri: key };
   }, [key]);
 
-  const player = useVideoPlayer(parsed, (instance) => {
-    instance.loop = isLooping;
-    instance.muted = isMuted;
-  });
-  useDiagnostics(player, key, shouldPlay);
-
+  const [player, setPlayer] = useState<VideoPlayer | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [hasFrame, setHasFrame] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -166,15 +169,70 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   const shouldPlayRef = useRef(shouldPlay);
   const statusRef = useRef(onPlaybackStatusUpdate);
   const sizeRef = useRef(onVideoSize);
+  const mountedRef = useRef(true);
+  const isLoopingRef = useRef(isLooping);
+  const isMutedRef = useRef(isMuted);
+  const playerIdRef = useRef(`expo-video-${++playerSerial}`);
   shouldPlayRef.current = shouldPlay;
   statusRef.current = onPlaybackStatusUpdate;
   sizeRef.current = onVideoSize;
+  isLoopingRef.current = isLooping;
+  isMutedRef.current = isMuted;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Own the VideoPlayer lifecycle explicitly and defer native release() until after Fabric detaches TextureVideoView
+  useEffect(() => {
+    if (!parsed) {
+      setPlayer(null);
+      return;
+    }
+    const instance = createVideoPlayer(parsed);
+    try {
+      instance.loop = isLoopingRef.current;
+      instance.muted = isMutedRef.current;
+    } catch {
+      // ignore
+    }
+    setPlayer(instance);
+    const id = playerIdRef.current;
+    return () => {
+      releasePlayback(id);
+      try {
+        instance.muted = true;
+        instance.pause();
+      } catch {
+        // ignore
+      }
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          try {
+            instance.release();
+          } catch {
+            // ignore if already released
+          }
+        });
+      });
+    };
+  }, [parsed]);
+
+  useDiagnostics(player, key, shouldPlay);
+
+  useEffect(() => {
+    if (!player) return;
     const report = (size?: { width: number; height: number } | null) => {
       if (size && size.width > 0 && size.height > 0) sizeRef.current?.(size);
     };
-    report(player.videoTrack?.size);
+    try {
+      report(player.videoTrack?.size);
+    } catch {
+      // ignore
+    }
     const loadSub = player.addListener('sourceLoad', ({ availableVideoTracks }) => report(availableVideoTracks?.[0]?.size));
     const trackSub = player.addListener('videoTrackChange', ({ videoTrack }) => report(videoTrack?.size));
     return () => {
@@ -184,35 +242,107 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   }, [player]);
 
   const reload = async () => {
-    if (!parsed) return;
+    if (!parsed || !player) return;
     setErrorMessage(null);
     setPhase('loading');
     setAttempt((value) => value + 1);
     await player.replaceAsync(parsed);
-    if (shouldPlayRef.current) player.play();
+    if (mountedRef.current && shouldPlayRef.current && isAppInForeground()) {
+      claimPlayback(playerIdRef.current, () => {
+        try {
+          player.pause();
+        } catch {
+          // ignore
+        }
+      });
+      player.play();
+    }
   };
 
   useImperativeHandle(ref, () => ({
-    pauseAsync: async () => player.pause(),
-    playAsync: async () => player.play(),
+    pauseAsync: async () => {
+      releasePlayback(playerIdRef.current);
+      try {
+        player?.pause();
+      } catch {
+        // ignore
+      }
+    },
+    playAsync: async () => {
+      if (!isAppInForeground() || !player) return;
+      claimPlayback(playerIdRef.current, () => {
+        try {
+          player.pause();
+        } catch {
+          // ignore
+        }
+      });
+      try {
+        player.play();
+      } catch {
+        // ignore
+      }
+    },
+    replayAsync: async () => {
+      if (!isAppInForeground() || !player) return;
+      try {
+        player.currentTime = 0;
+        claimPlayback(playerIdRef.current, () => {
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+        });
+        player.play();
+      } catch {
+        // ignore
+      }
+    },
     reloadAsync: reload,
   }), [player, parsed]);
 
   useEffect(() => {
-    player.loop = isLooping;
+    if (!player) return;
+    try {
+      player.loop = isLooping;
+    } catch {
+      // ignore if native player already released
+    }
   }, [player, isLooping]);
 
   useEffect(() => {
-    player.muted = isMuted;
+    if (!player) return;
+    try {
+      player.muted = isMuted;
+    } catch {
+      // ignore if native player already released
+    }
   }, [player, isMuted]);
 
   useEffect(() => {
-    if (phase === 'error') return;
-    if (shouldPlay) player.play();
-    else player.pause();
+    if (!player || phase === 'error') return;
+    try {
+      if (shouldPlay && isAppInForeground()) {
+        claimPlayback(playerIdRef.current, () => {
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+        });
+        player.play();
+      } else {
+        releasePlayback(playerIdRef.current);
+        player.pause();
+      }
+    } catch {
+      // ignore if native player already released
+    }
   }, [player, shouldPlay, phase === 'error']);
 
   useEffect(() => {
+    if (!player) return;
     let current: Phase = player.status === 'readyToPlay' ? 'ready' : player.status === 'error' ? 'error' : 'loading';
     let seenFrame = current === 'ready';
     setPhase(current);
@@ -241,25 +371,46 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     const statusSub = player.addListener('statusChange', ({ status, error }) => {
       if (status === 'readyToPlay') move('ready');
       else if (status === 'loading') move(seenFrame ? 'buffering' : 'loading');
-      else if (status === 'error') move('error', error?.message || 'This video could not be played.');
+      else if (status === 'error') {
+        const rawMsg = error?.message || '';
+        const friendly = /None of the available extractors|Source error/i.test(rawMsg)
+          ? 'This video file could not be played. Try re-uploading it.'
+          : rawMsg || 'This video could not be played.';
+        move('error', friendly);
+      }
     });
     const playingSub = player.addListener('playingChange', ({ isPlaying }) => {
       if (isPlaying && current !== 'error') move('ready');
       else publish();
     });
+    const endSub = player.addListener('playToEnd', () => {
+      releasePlayback(playerIdRef.current);
+      statusRef.current?.({
+        isLoaded: current === 'ready' || current === 'buffering',
+        isPlaying: false,
+        isBuffering: false,
+        didJustFinish: true,
+        error: null,
+      });
+    });
     return () => {
       statusSub.remove();
       playingSub.remove();
+      endSub.remove();
     };
   }, [player, attempt]);
 
   const waiting = phase === 'loading' || phase === 'buffering';
   useEffect(() => {
-    if (!waiting || !shouldPlay) return;
+    if (!waiting || !shouldPlay || !player) return;
     const timer = setTimeout(() => {
-      if (player.status === 'readyToPlay' || player.playing) return;
-      if (__DEV__) console.warn('[video] gave up waiting', { name: label(key), phase, at: player.currentTime, buffered: player.bufferedPosition });
-      player.pause();
+      try {
+        if (player.status === 'readyToPlay' || player.playing) return;
+        if (__DEV__) console.warn('[video] gave up waiting', { name: label(key), phase, at: player.currentTime, buffered: player.bufferedPosition });
+        player.pause();
+      } catch {
+        // ignore if already released
+      }
       setPhase('error');
       setErrorMessage(STALL_MESSAGE);
       statusRef.current?.({ isLoaded: false, isPlaying: false, isBuffering: false, error: STALL_MESSAGE });
@@ -271,13 +422,16 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
 
   return (
     <View style={style}>
-      <VideoView
-        player={player}
-        style={StyleSheet.absoluteFill}
-        contentFit={resizeMode}
-        nativeControls={useNativeControls}
-        surfaceType="textureView"
-      />
+      {player ? (
+        <VideoView
+          key={String(key ?? 'none')}
+          player={player}
+          style={StyleSheet.absoluteFill}
+          contentFit={resizeMode}
+          nativeControls={useNativeControls}
+          surfaceType="textureView"
+        />
+      ) : null}
       {poster && !hasFrame ? (
         <Image source={{ uri: poster }} style={StyleSheet.absoluteFill} contentFit={resizeMode} pointerEvents="none" />
       ) : null}

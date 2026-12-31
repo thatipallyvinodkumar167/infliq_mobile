@@ -10,14 +10,7 @@ export interface IncomingSocketMessage {
   timestamp: string;
 }
 
-const MOCK_REPLIES = [
-  'Sounds great! Let me know when you are ready.',
-  'Love that idea — sending over the details now.',
-  'Haha yes! Same here 🙌',
-  'Got it, I will check it out in a bit!',
-];
-
-export function useChatSocket(chatId: string, peerName: string) {
+export function useChatSocket(chatId: string, _peerName: string) {
   const socketRef = useRef(SocketService.getInstance());
   const [connectionState, setConnectionState] = useState<ConnectionState>(
     socketRef.current.getConnectionState(),
@@ -25,8 +18,6 @@ export function useChatSocket(chatId: string, peerName: string) {
   const [peerTyping, setPeerTyping] = useState(false);
   const [lastIncoming, setLastIncoming] = useState<IncomingSocketMessage | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mockReplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mockStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const socket = socketRef.current;
@@ -90,8 +81,6 @@ export function useChatSocket(chatId: string, peerName: string) {
       unsubTypingStop();
       if (chatId) socket.leaveChat(chatId);
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
-      if (mockReplyTimerRef.current) clearTimeout(mockReplyTimerRef.current);
-      if (mockStopTimerRef.current) clearTimeout(mockStopTimerRef.current);
     };
   }, [chatId]);
 
@@ -117,30 +106,9 @@ export function useChatSocket(chatId: string, peerName: string) {
       const socket = socketRef.current;
       if (socket.getConnectionState() === ConnectionState.CONNECTED) {
         socket.sendMessage(chatId, text);
-        return;
       }
-
-      // Mock-mode socket simulation when backend socket server is offline
-      if (mockStopTimerRef.current) clearTimeout(mockStopTimerRef.current);
-      if (mockReplyTimerRef.current) clearTimeout(mockReplyTimerRef.current);
-
-      mockStopTimerRef.current = setTimeout(() => {
-        socket.emit(SocketEvent.USER_TYPING, { chatId, userId: peerName });
-      }, 350);
-
-      mockReplyTimerRef.current = setTimeout(() => {
-        socket.emit(SocketEvent.USER_STOPPED_TYPING, { chatId, userId: peerName });
-        const replyText = MOCK_REPLIES[Math.floor(Math.random() * MOCK_REPLIES.length)];
-        socket.emit(SocketEvent.NEW_MESSAGE, {
-          id: `sock-${Date.now()}`,
-          chatId,
-          senderId: peerName,
-          text: replyText,
-          timestamp: new Date().toISOString(),
-        });
-      }, 1250);
     },
-    [chatId, peerName],
+    [chatId],
   );
 
   const isLiveSocket = connectionState === ConnectionState.CONNECTED;

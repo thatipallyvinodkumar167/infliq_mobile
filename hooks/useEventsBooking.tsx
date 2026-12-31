@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { GLOBAL_PULSE_EVENTS, type EventItem } from '../data/events';
-import { GEO_CITIES } from '../data/geoHierarchy';
+import type { EventItem } from '../data/events';
+import { eventsV2Api } from '../services/infliqApi';
 
 const STORAGE_KEY = 'infliq_event_bookings_v1';
 
@@ -31,9 +31,20 @@ interface EventsBookingContextValue {
 const EventsBookingContext = createContext<EventsBookingContextValue | null>(null);
 
 export function EventsBookingProvider({ children }: { children: React.ReactNode }) {
+  const [liveEvents, setLiveEvents] = useState<EventItem[]>([]);
   const [bookedIds, setBookedIds] = useState<Record<string, boolean>>({});
   const [notifications, setNotifications] = useState<BookingNotification[]>([]);
   const [latestToast, setLatestToast] = useState<BookingNotification | null>(null);
+
+  useEffect(() => {
+    eventsV2Api
+      .list()
+      .then((res: any) => {
+        const list = Array.isArray(res?.events) ? res.events : Array.isArray(res) ? res : [];
+        if (list.length > 0) setLiveEvents(list);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY)
@@ -58,23 +69,21 @@ export function EventsBookingProvider({ children }: { children: React.ReactNode 
 
   const events = useMemo(
     () =>
-      GLOBAL_PULSE_EVENTS.map((ev) => ({
+      liveEvents.map((ev) => ({
         ...ev,
-        availableTickets: bookedIds[ev.id] ? Math.max(0, ev.availableTickets - 1) : ev.availableTickets,
+        availableTickets: bookedIds[ev.id] ? Math.max(0, (ev.availableTickets ?? 0) - 1) : ev.availableTickets,
       })),
-    [bookedIds],
+    [liveEvents, bookedIds],
   );
 
   const bookEvent = useCallback(
     (eventId: string): BookingNotification | null => {
       if (bookedIds[eventId]) return null;
-      const globalMatch = GLOBAL_PULSE_EVENTS.find((e) => e.id === eventId);
-      const cityMatch = GEO_CITIES.flatMap((c) => c.events).find(
-        (e) => e.eventId === eventId || e.id === eventId,
-      );
-      const title = globalMatch?.title ?? cityMatch?.title;
-      const dateLabel = globalMatch?.dateLabel ?? cityMatch?.date;
+      const match = liveEvents.find((e) => e.id === eventId);
+      const title = match?.title;
+      const dateLabel = match?.dateLabel;
       if (!title || !dateLabel) return null;
+      eventsV2Api.book(eventId).catch(() => {});
 
       const now = new Date();
       const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -97,7 +106,7 @@ export function EventsBookingProvider({ children }: { children: React.ReactNode 
       persist(nextBooked, nextNotifs);
       return notif;
     },
-    [bookedIds, notifications, persist],
+    [liveEvents, bookedIds, notifications, persist],
   );
 
   const markAsRead = useCallback(

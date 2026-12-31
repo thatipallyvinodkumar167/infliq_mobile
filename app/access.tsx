@@ -4,7 +4,9 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { authApi } from '../services/api';
+import { UserAvatar } from '../components/ui/UserAvatar';
+import { useAuth } from '../hooks/useAuth';
+import { usersV2Api } from '../services/infliqApi';
 import { requestCreateAccess } from '../services/createPermissions';
 import { fx, infliqFonts } from '../theme';
 
@@ -13,7 +15,6 @@ import { fx, infliqFonts } from '../theme';
 
 const A = {
   bg: require('../assets/figma/access/bg.jpg'),
-  avatar: require('../assets/figma/access/avatar.png'),
   close: require('../assets/figma/access/close.svg'),
   image: require('../assets/figma/access/image-icon.svg'),
 };
@@ -21,21 +22,31 @@ const A = {
 export default function AccessScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [firstName, setFirstName] = useState('John');
+  const { user } = useAuth();
+  const initialName = user?.name || user?.username || '';
+  const [firstName, setFirstName] = useState(initialName ? initialName.split(' ')[0] : 'there');
+  const [avatarUri, setAvatarUri] = useState<string | null>(user?.avatar ?? null);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const shift = Math.max(insets.top, fx(30)) - fx(30);
 
   useEffect(() => {
-    authApi
+    if (user?.name || user?.username) {
+      setFirstName(String(user.name || user.username).split(' ')[0]);
+    }
+    if (user?.avatar) {
+      setAvatarUri(user.avatar);
+    }
+    usersV2Api
       .getMe()
       .then((me: any) => {
         const u = me?.user ?? me;
         const name: string | undefined = u?.name || u?.displayName || u?.username;
         if (name) setFirstName(name.split(' ')[0]);
+        if (u?.avatar) setAvatarUri(String(u.avatar));
       })
       .catch(() => {});
-  }, []);
+  }, [user?.name, user?.username, user?.avatar]);
 
   const grant = async () => {
     if (blocked) {
@@ -62,7 +73,9 @@ export default function AccessScreen() {
         <Image source={A.close} style={{ position: 'absolute', left: fx(-18), top: fx(-18), width: fx(84), height: fx(84) }} />
       </Pressable>
 
-      <Image source={A.avatar} style={{ position: 'absolute', left: fx(186), top: shift + fx(357), width: fx(61), height: fx(61), borderRadius: fx(30.5) }} />
+      <View style={{ position: 'absolute', left: fx(186), top: shift + fx(357), width: fx(61), height: fx(61), borderRadius: fx(30.5), overflow: 'hidden' }}>
+        <UserAvatar uri={avatarUri} size={fx(61)} />
+      </View>
       <Text style={[styles.copy, { top: shift + fx(434) }]}>
         {`Hey ${firstName}!\nAllow me access your\nGallery, camera & Microphone?`}
       </Text>

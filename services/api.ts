@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import { getValidAccessToken, refreshAccessToken, tokenStorage } from './auth/sessionManager';
 import type { LoginResponse, RegisterResponse } from '../types';
 import { messagePreview, messagingAPI, newClientMessageId, realtime, type RealtimeMessage } from './realtimeClient';
 
@@ -28,13 +29,7 @@ if (!CONFIGURED_API_URL && !__DEV__) {
 const BASE_URL = CONFIGURED_API_URL || (__DEV__ ? `http://${devServerHost()}:3000/api` : '');
 const SERVER_BASE_URL = BASE_URL.replace(/\/api\/?$/, '');
 
-// Mock mode for development without backend - Disabled by default (enable if backend is down)
-const ENABLE_MOCK_MODE = process.env.EXPO_PUBLIC_ENABLE_MOCK_MODE === 'true' || false;
-
-// Mock responses (including mock logins) are only allowed in development builds with mock mode
-// explicitly enabled. Everywhere else the real error reaches the caller.
-const MOCK_FALLBACK_ALLOWED = __DEV__ && ENABLE_MOCK_MODE;
-const mockFallbackAllowed = (): boolean => MOCK_FALLBACK_ALLOWED;
+// Strict live API mode: no mock/fake fallbacks.
 
 // Helper function to check if error is network-related
 const isNetworkError = (error: any): boolean => {
@@ -50,17 +45,6 @@ export function apiOrigin(): string {
   return SERVER_BASE_URL;
 }
 
-// Mock data storage
-const mockStorage = {
-  users: new Map(),
-  posts: new Map(),
-  chats: new Map(),
-  messages: new Map(),
-  notifications: [],
-  ghostNotes: [],
-  currentUser: null as any,
-};
-
 // API client class
 class APIClient {
   private baseURL: string;
@@ -71,9 +55,7 @@ class APIClient {
 
   private async getAuthHeaders(): Promise<Record<string, string>> {
     const token =
-      (await SecureStore.getItemAsync('accessToken')) ||
-      (await SecureStore.getItemAsync('infliq_access_token')) ||
-      (await AsyncStorage.getItem('auth_token')) ||
+      (await getValidAccessToken()) ||
       (await SecureStore.getItemAsync('guestAccessToken'));
     const deviceId = await SecureStore.getItemAsync('deviceId');
     
@@ -107,30 +89,34 @@ class APIClient {
       if (!response.ok) {
         // Handle token refresh for 401 errors. A 401 from /auth/* (e.g. wrong password) is final.
         if (response.status === 401 && !endpoint.startsWith('/auth/')) {
-          await this.handleTokenRefresh();
-          // Retry the request with new token
-          const newHeaders = await this.getAuthHeaders();
-          const retryConfig: RequestInit = {
-            ...options,
-            headers: {
-              ...newHeaders,
-              ...options.headers,
-            },
-          };
-          const retryResponse = await fetch(url, retryConfig);
-          if (!retryResponse.ok) {
-            const errorData = await retryResponse.json().catch(() => ({}));
-            const detail = Array.isArray(errorData.details)
-              ? errorData.details.map((d: any) => d?.message || JSON.stringify(d)).join(', ')
-              : errorData.details && typeof errorData.details === 'object'
-                ? JSON.stringify(errorData.details)
-                : '';
-            throw new Error(
-              (errorData.message || errorData.error || `HTTP ${retryResponse.status}: ${retryResponse.statusText}`) +
-                (detail ? ` (${detail})` : ''),
-            );
+          const usedToken = headers.Authorization?.replace(/^Bearer\s+/i, '');
+          const refreshed = await refreshAccessToken(usedToken);
+          if (refreshed) {
+            // Retry the request with new token
+            const newHeaders = await this.getAuthHeaders();
+            const retryConfig: RequestInit = {
+              ...options,
+              headers: {
+                ...newHeaders,
+                ...options.headers,
+              },
+            };
+            const retryResponse = await fetch(url, retryConfig);
+            if (!retryResponse.ok) {
+              const errorData = await retryResponse.json().catch(() => ({}));
+              const detail = Array.isArray(errorData.details)
+                ? errorData.details.map((d: any) => d?.message || JSON.stringify(d)).join(', ')
+                : errorData.details && typeof errorData.details === 'object'
+                  ? JSON.stringify(errorData.details)
+                  : '';
+              throw new Error(
+                (errorData.message || errorData.error || `HTTP ${retryResponse.status}: ${retryResponse.statusText}`) +
+                  (detail ? ` (${detail})` : ''),
+              );
+            }
+            return retryResponse.json();
           }
-          return retryResponse.json();
+          throw new Error('HTTP 401: Session expired. Please log in again.');
         }
 
         const errorData = await response.json().catch(() => ({}));
@@ -151,8 +137,19 @@ class APIClient {
         console.warn('API unreachable:', url, error instanceof Error ? error.message : error);
         throw error;
       }
-      
-      console.error('API Request Error:', error instanceof Error ? error.message : error, url);
+
+      const msg = error instanceof Error ? error.message : String(error ?? '');
+      if (
+        /^HTTP (?:4\d\d|502|503|504)\b|Token refresh failed|No refresh token available|Invalid credentials|Invalid OTP|already exists|not found|Post has expired|Only the author can view/i.test(
+          msg,
+        ) ||
+        /\/auth\/(?:login|register|otp|forgot-password|reset-password)/.test(url)
+      ) {
+        console.warn('API Notice:', msg, url);
+        throw error;
+      }
+
+      console.error('API Request Error:', msg, url);
       
       // Re-throw the error with original message if it's already an Error
       if (error instanceof Error) {
@@ -164,65 +161,7 @@ class APIClient {
     }
   }
 
-  private refreshInFlight: Promise<void> | null = null;
-
-  // Concurrent 401s share one refresh so a rotated refresh token is never replayed.
-  private handleTokenRefresh(): Promise<void> {
-    if (!this.refreshInFlight) {
-      this.refreshInFlight = this.refreshTokens().finally(() => {
-        this.refreshInFlight = null;
-      });
-    }
-    return this.refreshInFlight;
-  }
-
-  private async refreshTokens(): Promise<void> {
-    try {
-      const refreshToken =
-        (await SecureStore.getItemAsync('refreshToken')) ||
-        (await SecureStore.getItemAsync('infliq_refresh_token'));
-      const deviceId = await SecureStore.getItemAsync('deviceId');
-      
-      if (!refreshToken) {
-        throw new Error('No refresh token available');
-      }
-
-      const response = await fetch(`${this.baseURL}/auth/refresh`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          refreshToken,
-          ...(deviceId && { deviceId }),
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Token refresh failed');
-      }
-
-      const data = await response.json();
-      const accessToken: string | undefined = data.accessToken ?? data.token;
-      if (!accessToken) {
-        throw new Error('Token refresh returned no access token');
-      }
-      
-      // Store new tokens securely; the refresh token is only replaced when the server rotates it.
-      await SecureStore.setItemAsync('accessToken', accessToken);
-      if (data.refreshToken) {
-        await SecureStore.setItemAsync('refreshToken', data.refreshToken);
-      }
-      
-      console.log('✅ Tokens refreshed successfully');
-    } catch (error) {
-      console.error('❌ Token refresh failed:', error);
-      // Clear tokens and redirect to login
-      await SecureStore.deleteItemAsync('accessToken');
-      await SecureStore.deleteItemAsync('refreshToken');
-      throw error;
-    }
-  }
+  // Token refresh is handled centrally by services/auth/sessionManager.ts.
 
   // GET request
   async get<T>(endpoint: string): Promise<T> {
@@ -257,17 +196,35 @@ class APIClient {
   // File parts must expose bytes(), which appendUploadPart provides.
   async postFormData<T>(endpoint: string, formData: FormData): Promise<T> {
     const url = `${this.baseURL}${endpoint}`;
-    const token = (await SecureStore.getItemAsync('accessToken')) || (await SecureStore.getItemAsync('guestAccessToken'));
-    const deviceId = await SecureStore.getItemAsync('deviceId');
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` }),
-      ...(deviceId && { 'X-Device-ID': deviceId }),
+    const buildUploadHeaders = async (overrideToken?: string): Promise<Record<string, string>> => {
+      const token =
+        overrideToken ||
+        (await getValidAccessToken()) ||
+        (await SecureStore.getItemAsync('guestAccessToken'));
+      const deviceId = await SecureStore.getItemAsync('deviceId');
+      return {
+        Accept: 'application/json',
+        ...(token && { Authorization: `Bearer ${token}` }),
+        ...(deviceId && { 'X-Device-ID': deviceId }),
+      };
     };
+
+    const headers = await buildUploadHeaders();
     console.log('Upload request', { method: 'POST', baseURL: this.baseURL, endpoint });
 
     try {
-      const response = await fetch(url, { method: 'POST', headers, body: formData });
+      let response = await fetch(url, { method: 'POST', headers, body: formData });
+      if (response.status === 401) {
+        const usedToken = headers.Authorization?.replace(/^Bearer\s+/i, '');
+        const refreshed = await refreshAccessToken(usedToken);
+        if (refreshed) {
+          response = await fetch(url, {
+            method: 'POST',
+            headers: await buildUploadHeaders(refreshed),
+            body: formData,
+          });
+        }
+      }
       const text = await response.text();
       let payload: any = {};
       try {
@@ -295,8 +252,11 @@ class APIClient {
   }
 
   // DELETE request
-  async delete<T>(endpoint: string): Promise<T> {
-    return this.request<T>(endpoint, { method: 'DELETE' });
+  async delete<T>(endpoint: string, data?: any): Promise<T> {
+    return this.request<T>(endpoint, {
+      method: 'DELETE',
+      ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
+    });
   }
 }
 
@@ -316,10 +276,12 @@ export const authAPI = {
       throw new Error('Invalid authentication response from server.');
     }
 
-    await SecureStore.setItemAsync('accessToken', response.accessToken);
-    if (response.refreshToken) {
-      await SecureStore.setItemAsync('refreshToken', response.refreshToken);
-    }
+    await tokenStorage.saveTokens(
+      response.accessToken,
+      response.refreshToken || '',
+      (response as any).sessionId,
+      { silent: true },
+    );
     if (deviceId) {
       await SecureStore.setItemAsync('deviceId', deviceId);
     }
@@ -346,10 +308,12 @@ export const authAPI = {
       throw new Error('Invalid registration response from server.');
     }
 
-    await SecureStore.setItemAsync('accessToken', response.accessToken);
-    if (response.refreshToken) {
-      await SecureStore.setItemAsync('refreshToken', response.refreshToken);
-    }
+    await tokenStorage.saveTokens(
+      response.accessToken,
+      response.refreshToken || '',
+      (response as any).sessionId,
+      { silent: true },
+    );
     if (userData.deviceId) {
       await SecureStore.setItemAsync('deviceId', userData.deviceId);
     }
@@ -380,10 +344,12 @@ export const authAPI = {
     
     // Store tokens securely
     if (response.accessToken) {
-      await SecureStore.setItemAsync('accessToken', response.accessToken);
-    }
-    if (response.refreshToken) {
-      await SecureStore.setItemAsync('refreshToken', response.refreshToken);
+      await tokenStorage.saveTokens(
+        response.accessToken,
+        response.refreshToken || '',
+        (response as any).sessionId,
+        { silent: true },
+      );
     }
     if (deviceId) {
       await SecureStore.setItemAsync('deviceId', deviceId);
@@ -410,10 +376,12 @@ export const authAPI = {
     
     // Store tokens securely
     if (response.accessToken) {
-      await SecureStore.setItemAsync('accessToken', response.accessToken);
-    }
-    if (response.refreshToken) {
-      await SecureStore.setItemAsync('refreshToken', response.refreshToken);
+      await tokenStorage.saveTokens(
+        response.accessToken,
+        response.refreshToken || '',
+        (response as any).sessionId,
+        { silent: true },
+      );
     }
     if (userData.deviceId) {
       await SecureStore.setItemAsync('deviceId', userData.deviceId);
@@ -424,20 +392,14 @@ export const authAPI = {
 
   logout: async (): Promise<void> => {
     try {
-      const refreshToken =
-        (await SecureStore.getItemAsync('refreshToken')) ||
-        (await SecureStore.getItemAsync('infliq_refresh_token'));
+      const refreshToken = await tokenStorage.getRefreshToken();
       if (refreshToken) {
         await apiClient.post('/auth/logout', { refreshToken });
       }
     } catch (error) {
       console.error('Logout API call failed:', error);
     } finally {
-      await SecureStore.deleteItemAsync('accessToken').catch(() => {});
-      await SecureStore.deleteItemAsync('refreshToken').catch(() => {});
-      await SecureStore.deleteItemAsync('infliq_access_token').catch(() => {});
-      await SecureStore.deleteItemAsync('infliq_refresh_token').catch(() => {});
-      await SecureStore.deleteItemAsync('infliq_session_id').catch(() => {});
+      await tokenStorage.clear().catch(() => {});
       await SecureStore.deleteItemAsync('deviceId').catch(() => {});
     }
   },
@@ -445,161 +407,33 @@ export const authAPI = {
 
 // User API
 export const userAPI = {
-  getProfile: async (userId: string): Promise<any> => {
-    try {
-      return await apiClient.get(`/users/profile/${userId}`);
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('👤 Using mock mode for user profile');
-        return {
-          id: userId,
-          name: 'Mock User',
-          username: 'mockuser',
-          email: 'mock@user.com',
-          avatar: 'https://ui-avatars.com/api/?name=Mock+User&background=3797F0&color=fff',
-          bio: 'This is a mock user profile',
-          followersCount: 100,
-          followingCount: 50,
-          postsCount: 25,
-        };
-      }
-      throw error;
-    }
-  },
-  
-  getMe: async (): Promise<any> => {
-    try {
-      return await apiClient.get('/users/me');
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('👤 Using mock mode for current user');
-        return mockStorage.currentUser || {
-          id: 'mock-user-1',
-          name: 'Current User',
-          username: 'currentuser',
-          email: 'user@example.com',
-          avatar: 'https://ui-avatars.com/api/?name=Current+User&background=3797F0&color=fff',
-          bio: 'Mock current user',
-          followersCount: 100,
-          followingCount: 50,
-          postsCount: 25,
-        };
-      }
-      throw error;
-    }
-  },
-  
-  updateProfile: async (data: any): Promise<any> => {
-    try {
-      return await apiClient.patch('/users/me', data);
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('✏️ Using mock mode for profile update');
-        if (mockStorage.currentUser) {
-          mockStorage.currentUser = { ...mockStorage.currentUser, ...data };
-        }
-        return { success: true, user: mockStorage.currentUser };
-      }
-      throw error;
-    }
-  },
-  
-  follow: async (userId: string): Promise<any> => {
-    try {
-      return await apiClient.post(`/social/follow/${userId}`, {});
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('➕ Using mock mode for follow');
-        return { success: true, message: 'Following user (mock)' };
-      }
-      throw error;
-    }
-  },
-  
-  unfollow: async (userId: string): Promise<any> => {
-    try {
-      return await apiClient.delete(`/social/follow/${userId}`);
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('➖ Using mock mode for unfollow');
-        return { success: true, message: 'Unfollowed user (mock)' };
-      }
-      throw error;
-    }
-  },
+  getProfile: (userId: string): Promise<any> => apiClient.get(`/users/${userId}`),
+
+  getMe: (): Promise<any> => apiClient.get('/users/me'),
+
+  updateProfile: (data: any): Promise<any> => apiClient.patch('/users/me', data),
+
+  follow: (userId: string): Promise<any> => apiClient.post(`/social/follow/${userId}`, {}),
+
+  unfollow: (userId: string): Promise<any> => apiClient.delete(`/social/follow/${userId}`),
+
   getFollowing: async (userId: string): Promise<any> => {
-    try {
-      const response = await apiClient.get<any>(`/social/following/${userId}`);
-      return {
-        following: response?.following || response?.data?.following || [],
-        followingUsers: response?.followingUsers || response?.data?.followingUsers || []
-      };
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('👥 Using mock mode for getFollowing');
-        // Return mock data - check AsyncStorage for stored follow data
-        try {
-          const storedData = await AsyncStorage.getItem('infliq_follow_data');
-          if (storedData) {
-            const parsed = JSON.parse(storedData);
-            return {
-              following: parsed.following || [],
-              followingUsers: parsed.followingUsers || []
-            };
-          }
-        } catch (e) {
-          // Ignore storage errors
-        }
-        return { following: [], followingUsers: [] };
-      }
-      throw error;
-    }
+    const response = await apiClient.get<any>(`/social/following/${userId}`);
+    return {
+      following: response?.following || response?.data?.following || [],
+      followingUsers: response?.followingUsers || response?.data?.followingUsers || [],
+    };
   },
+
   getFollowers: async (userId: string): Promise<any> => {
-    try {
-      const response = await apiClient.get<any>(`/social/followers/${userId}`);
-      return {
-        followers: response?.followers || response?.data?.followers || [],
-        followerUsers: response?.followerUsers || response?.data?.followerUsers || []
-      };
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('👥 Using mock mode for getFollowers');
-        // Return mock data - check AsyncStorage for stored follow data
-        try {
-          const storedData = await AsyncStorage.getItem('infliq_follow_data');
-          if (storedData) {
-            const parsed = JSON.parse(storedData);
-            return {
-              followers: parsed.followers || [],
-              followerUsers: parsed.followerUsers || []
-            };
-          }
-        } catch (e) {
-          // Ignore storage errors
-        }
-        return { followers: [], followerUsers: [] };
-      }
-      throw error;
-    }
+    const response = await apiClient.get<any>(`/social/followers/${userId}`);
+    return {
+      followers: response?.followers || response?.data?.followers || [],
+      followerUsers: response?.followerUsers || response?.data?.followerUsers || [],
+    };
   },
-  updateAvatar: async (formData: FormData): Promise<any> => {
-    try {
-      return await apiClient.postFormData('/users/avatar', formData);
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('🖼️ Using mock mode for avatar update');
-        // Generate a mock avatar URL
-        const mockAvatarUrl = `https://ui-avatars.com/api/?name=User&background=3797F0&color=fff&size=200&bold=true&format=png&timestamp=${Date.now()}`;
-        return {
-          success: true,
-          avatar: mockAvatarUrl,
-          avatarUrl: mockAvatarUrl,
-        };
-      }
-      throw error;
-    }
-  },
+
+  updateAvatar: (formData: FormData): Promise<any> => apiClient.postFormData('/users/avatar', formData),
   changePassword: (data: { currentPassword: string; newPassword: string }): Promise<any> => apiClient.post('/users/change-password', data),
   sendEmailVerification: (email: string): Promise<any> => apiClient.post('/users/send-email-verification', { email }),
   verifyEmailChange: (data: { newEmail: string; verificationCode: string }): Promise<any> => apiClient.post('/users/verify-email-change', data),
@@ -778,21 +612,8 @@ export const chatAPI = {
 
   deleteMessage: async (messageId: string): Promise<any> => messagingAPI.unsend(messageId),
   
-  uploadMedia: async (formData: FormData, chatId: string): Promise<any> => {
-    try {
-      return await apiClient.postFormData(`/media/upload?chatId=${chatId}`, formData);
-    } catch (error: any) {
-      if (mockFallbackAllowed()) {
-        console.log('📤 Using mock mode for media upload');
-        return {
-          success: true,
-          url: 'https://via.placeholder.com/400x300.png',
-          mediaId: `mock-media-${Date.now()}`,
-        };
-      }
-      throw error;
-    }
-  },
+  uploadMedia: (formData: FormData, chatId: string): Promise<any> =>
+    apiClient.postFormData(`/media/upload?chatId=${chatId}`, formData),
 };
 
 // Notifications API
@@ -967,222 +788,68 @@ export const mediaAPI = {
   },
 };
 
-// Mock GhostNote storage for development
-const mockGhostNotes: any[] = [];
-
-// GhostNote API with mock fallback
+// GhostNote API (live backend)
 export const ghostNoteAPI = {
-  create: async (data: {
+  create: (data: {
     content: string;
     lat: number;
     lng: number;
     radius?: number;
     anonymous_name: string;
     tile_id?: string;
-  }): Promise<any> => {
-    try {
-      return await apiClient.post('/ghostnote/create', {
-        ...data,
-        radius: data.radius || 1000,
-      });
-    } catch (error: any) {
-      // Fallback to mock mode on network error
-      if (mockFallbackAllowed()) {
-        console.log('📝 Using mock mode for GhostNote creation');
-        const mockGhostNote = {
-          id: `mock-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-          ...data,
-          radius: data.radius || 1000,
-          created_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-          reaction_counts: {},
-        };
-        mockGhostNotes.push(mockGhostNote);
-        return { success: true, id: mockGhostNote.id, ghostnote: mockGhostNote };
-      }
-      throw error;
-    }
+  }): Promise<any> =>
+    apiClient.post('/posts', {
+      type: 'ghost_note',
+      caption: data.content,
+      visibility: 'public',
+      ...data,
+      radius: data.radius || 1000,
+    }),
+
+  getNearby: async (): Promise<any[]> => {
+    const response: any = await apiClient.get('/feed/ghost-notes');
+    if (Array.isArray(response)) return response;
+    if (Array.isArray(response?.posts)) return response.posts;
+    if (Array.isArray(response?.ghostnotes)) return response.ghostnotes;
+    if (Array.isArray(response?.data)) return response.data;
+    return [];
   },
-  
-  getNearby: async (lat: number, lng: number): Promise<any[]> => {
-    try {
-      const response = await apiClient.get(`/ghostnote/nearby?lat=${lat}&lng=${lng}`);
-      if (Array.isArray(response)) return response;
-      if (response && response.ghostnotes && Array.isArray(response.ghostnotes)) {
-        return response.ghostnotes;
-      }
-      if (response && response.data && Array.isArray(response.data)) {
-        return response.data;
-      }
-      return [];
-    } catch (error: any) {
-      // Fallback to mock mode on network error
-      if (mockFallbackAllowed()) {
-        console.log('📝 Using mock mode for GhostNote nearby');
-        const now = new Date().getTime();
-        const twentyFourHours = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
-        
-        // Filter mock ghost notes within 1km radius and within 24 hours
-        return mockGhostNotes.filter(note => {
-          // Check distance (1km = 1000m radius)
-          const distance = calculateDistance(lat, lng, note.lat, note.lng);
-          if (distance > 1000) return false;
-          
-          // Check 24-hour expiration
-          const createdAt = note.created_at ? new Date(note.created_at).getTime() : null;
-          const expiresAt = note.expires_at ? new Date(note.expires_at).getTime() : null;
-          
-          if (expiresAt) {
-            // If expires_at exists, check if it's in the future
-            if (now >= expiresAt) return false;
-          } else if (createdAt) {
-            // If only created_at exists, check if it's within 24 hours
-            const age = now - createdAt;
-            if (age > twentyFourHours) return false;
-          } else {
-            // If no timestamp, exclude it
-            return false;
-          }
-          
-          return true;
-        });
-      }
-      return [];
-    }
-  },
-  
-  react: async (ghostnoteId: string, emoji: string): Promise<any> => {
-    try {
-      return await apiClient.post('/ghostnote/react', { ghostnote_id: ghostnoteId, emoji });
-    } catch (error: any) {
-      // Fallback to mock mode
-      if (mockFallbackAllowed()) {
-        console.log('📝 Using mock mode for GhostNote reaction');
-        const note = mockGhostNotes.find(n => n.id === ghostnoteId);
-        if (note) {
-          note.reaction_counts = note.reaction_counts || {};
-          note.reaction_counts[emoji] = (note.reaction_counts[emoji] || 0) + 1;
-          return { success: true };
-        }
-        return { success: true };
-      }
-      throw error;
-    }
-  },
-  
-  delete: async (ghostnoteId: string): Promise<any> => {
-    try {
-      return await apiClient.delete(`/ghostnote/${ghostnoteId}`);
-    } catch (error: any) {
-      // Fallback to mock mode
-      if (mockFallbackAllowed()) {
-        console.log('📝 Using mock mode for GhostNote deletion');
-        const index = mockGhostNotes.findIndex(n => n.id === ghostnoteId);
-        if (index > -1) {
-          mockGhostNotes.splice(index, 1);
-        }
-        return { success: true };
-      }
-      throw error;
-    }
-  },
+
+  react: (ghostnoteId: string, emoji: string): Promise<any> =>
+    apiClient.post(`/engagement/posts/${ghostnoteId}/react`, { reaction: emoji }),
+
+  delete: (ghostnoteId: string): Promise<any> => apiClient.delete(`/posts/${ghostnoteId}`),
 };
 
-// Helper function to calculate distance between two coordinates
-function calculateDistance(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371e3; // Earth's radius in meters
-  const φ1 = (lat1 * Math.PI) / 180;
-  const φ2 = (lat2 * Math.PI) / 180;
-  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-  const Δλ = ((lng2 - lng1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c; // Distance in meters
-}
-
-// Debates API
+// Debates API (live Swagger /api/debates)
 export const debatesAPI = {
-  create: async (data: {
+  create: (data: {
     title: string;
     description: string;
-    category: string;
-    pollQuestion: string;
-    pollOptions: string[];
-    location: { latitude: number; longitude: number; city: string; country: string };
+    category?: string;
+    pollQuestion?: string;
+    pollOptions?: string[];
+    options?: string[];
+    location?: { latitude: number; longitude: number; city: string; country: string };
     scheduledAt?: string;
-  }): Promise<any> => {
-    try {
-      return await apiClient.post('/debates/create', data);
-    } catch (error: any) {
-      if (!mockFallbackAllowed()) throw error;
-      console.log('📊 Using mock mode for debate creation');
-      return {
-        success: true,
-        debate: {
-          id: `debate-${Date.now()}`,
-          ...data,
-          host: { id: 'current_user', name: 'You', avatar: '', verified: true },
-          createdAt: new Date().toISOString(),
-          engagement: { votes: 0, comments: 0 },
-        },
-      };
-    }
+  }): Promise<any> =>
+    apiClient.post('/debates', {
+      ...data,
+      options: data.options ?? data.pollOptions ?? [],
+    }),
+
+  getActive: async (): Promise<any[]> => {
+    const response: any = await apiClient.get('/debates');
+    return Array.isArray(response) ? response : response?.debates || response?.data || [];
   },
 
-  getActive: async (params?: { lat?: number; lng?: number; radius?: number }): Promise<any[]> => {
-    try {
-      const queryParams = params ? new URLSearchParams(params as any).toString() : '';
-      return await apiClient.get(`/debates/active?${queryParams}`).then((response: any) => {
-        return Array.isArray(response) ? response : response?.debates || response?.data || [];
-      });
-    } catch (error: any) {
-      if (!mockFallbackAllowed()) throw error;
-      console.log('📊 Using mock mode for active debates');
-      return [];
-    }
-  },
+  getById: (debateId: string): Promise<any> => apiClient.get(`/debates/${debateId}`),
 
-  getById: async (debateId: string): Promise<any> => {
-    try {
-      return await apiClient.get(`/debates/${debateId}`);
-    } catch (error: any) {
-      if (!mockFallbackAllowed()) throw error;
-      console.log('📊 Using mock mode for debate details');
-      return null;
-    }
-  },
+  vote: (debateId: string, optionId: string): Promise<any> =>
+    apiClient.post(`/debates/${debateId}/vote`, { optionId }),
 
-  vote: async (debateId: string, optionId: string): Promise<any> => {
-    try {
-      return await apiClient.post(`/debates/${debateId}/vote`, { optionId });
-    } catch (error: any) {
-      if (!mockFallbackAllowed()) throw error;
-      console.log('📊 Using mock mode for debate vote');
-      return { success: true, message: 'Vote recorded' };
-    }
-  },
-
-  comment: async (debateId: string, content: string): Promise<any> => {
-    try {
-      return await apiClient.post(`/debates/${debateId}/comment`, { content });
-    } catch (error: any) {
-      if (!mockFallbackAllowed()) throw error;
-      console.log('📊 Using mock mode for debate comment');
-      return {
-        success: true,
-        comment: {
-          id: `comment-${Date.now()}`,
-          content,
-          user: { id: 'current_user', name: 'You', avatar: '' },
-          createdAt: new Date().toISOString(),
-        },
-      };
-    }
-  },
+  comment: (debateId: string, body: string): Promise<any> =>
+    apiClient.post(`/debates/${debateId}/comments`, { body }),
 };
 
 

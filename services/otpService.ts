@@ -116,21 +116,10 @@ export class OTPService {
           message: firebaseResponse.message || 'OTP sent successfully'
         };
       } else {
-        // Fallback to backend API if Firebase fails
-        const backendResponse = await authAPI.sendOTP(formattedPhone);
-        
-        if (backendResponse.success) {
-          await this.storeOTPSession(formattedPhone);
-          return {
-            success: true,
-            message: backendResponse.message || 'OTP sent successfully'
-          };
-        } else {
-          return {
-            success: false,
-            error: backendResponse.error || firebaseResponse.error || 'Failed to send OTP'
-          };
-        }
+        return {
+          success: false,
+          error: firebaseResponse.error || 'Failed to send SMS OTP'
+        };
       }
     } catch (error: any) {
       return {

@@ -25,6 +25,8 @@ import { FollowingProvider } from '../hooks/useFollowing';
 import { PostAudioProvider } from '../hooks/usePostAudio';
 import { StoriesProvider } from '../hooks/useStories';
 import { ThemeProvider, useTheme } from '../theme';
+import { InfliqToastHost } from '../components/ui/InfliqToast';
+import { InfliqAlertHost } from '../components/ui/InfliqAlert';
 import { backgroundService } from '../services/backgroundService';
 import { realtime } from '../services/realtimeClient';
 import { registerPush, addNotificationOpenedListener } from '../services/pushRegistration';
@@ -32,11 +34,13 @@ import CallService from '../services/callService';
 import CallManager from '../components/CallManager';
 import initI18n from '../i18n/config';
 import LanguageService from '../services/languageService';
+import { preloadSettingsContent } from '../services/content/settingsContentCache';
 import * as ScreenOrientation from 'expo-screen-orientation';
 
 LogBox.ignoreLogs(['expo-notifications: Custom sound']);
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined);
+void preloadSettingsContent();
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -223,6 +227,8 @@ function RootLayoutInner() {
           <Stack.Screen name="otp/ResetPasswordScreen" options={{ headerShown: false }} />
         </Stack>
       </CallManager>
+      <InfliqToastHost />
+      <InfliqAlertHost />
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
     </GestureHandlerRootView>
   );

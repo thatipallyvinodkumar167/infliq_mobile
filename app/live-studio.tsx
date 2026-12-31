@@ -42,10 +42,7 @@ export default function LiveStreamingScreen() {
   const [selectedStream, setSelectedStream] = useState(LIVE_STREAMS[0]);
   const [hearts, setHearts] = useState(128);
   const [commentText, setCommentText] = useState('');
-  const [comments, setComments] = useState<LiveComment[]>([
-    { id: 'lc1', user: 'rohan_beats', text: 'Audio quality is super crisp! 🔥' },
-    { id: 'lc2', user: 'priya.k', text: 'Hello from Hyderabad!' },
-  ]);
+  const [comments, setComments] = useState<LiveComment[]>([]);
 
   // Broadcast state
   const [streamTitle, setStreamTitle] = useState('');
@@ -98,7 +95,7 @@ export default function LiveStreamingScreen() {
     const next = !isLive;
     setIsLive(next);
     if (next) {
-      router.push('/live' as never);
+      router.push({ pathname: '/live', params: { title: streamTitle.trim() } } as never);
     }
   };
 

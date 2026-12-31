@@ -1,5 +1,5 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { StoryItem } from '../../data/stories';
@@ -13,11 +13,19 @@ interface Props {
 }
 
 export function StoryMedia({ item, paused, muted }: Props) {
+  const [loading, setLoading] = useState(item.type === 'image');
+
+  useEffect(() => {
+    setLoading(item.type === 'image');
+  }, [item.id, item.type]);
+
   return (
     <View style={styles.box}>
       {item.type === 'video' ? (
         <ExpoVideo
+          key={item.id}
           source={item.media as number | string}
+          poster={item.thumbnailUrl}
           style={StyleSheet.absoluteFill}
           shouldPlay={!paused}
           isMuted={muted}
@@ -25,8 +33,24 @@ export function StoryMedia({ item, paused, muted }: Props) {
           resizeMode="cover"
         />
       ) : (
-        <Image source={item.media} style={StyleSheet.absoluteFill} contentFit="cover" />
+        <Image
+          source={item.media}
+          placeholder={item.thumbnailUrl ? { uri: item.thumbnailUrl } : undefined}
+          placeholderContentFit="cover"
+          cachePolicy="memory-disk"
+          transition={100}
+          onLoadEnd={() => setLoading(false)}
+          onError={() => setLoading(false)}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+        />
       )}
+
+      {loading ? (
+        <View style={styles.loaderWrap} pointerEvents="none">
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        </View>
+      ) : null}
 
       <LinearGradient
         pointerEvents="none"
@@ -35,7 +59,7 @@ export function StoryMedia({ item, paused, muted }: Props) {
         style={StyleSheet.absoluteFill}
       />
 
-      {item.caption ? (
+      {item.caption && !/^Shared a new (story|post|short|video) on INFLIQ\.?$/i.test(item.caption.trim()) ? (
         <View style={styles.captionWrap} pointerEvents="none">
           <Text style={styles.caption}>{item.caption}</Text>
         </View>
@@ -50,6 +74,11 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#111526',
+  },
+  loaderWrap: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   captionWrap: {
     position: 'absolute',

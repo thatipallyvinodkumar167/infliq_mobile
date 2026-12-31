@@ -1,68 +1,219 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
-  SafeAreaView,
+  Animated,
   ScrollView,
   Share,
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Video as ExpoVideo } from '../../components/media/ExpoVideo';
+import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
+import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { useAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../theme';
 import { engagementApi, feedApi, postsApi, socialApi } from '../../services/api';
+import { engagementV2Api, postsV2Api, visionV2Api } from '../../services/infliqApi';
+import { appStore, useAppStore } from '../../store';
+
+const recordedVisionIds = new Set<string>();
 
 export default function VisionPlayerScreen() {
   const { theme } = useTheme();
+  const { user: currentUser } = useAuth();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
-  const params = useLocalSearchParams<{ id?: string }>();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const params = useLocalSearchParams<{ id?: string; videoUri?: string; thumbUri?: string; title?: string }>();
   const postId = String(params.id || '');
+
+  const [isFocused, setIsFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, []),
+  );
 
   const [loading, setLoading] = useState(true);
   const [video, setVideo] = useState<Record<string, unknown> | null>(null);
   const [upNext, setUpNext] = useState<Array<Record<string, unknown>>>([]);
-  const [liked, setLiked] = useState(false);
+  const storeLiked = useAppStore((s) => !!(postId && s.likedPostIds[postId]));
+  const storeLikeCount = useAppStore((s) => (postId ? s.postLikeCounts[postId] : undefined));
+  const storeSaved = useAppStore((s) => !!(postId && s.savedPostIds[postId]));
+  const storeReposted = useAppStore((s) => !!(postId && s.repostedPostIds[postId]));
+  const storeRepostCount = useAppStore((s) => (postId ? s.postRepostCounts[postId] : undefined));
+  const hideLikes = useAppStore((s) => !!(postId && s.hiddenLikePostIds[postId]));
+  const commentsOff = useAppStore((s) => !!(postId && s.commentsDisabledPostIds[postId]));
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [liked, setLiked] = useState(storeLiked);
   const [likesCount, setLikesCount] = useState(0);
-  const [saved, setSaved] = useState(false);
+  const [uniqueViews, setUniqueViews] = useState<number | null>(null);
+  const [saved, setSaved] = useState(storeSaved);
+  const [reposted, setReposted] = useState(storeReposted);
+  const [repostsCount, setRepostsCount] = useState(0);
   const [following, setFollowing] = useState(false);
   const [playing, setPlaying] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [burstKey, setBurstKey] = useState(0);
+  const likeScale = useRef(new Animated.Value(1)).current;
+  const likingRef = useRef(false);
+  const hasLoadedRef = useRef(false);
+  const [videoDims, setVideoDims] = useState<{ width: number; height: number } | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  useEffect(() => {
+    setLiked(storeLiked);
+  }, [storeLiked]);
+
+  useEffect(() => {
+    setSaved(storeSaved);
+  }, [storeSaved]);
+
+  useEffect(() => {
+    setReposted(storeReposted);
+  }, [storeReposted]);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const [postRes, nextRes] = await Promise.all([
+      const [postRes, visionRes]: [any, any] = await Promise.all([
         postId ? postsApi.getPost(postId).catch(() => null) : Promise.resolve(null),
-        feedApi.getVision(undefined, 10, 0).catch(() => ({ videos: [] })),
+        postId ? visionV2Api.getById(postId).catch(() => null) : Promise.resolve(null),
       ]);
-      if (postRes?.post) {
-        setVideo(postRes.post);
-        postsApi.recordView(postId).catch(() => {});
+      const vObj = postRes?.post ?? visionRes?.video ?? visionRes?.post ?? visionRes ?? null;
+      if (vObj && typeof vObj === 'object') {
+        setVideo(vObj);
+        hasLoadedRef.current = true;
+        const cnt = Number(vObj.likes_count ?? vObj.likesCount ?? 0);
+        setLikesCount(cnt);
+        appStore.getState().setPostLikeCount(postId, cnt);
+        const rawLiked = vObj.viewer_liked ?? vObj.isLiked ?? vObj.liked;
+        if (typeof rawLiked === 'boolean') {
+          setLiked(rawLiked);
+          appStore.getState().setPostLiked(postId, rawLiked);
+        }
+        const rawSaved = vObj.viewer_saved ?? vObj.isSaved ?? vObj.saved;
+        if (typeof rawSaved === 'boolean') {
+          setSaved(rawSaved);
+          appStore.getState().setPostSaved(postId, rawSaved);
+        }
+        const repCnt = Number(vObj.reposts_count ?? vObj.repostsCount ?? 0);
+        setRepostsCount(repCnt);
+        appStore.getState().setPostRepostCount(postId, repCnt);
+        const rawReposted = vObj.viewer_reposted ?? vObj.isReposted ?? vObj.reposted;
+        if (typeof rawReposted === 'boolean') {
+          setReposted(rawReposted);
+          appStore.getState().setPostReposted(postId, rawReposted);
+        }
+        const rawHL = vObj.hideLikeCount ?? vObj.hide_like_count;
+        if (typeof rawHL === 'boolean') appStore.getState().setPostHideLikes(postId, rawHL);
+        const rawHS = vObj.hideShareCount ?? vObj.hide_share_count;
+        if (typeof rawHS === 'boolean') appStore.getState().setPostHideShares(postId, rawHS);
+        const rawCD = vObj.commentsDisabled ?? vObj.comments_disabled;
+        if (typeof rawCD === 'boolean') appStore.getState().setPostCommentsDisabled(postId, rawCD);
+        const mediaArr = Array.isArray(vObj.media) ? vObj.media : [];
+        const w = Number(mediaArr[0]?.width ?? vObj.width ?? 0);
+        const h = Number(mediaArr[0]?.height ?? vObj.height ?? 0);
+        if (w > 0 && h > 0) setVideoDims({ width: w, height: h });
+
+        if (!recordedVisionIds.has(postId)) {
+          recordedVisionIds.add(postId);
+          postsApi.recordView(postId).catch(() => {});
+          visionV2Api.saveProgress(postId, { positionSeconds: 5 }).catch(() => {});
+        }
+        postsV2Api
+          .getViewers(postId)
+          .then((vr: any) => {
+            const list: any[] = Array.isArray(vr?.viewers) ? vr.viewers : Array.isArray(vr?.users) ? vr.users : [];
+            const uniq = new Set(list.map((u: any) => String(u?.id || u?.userId || u?.username || '')).filter(Boolean));
+            const cnt = uniq.size > 0 ? uniq.size : Number(vr?.totalCount ?? vr?.count ?? vr?.viewersCount ?? NaN);
+            if (Number.isFinite(cnt)) setUniqueViews(cnt);
+          })
+          .catch(() => {});
+
+        const ownerId = String(vObj.author_id ?? vObj.authorId ?? vObj.author?.id ?? '');
+        const profileVideosRes: any = ownerId
+          ? await postsV2Api.list({ type: 'vision', authorId: ownerId }).catch(() => null)
+          : null;
+        const ownerList: any[] = Array.isArray(profileVideosRes?.posts)
+          ? profileVideosRes.posts
+          : Array.isArray(profileVideosRes?.data)
+            ? profileVideosRes.data
+            : Array.isArray(profileVideosRes)
+              ? profileVideosRes
+              : [];
+        const seenMedia = new Set<string>();
+        const filteredNext = ownerList.filter((v: any) => {
+          if (!v?.id || String(v.id) === postId) return false;
+          const vAuthorId = String(v.author_id ?? v.authorId ?? v.author?.id ?? '');
+          if (!ownerId || vAuthorId !== ownerId) return false;
+          const vType = String(v.type ?? v.postType ?? v.post_type ?? '').toLowerCase();
+          if (vType && vType !== 'vision') return false;
+          const med = Array.isArray(v.media) ? v.media[0] : null;
+          const sz = Number(v.playback?.sizeBytes ?? med?.size_bytes ?? 9999);
+          if (v.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100)) return false;
+          const mKey = String(v.playback?.mediaId || med?.id || med?.cdn_url || '');
+          if (mKey && seenMedia.has(mKey)) return false;
+          if (mKey) seenMedia.add(mKey);
+          return true;
+        });
+        setUpNext(filteredNext);
+      } else {
+        setUpNext([]);
       }
-      setUpNext((nextRes.videos || []).filter((v) => String(v.id) !== postId));
     } finally {
       setLoading(false);
     }
   }, [postId]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      load(hasLoadedRef.current);
+    }, [load]),
+  );
 
   const toggleLike = async () => {
-    if (!postId) return;
+    if (!postId || likingRef.current) return;
+    likingRef.current = true;
     const next = !liked;
+    const prevCount = typeof storeLikeCount === 'number' ? storeLikeCount : likesCount;
+    const optimistic = Math.max(0, prevCount + (next ? 1 : -1));
     setLiked(next);
-    setLikesCount((c) => Math.max(0, c + (next ? 1 : -1)));
+    setLikesCount(optimistic);
+    appStore.getState().setPostLiked(postId, next);
+    appStore.getState().setPostLikeCount(postId, optimistic);
+    if (next) {
+      setBurstKey((k) => k + 1);
+      likeScale.setValue(0.75);
+      Animated.spring(likeScale, { toValue: 1, friction: 4, tension: 160, useNativeDriver: true }).start();
+    } else {
+      likeScale.setValue(1);
+    }
     try {
-      const res = next ? await engagementApi.likePost(postId) : await engagementApi.unlikePost(postId);
-      setLikesCount(res.likesCount);
+      const res: any = next ? await engagementApi.likePost(postId) : await engagementApi.unlikePost(postId);
+      const srvCnt = res?.likesCount ?? res?.likes_count ?? res?.data?.likesCount ?? res?.data?.likes_count;
+      if (typeof srvCnt === 'number' && Number.isFinite(srvCnt)) {
+        setLikesCount(srvCnt);
+        appStore.getState().setPostLikeCount(postId, srvCnt);
+      }
     } catch {
       setLiked(!next);
+      setLikesCount(prevCount);
+      appStore.getState().setPostLiked(postId, !next);
+      appStore.getState().setPostLikeCount(postId, prevCount);
+    } finally {
+      likingRef.current = false;
     }
   };
 
@@ -70,11 +221,55 @@ export default function VisionPlayerScreen() {
     if (!postId) return;
     const next = !saved;
     setSaved(next);
+    appStore.getState().setPostSaved(postId, next);
     try {
       if (next) await engagementApi.savePost(postId);
       else await engagementApi.unsavePost(postId);
-    } catch {
+      showInfliqToast({
+        title: next ? 'Saved' : 'Removed from Saved',
+        message: next
+          ? 'Added this Vision video to your saved collection.'
+          : 'Removed this Vision video from saved items.',
+        kind: 'saved',
+      });
+    } catch (e: any) {
       setSaved(!next);
+      appStore.getState().setPostSaved(postId, !next);
+      showInfliqToast({ title: 'Save Failed', message: e?.message || 'Unable to update save state.', kind: 'error' });
+    }
+  };
+
+  const toggleRepost = async () => {
+    if (!postId) return;
+    const next = !reposted;
+    const prevCount = typeof storeRepostCount === 'number' ? storeRepostCount : repostsCount;
+    setReposted(next);
+    setRepostsCount(Math.max(0, prevCount + (next ? 1 : -1)));
+    appStore.getState().setPostReposted(postId, next);
+    appStore.getState().setPostRepostCount(postId, Math.max(0, prevCount + (next ? 1 : -1)));
+    try {
+      const res: any = next ? await engagementV2Api.repostPost(postId) : await engagementV2Api.unrepostPost(postId);
+      const srv = res?.repostsCount ?? res?.reposts_count ?? res?.data?.repostsCount;
+      if (typeof srv === 'number' && Number.isFinite(srv)) {
+        setRepostsCount(srv);
+        appStore.getState().setPostRepostCount(postId, srv);
+      }
+      showInfliqToast({
+        title: next ? 'Reposted' : 'Repost Removed',
+        message: next ? 'Added to your Profile Reposts.' : 'Removed from your Profile Reposts.',
+        kind: 'info',
+      });
+    } catch (e: any) {
+      setReposted(!next);
+      setRepostsCount(prevCount);
+      appStore.getState().setPostReposted(postId, !next);
+      appStore.getState().setPostRepostCount(postId, prevCount);
+      const msg = String(e?.message || '');
+      if (/No refresh token|Token refresh failed|401|Unauthorized/i.test(msg)) {
+        showInfliqToast({ title: 'Session Expired', message: 'Please sign in again to repost.', kind: 'info' });
+      } else {
+        showInfliqToast({ title: 'Repost Failed', message: msg || 'Unable to update repost.', kind: 'error' });
+      }
     }
   };
 
@@ -93,7 +288,7 @@ export default function VisionPlayerScreen() {
 
   const handleShare = async () => {
     try {
-      await Share.share({ message: `Watch "${String(video?.title || 'INFLIQ Vision')}" on INFLIQ!` });
+      await Share.share({ message: `Watch "${String(video?.title || video?.caption || 'INFLIQ Vision')}" on INFLIQ!` });
       if (postId) engagementApi.sharePost(postId, 'external').catch(() => {});
     } catch {
       Alert.alert('Shared', 'Link copied');
@@ -101,18 +296,49 @@ export default function VisionPlayerScreen() {
   };
 
   const author = (video?.author as Record<string, unknown> | undefined) || {};
+  const authorId = String(video?.author_id ?? video?.authorId ?? author.id ?? '');
+  const isOwnVideo = Boolean(currentUser?.id && authorId && String(currentUser.id) === authorId);
   const mediaList = Array.isArray(video?.media) ? (video?.media as Array<Record<string, unknown>>) : [];
-  const thumb = mediaList[0]?.thumbnail_url ? String(mediaList[0].thumbnail_url) : null;
+  const playback = (video?.playback as Record<string, unknown> | undefined) || {};
+  const videoUrl = String(
+    playback.hlsUrl ||
+      playback.cdnUrl ||
+      video?.playbackUrl ||
+      video?.videoUrl ||
+      mediaList[0]?.hls_url ||
+      mediaList[0]?.cdn_url ||
+      mediaList[0]?.url ||
+      params.videoUri ||
+      '',
+  );
+  const thumb = String(
+    playback.thumbnailUrl ||
+      video?.thumbnailUrl ||
+      mediaList[0]?.thumbnail_url ||
+      mediaList[0]?.thumbnailUrl ||
+      params.thumbUri ||
+      '',
+  );
+
+  // Calculate proportional video container dimensions based on original video aspect ratio
+  const aspectRatio =
+    videoDims && videoDims.width > 0 && videoDims.height > 0
+      ? videoDims.width / videoDims.height
+      : 16 / 9;
+  const maxPlayerH = Math.round(windowHeight * 0.56);
+  const boxWidth = Math.min(windowWidth, Math.round(maxPlayerH * aspectRatio));
+  const boxHeight = Math.max(180, Math.round(boxWidth / aspectRatio));
+  const displayLikes = typeof storeLikeCount === 'number' ? storeLikeCount : likesCount;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
+    <View style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault, paddingTop: Math.max(insets.top, 28), paddingBottom: insets.bottom }]}>
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: theme.colors.textPrimary }]}>INFLIQ Vision</Text>
-        <TouchableOpacity onPress={() => router.push('/vision/upload' as never)} style={styles.iconBtn}>
-          <Ionicons name="cloud-upload-outline" size={22} color={theme.colors.primary} />
+        <TouchableOpacity onPress={() => setMoreOpen(true)} style={styles.iconBtn} accessibilityLabel="More options">
+          <Ionicons name="ellipsis-vertical" size={20} color={theme.colors.textPrimary} />
         </TouchableOpacity>
       </View>
 
@@ -122,27 +348,59 @@ export default function VisionPlayerScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 36 }}>
-          {/* 16:9 Player Stage */}
-          <TouchableOpacity activeOpacity={0.9} onPress={() => setPlaying((p) => !p)} style={styles.playerBox}>
-            {thumb ? (
-              <Image source={{ uri: thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-            ) : (
-              <LinearGradient colors={theme.colors.brandGradient} style={StyleSheet.absoluteFill} />
-            )}
-            <View style={styles.playOverlay}>
-              <View style={styles.playCircle}>
-                <Ionicons name={playing ? 'pause' : 'play'} size={30} color="#FFFFFF" />
-              </View>
-              <Text style={styles.qualityPill}>1080p HLS</Text>
-            </View>
-          </TouchableOpacity>
+          {/* Centered Proportional Video Stage (retains original aspect ratio) */}
+          <View style={styles.stageBackdrop}>
+            <TouchableOpacity
+              activeOpacity={0.95}
+              onPress={() => setPlaying((p) => !p)}
+              style={{ width: boxWidth, height: boxHeight, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' }}
+            >
+              {videoUrl ? (
+                <ExpoVideo
+                  source={{ uri: videoUrl }}
+                  poster={thumb || undefined}
+                  style={{ width: boxWidth, height: boxHeight }}
+                  resizeMode="contain"
+                  shouldPlay={isFocused && playing}
+                  isLooping
+                  isMuted={muted}
+                  onVideoSize={(sz) => {
+                    if (sz.width > 0 && sz.height > 0) setVideoDims(sz);
+                  }}
+                />
+              ) : (
+                <LinearGradient colors={theme.colors.brandGradient} style={StyleSheet.absoluteFill} />
+              )}
+
+              {!playing ? (
+                <View style={styles.playOverlay} pointerEvents="none">
+                  <View style={styles.playCircle}>
+                    <Ionicons name="play" size={28} color="#FFFFFF" />
+                  </View>
+                </View>
+              ) : null}
+
+              <FingerHeartBurst triggerKey={burstKey} size={78} width={boxWidth} height={boxHeight} />
+
+              <TouchableOpacity
+                onPress={() => setMuted((m) => !m)}
+                hitSlop={10}
+                style={styles.mutePill}
+              >
+                <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={16} color="#FFFFFF" />
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </View>
 
           <View style={styles.details}>
             <Text style={[styles.videoTitle, { color: theme.colors.textPrimary }]}>
               {String(video?.title || video?.caption || 'INFLIQ Vision Video')}
             </Text>
             <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
-              {Number(video?.views_count ?? 0)} views · {String(video?.category ?? 'Vision')}
+              {uniqueViews !== null
+                ? uniqueViews
+                : Number(video?.uniqueViewersCount ?? video?.viewersCount ?? video?.viewers_count ?? video?.views_count ?? video?.viewsCount ?? 0)}{' '}
+              views · {String(video?.category ?? 'Vision')}
             </Text>
 
             {/* Creator Bar */}
@@ -152,11 +410,7 @@ export default function VisionPlayerScreen() {
                 { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
               ]}
             >
-              <View style={[styles.avatar, { backgroundColor: theme.colors.primary }]}>
-                <Text style={styles.initial}>
-                  {String(author.name ?? author.username ?? 'C').charAt(0).toUpperCase()}
-                </Text>
-              </View>
+              <UserAvatar uri={author.avatar ? String(author.avatar) : null} size={42} />
               <View style={{ flex: 1 }}>
                 <Text style={[styles.creatorName, { color: theme.colors.textPrimary }]}>
                   {String(author.name ?? author.username ?? 'INFLIQ Creator')}
@@ -165,34 +419,75 @@ export default function VisionPlayerScreen() {
                   @{String(author.username ?? 'creator')}
                 </Text>
               </View>
-              <TouchableOpacity
-                onPress={toggleFollow}
-                style={[
-                  styles.followBtn,
-                  { backgroundColor: following ? theme.colors.surfaceElevated : theme.colors.primary },
-                ]}
-              >
-                <Text style={{ color: following ? theme.colors.textPrimary : '#FFF', fontWeight: '700', fontSize: 12 }}>
-                  {following ? 'Following' : 'Follow'}
-                </Text>
-              </TouchableOpacity>
+              {!isOwnVideo ? (
+                <TouchableOpacity
+                  onPress={toggleFollow}
+                  style={[
+                    styles.followBtn,
+                    { backgroundColor: following ? theme.colors.surfaceElevated : theme.colors.primary },
+                  ]}
+                >
+                  <Text style={{ color: following ? theme.colors.textPrimary : '#FFF', fontWeight: '700', fontSize: 12 }}>
+                    {following ? 'Following' : 'Follow'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
-            {/* Action Pills */}
+            {/* Action Pills: Like, Comment, Save, Share */}
             <View style={styles.actionsRow}>
               <TouchableOpacity
                 onPress={toggleLike}
                 style={[styles.actionPill, { backgroundColor: theme.colors.surfaceSubtle }]}
               >
-                <Ionicons name={liked ? 'heart' : 'heart-outline'} size={18} color={liked ? '#F04438' : theme.colors.textPrimary} />
-                <Text style={{ color: theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>{likesCount}</Text>
+                <Animated.View style={{ transform: [{ scale: likeScale }] }}>
+                  <Image
+                    source={require('../../assets/figma/feed/like.svg')}
+                    tintColor={liked ? '#FF3B5C' : '#101828'}
+                    style={{ width: 20, height: 20, tintColor: liked ? '#FF3B5C' : '#101828' }}
+                    contentFit="contain"
+                  />
+                </Animated.View>
+                <Text style={{ color: liked ? '#FF3B5C' : theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                  {hideLikes ? '' : displayLikes}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  if (commentsOff) {
+                    showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this video.', kind: 'info' });
+                    return;
+                  }
+                  if (postId) router.push(`/comments?postId=${encodeURIComponent(postId)}` as never);
+                }}
+                style={[styles.actionPill, { backgroundColor: theme.colors.surfaceSubtle }]}
+              >
+                <Ionicons name="chatbubble-outline" size={17} color={theme.colors.textPrimary} />
+                <Text style={{ color: theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                  {commentsOff ? 'Off' : Number(video?.comments_count ?? video?.commentsCount ?? 0)}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={toggleRepost}
+                style={[styles.actionPill, { backgroundColor: theme.colors.surfaceSubtle }]}
+                accessibilityLabel="Repost"
+              >
+                <Image
+                  source={require('../../assets/figma/feed/repost.svg')}
+                  tintColor={reposted ? '#5F03FF' : '#101828'}
+                  style={{ width: 18, height: 18, tintColor: reposted ? '#5F03FF' : '#101828' }}
+                  contentFit="contain"
+                />
+                <Text style={{ color: reposted ? '#5F03FF' : theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                  {typeof storeRepostCount === 'number' ? storeRepostCount : repostsCount}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={toggleSave}
                 style={[styles.actionPill, { backgroundColor: theme.colors.surfaceSubtle }]}
               >
-                <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={18} color={saved ? theme.colors.primary : theme.colors.textPrimary} />
-                <Text style={{ color: theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={18} color={saved ? '#5F03FF' : theme.colors.textPrimary} />
+                <Text style={{ color: saved ? '#5F03FF' : theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>
                   {saved ? 'Saved' : 'Save'}
                 </Text>
               </TouchableOpacity>
@@ -201,42 +496,76 @@ export default function VisionPlayerScreen() {
                 style={[styles.actionPill, { backgroundColor: theme.colors.surfaceSubtle }]}
               >
                 <Ionicons name="share-social-outline" size={18} color={theme.colors.textPrimary} />
-                <Text style={{ color: theme.colors.textPrimary, fontSize: 13, fontWeight: '600' }}>Share</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Up Next */}
-            <Text style={[styles.upNextLabel, { color: theme.colors.textSecondary }]}>UP NEXT</Text>
-            {upNext.length === 0 ? (
-              <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>No more Vision videos yet.</Text>
-            ) : (
-              upNext.map((item, idx) => (
-                <TouchableOpacity
-                  key={String(item.id ?? idx)}
-                  onPress={() => router.replace(`/vision/${encodeURIComponent(String(item.id))}` as never)}
-                  style={[
-                    styles.nextRow,
-                    { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
-                  ]}
-                >
-                  <LinearGradient colors={theme.colors.heroGradient} style={styles.nextThumb}>
-                    <Ionicons name="play" size={18} color="#FFFFFF" />
-                  </LinearGradient>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.creatorName, { color: theme.colors.textPrimary }]} numberOfLines={2}>
-                      {String(item.title ?? item.caption ?? 'Vision Video')}
-                    </Text>
-                    <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                      {Number(item.views_count ?? 0)} views
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))
-            )}
+            {/* Up Next — only shown when the same profile has other valid Vision videos */}
+            {upNext.length > 0 ? (
+              <>
+                <Text style={[styles.upNextLabel, { color: theme.colors.textSecondary }]}>UP NEXT</Text>
+                {upNext.map((item, idx) => {
+                  const med = Array.isArray(item.media) ? (item.media[0] as Record<string, unknown> | undefined) : undefined;
+                  const pb = (item.playback as Record<string, unknown> | undefined) || {};
+                  const itemThumb = String(
+                    pb.thumbnailUrl || item.thumbnailUrl || med?.thumbnail_url || med?.thumbnailUrl || '',
+                  );
+                  const itemTitle = String(item.title || item.caption || '').trim() || 'INFLIQ Vision';
+                  return (
+                    <TouchableOpacity
+                      key={String(item.id ?? idx)}
+                      onPress={() => router.replace(`/vision/${encodeURIComponent(String(item.id))}` as never)}
+                      style={[
+                        styles.nextRow,
+                        { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.borderSubtle },
+                      ]}
+                    >
+                      {itemThumb ? (
+                        <Image source={{ uri: itemThumb }} style={styles.nextThumb} contentFit="cover" />
+                      ) : (
+                        <LinearGradient colors={theme.colors.heroGradient} style={styles.nextThumb}>
+                          <Ionicons name="play" size={18} color="#FFFFFF" />
+                        </LinearGradient>
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.creatorName, { color: theme.colors.textPrimary }]} numberOfLines={2}>
+                          {itemTitle}
+                        </Text>
+                        <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                          {Number(item.uniqueViewersCount ?? item.viewersCount ?? item.viewers_count ?? item.views_count ?? item.viewsCount ?? 0)} views
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </>
+            ) : null}
           </View>
         </ScrollView>
       )}
-    </SafeAreaView>
+
+      {postId ? (
+        <PostOptionsSheet
+          visible={moreOpen}
+          variant="vision"
+          item={{
+            id: postId,
+            authorId,
+            authorName: String(author.name ?? author.username ?? 'INFLIQ Creator'),
+            caption: String(video?.title || video?.caption || ''),
+            thumbnailUri: thumb || undefined,
+            mediaUri: videoUrl || undefined,
+            likesCount: displayLikes,
+            commentsCount: Number(video?.comments_count ?? video?.commentsCount ?? 0),
+            sharesCount: Number(video?.shares_count ?? video?.sharesCount ?? 0),
+            viewsCount: uniqueViews ?? Number(video?.views_count ?? video?.viewsCount ?? 0),
+          }}
+          isOwner={isOwnVideo}
+          onClose={() => setMoreOpen(false)}
+          onDeleted={() => router.back()}
+          onArchived={() => router.back()}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -253,24 +582,31 @@ const styles = StyleSheet.create({
   },
   iconBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontSize: 17, fontWeight: '700' },
-  playerBox: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
-  playOverlay: { alignItems: 'center', gap: 10 },
-  playCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+  stageBackdrop: {
+    width: '100%',
+    backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qualityPill: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
+  playOverlay: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+  playCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mutePill: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   details: { padding: 16, gap: 12 },
   videoTitle: { fontSize: 18, fontWeight: '800', lineHeight: 24 },
@@ -282,11 +618,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
   },
-  avatar: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
-  initial: { color: '#FFF', fontWeight: '700', fontSize: 16 },
   creatorName: { fontSize: 14, fontWeight: '700' },
   followBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
-  actionsRow: { flexDirection: 'row', gap: 10 },
+  actionsRow: { flexDirection: 'row', gap: 8 },
   actionPill: {
     flex: 1,
     flexDirection: 'row',

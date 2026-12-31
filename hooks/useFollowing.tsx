@@ -80,6 +80,7 @@ export function FollowingProvider({ children }: { children: React.ReactNode }) {
 
   const toggleFollow = useCallback(
     (person: FollowingPerson) => {
+      if (!person.id || (user?.id && person.id === user.id)) return;
       const currentlyFollowing = followingList.some((p) => p.id === person.id);
       setFollowingList((prev) => {
         const exists = prev.some((p) => p.id === person.id);
@@ -87,13 +88,27 @@ export function FollowingProvider({ children }: { children: React.ReactNode }) {
         persist(next);
         return next;
       });
-      if (currentlyFollowing) {
-        socialV2Api.unfollow(person.id).catch(() => {});
-      } else {
-        socialV2Api.follow(person.id).catch(() => {});
-      }
+      const req = currentlyFollowing
+        ? socialV2Api.unfollow(person.id)
+        : socialV2Api.follow(person.id);
+      req.catch(() => {
+        setFollowingList((prev) => {
+          const exists = prev.some((p) => p.id === person.id);
+          if (currentlyFollowing && !exists) {
+            const next = [person, ...prev];
+            persist(next);
+            return next;
+          }
+          if (!currentlyFollowing && exists) {
+            const next = prev.filter((p) => p.id !== person.id);
+            persist(next);
+            return next;
+          }
+          return prev;
+        });
+      });
     },
-    [followingList, persist],
+    [followingList, persist, user?.id],
   );
 
   const followingCount = followingList.length;

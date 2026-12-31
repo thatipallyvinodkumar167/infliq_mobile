@@ -195,7 +195,7 @@ export function FigmaPostCard({ post, metrics }: FigmaPostCardProps) {
       {post.title ? (
         <Text style={[styles.postTitle, { color: theme.colors.textPrimary }]}>{post.title}</Text>
       ) : null}
-      {post.caption ? (
+      {post.caption && !/^shared (via infliq|a new (post|story|short|video) on infliq)\.?$/i.test(post.caption.trim()) ? (
         <Text style={[styles.caption, { color: theme.colors.textPrimary }]}>{post.caption}</Text>
       ) : null}
 

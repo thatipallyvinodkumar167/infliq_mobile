@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts } from '../theme';
+import { PeopleListSkeleton } from '../components/ui/Skeleton';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { useAuth } from '../hooks/useAuth';
 import { useFollowing } from '../hooks/useFollowing';
@@ -63,6 +64,7 @@ export default function FollowersListScreen() {
     avatar: targetUserId ? null : user?.avatar || null,
   });
   const [remoteFollowers, setRemoteFollowers] = useState<FollowerRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'Default' | 'Name'>('Default');
 
@@ -92,11 +94,13 @@ export default function FollowersListScreen() {
 
     if (!effectiveUserId) {
       setRemoteFollowers([]);
+      setLoading(false);
       return () => {
         mounted = false;
       };
     }
 
+    setLoading(true);
     socialV2Api
       .getFollowers(effectiveUserId)
       .then((res: any) => {
@@ -127,6 +131,9 @@ export default function FollowersListScreen() {
       })
       .catch(() => {
         if (mounted) setRemoteFollowers([]);
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
       });
     return () => {
       mounted = false;
@@ -193,7 +200,9 @@ export default function FollowersListScreen() {
           <Divider />
 
           <View style={styles.list}>
-            {shown.map((item) => {
+            {loading && shown.length === 0 ? (
+              <PeopleListSkeleton />
+            ) : shown.map((item) => {
               const following = isFollowing(item.id);
               return (
                 <View key={item.id} style={styles.row}>

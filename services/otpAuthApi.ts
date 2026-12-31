@@ -1,40 +1,41 @@
 import * as SecureStore from 'expo-secure-store';
+import { authV2Api } from './infliqApi';
 
-const BASE_URL = process.env.EXPO_PUBLIC_OTP_API_URL || 'http://localhost:4001';
+export async function sendOtp(mobile: string, type: 'login' | 'signup' | 'reset' = 'login') {
+  const purpose = type === 'signup' ? 'register' : type === 'reset' ? 'reset_password' : 'login';
+  const channel = mobile.includes('@') ? 'email' : 'phone';
+  return authV2Api.sendOtp({ channel, target: mobile.trim(), purpose });
+}
 
-async function request(path: string, body: any) {
-  const res = await fetch(`${BASE_URL}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+export async function verifyOtp(mobile: string, otp: string) {
+  const data: any = await authV2Api.verifyOtp({
+    target: mobile.trim(),
+    purpose: 'login',
+    code: otp.trim(),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || 'Request failed');
+  if (data?.accessToken) {
+    await SecureStore.setItemAsync('accessToken', data.accessToken).catch(() => {});
   }
   return data;
 }
 
-export async function sendOtp(mobile: string, type: 'login' | 'signup' | 'reset' = 'login') {
-  return request('/auth/send-otp', { mobile, type });
-}
-
-export async function verifyOtp(mobile: string, otp: string) {
-  const data = await request('/auth/verify-otp', { mobile, otp });
-  if (data?.token) await SecureStore.setItemAsync('jwt', data.token);
-  return data;
-}
-
 export async function forgotPassword(mobile: string) {
-  return request('/auth/forgot-password', { mobile });
+  const channel = mobile.includes('@') ? 'email' : 'phone';
+  return authV2Api.forgotPassword({ target: mobile.trim(), channel });
 }
 
 export async function verifyResetOtp(mobile: string, otp: string) {
-  return request('/auth/verify-reset-otp', { mobile, otp });
+  return authV2Api.verifyOtp({
+    target: mobile.trim(),
+    purpose: 'reset_password',
+    code: otp.trim(),
+  });
 }
 
-export async function resetPassword(mobile: string, password: string) {
-  return request('/auth/reset-password', { mobile, password });
+export async function resetPassword(mobile: string, password: string, code = '') {
+  return authV2Api.resetPassword({
+    target: mobile.trim(),
+    code: code.trim(),
+    newPassword: password,
+  });
 }
-
-

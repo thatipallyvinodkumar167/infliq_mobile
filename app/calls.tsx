@@ -114,7 +114,12 @@ export default function CallsScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Calls</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Calls</Text>
+          <View style={{ backgroundColor: '#F3E8FF', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 }}>
+            <Text style={{ color: '#5F03FF', fontSize: 10, fontWeight: '700' }}>Coming Soon</Text>
+          </View>
+        </View>
         <TouchableOpacity onPress={() => router.push('/live' as never)} style={styles.liveShortcut}>
           <Ionicons name="radio" size={16} color="#FFFFFF" />
           <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Live</Text>

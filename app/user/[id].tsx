@@ -20,16 +20,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StoryViewer } from '../../components/stories/StoryViewer';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/profile/ProfilePostsFeedModal';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { getCreatorProfile } from '../../data/creators';
+import { useAuth } from '../../hooks/useAuth';
 import { useFollowing } from '../../hooks/useFollowing';
 import { useStories } from '../../hooks/useStories';
-import { postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
+import { engagementV2Api, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
 const A = {
   avatarRing: require('../../assets/figma/profile/avatar-ring.svg'),
   tabGrid: require('../../assets/figma/profile/tab-grid.svg'),
   tabPlay: require('../../assets/figma/profile/tab-play.svg'),
+  tabSaved: require('../../assets/figma/profile/tab-saved.svg'),
+  tabLiked: require('../../assets/figma/profile/tab-liked.svg'),
+  tabTagged: require('../../assets/figma/profile/tab-tagged.svg'),
 };
 
 export default function CreatorProfileScreen() {
@@ -37,15 +40,32 @@ export default function CreatorProfileScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
   const { theme } = useTheme();
+  const { user: authUser } = useAuth();
   const { isFollowing, toggleFollow } = useFollowing();
   const { orderedUsers } = useStories();
-  const params = useLocalSearchParams<{ id: string; name?: string }>();
+  const params = useLocalSearchParams<{ id: string; name?: string; username?: string }>();
 
-  const baseCreator = getCreatorProfile(String(params.id || 'user-rizwana'), params.name);
+  const baseCreator = {
+    id: String(params.id || ''),
+    name: String(params.name || params.username || 'User'),
+    handle: String(params.username || params.name || '').replace(/^@/, ''),
+    verified: false,
+    bio: [] as string[],
+    avatar: null as { uri: string } | null,
+    stats: {
+      followers: '0',
+      following: '0',
+      posts: '0',
+      shorts: '0',
+    },
+  };
   const [liveUser, setLiveUser] = useState<any>(null);
   const [liveStats, setLiveStats] = useState<{ followers?: number; following?: number } | null>(null);
   const [livePosts, setLivePosts] = useState<any[]>([]);
   const [liveShorts, setLiveShorts] = useState<any[]>([]);
+  const [liveSaved, setLiveSaved] = useState<any[]>([]);
+  const [liveLiked, setLiveLiked] = useState<any[]>([]);
+  const [liveTagged, setLiveTagged] = useState<any[]>([]);
   const [liveStoryItem, setLiveStoryItem] = useState<{ id: string; mediaUrl: string; caption?: string } | null>(null);
   const [showAvatarOptions, setShowAvatarOptions] = useState(false);
   const [showProfileImage, setShowProfileImage] = useState(false);
@@ -56,46 +76,137 @@ export default function CreatorProfileScreen() {
 
   useEffect(() => {
     const id = String(params.id || '');
-    if (!id) return;
+    const unameParam = typeof params.username === 'string' ? params.username.trim() : '';
+    if (!id && !unameParam) return;
     let mounted = true;
-    usersV2Api
-      .getUserById(id)
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const isUuid = uuidRegex.test(id);
+
+    const loadForUuid = (resolvedId: string) => {
+      if (!mounted || !uuidRegex.test(resolvedId)) return;
+      socialV2Api
+        .getStats(resolvedId)
+        .then((res: any) => {
+          if (!mounted) return;
+          const st = res?.stats ?? res;
+          if (st) {
+            setLiveStats({ followers: st.followersCount, following: st.followingCount });
+          }
+        })
+        .catch(() => {});
+      Promise.all([
+        postsV2Api.list({ type: 'post', authorId: resolvedId }).catch(() => null),
+        postsV2Api.list({ type: 'vision', authorId: resolvedId }).catch(() => null),
+        postsV2Api.list({ type: 'short', authorId: resolvedId }).catch(() => null),
+        postsV2Api.list().catch(() => null),
+      ]).then(([pr, vr, sr, allRes]: any) => {
+        if (!mounted) return;
+        const rawPosts: any[] = Array.isArray(pr?.posts)
+          ? pr.posts
+          : Array.isArray(pr?.data)
+            ? pr.data
+            : Array.isArray(pr)
+              ? pr
+              : [];
+        const rawVision: any[] = Array.isArray(vr?.posts)
+          ? vr.posts
+          : Array.isArray(vr?.data)
+            ? vr.data
+            : Array.isArray(vr)
+              ? vr
+              : [];
+        const postMap = new Map<string, any>();
+        for (const p of [...rawPosts, ...rawVision]) {
+          if (p?.id && p?.type !== 'short' && p?.type !== 'story' && !postMap.has(String(p.id))) {
+            postMap.set(String(p.id), p);
+          }
+        }
+        const postsOnly: any[] = Array.from(postMap.values());
+        const shortsOnly: any[] = Array.isArray(sr?.posts)
+          ? sr.posts
+          : Array.isArray(sr?.shorts)
+            ? sr.shorts
+            : Array.isArray(sr?.data)
+              ? sr.data
+              : Array.isArray(sr)
+                ? sr
+                : [];
+        const allPosts: any[] = Array.isArray(allRes?.posts)
+          ? allRes.posts
+          : Array.isArray(allRes?.data)
+            ? allRes.data
+            : Array.isArray(allRes)
+              ? allRes
+              : [];
+        setLivePosts(postsOnly);
+        setLiveShorts(shortsOnly);
+
+        const unameHint = String(params.name || unameParam || '').trim().toLowerCase();
+        const taggedArr = allPosts.filter((p) => {
+          const ids: any[] = Array.isArray(p?.tagged_user_ids) ? p.tagged_user_ids : [];
+          const tus: any[] = Array.isArray(p?.taggedUsers) ? p.taggedUsers : [];
+          const cap = String(p?.caption || '').toLowerCase();
+          return (
+            ids.some((tid) => String(tid) === String(resolvedId)) ||
+            tus.some((tu) => String(tu?.id || tu?.userId || '') === String(resolvedId)) ||
+            (!!unameHint && cap.includes(`@${unameHint}`))
+          );
+        });
+        setLiveTagged(taggedArr);
+      });
+    };
+
+    const userPromise = isUuid
+      ? usersV2Api.getUserById(id).catch(() => (unameParam ? usersV2Api.getByUsername(unameParam) : null))
+      : usersV2Api.getByUsername(unameParam || id);
+
+    userPromise
       .then((res: any) => {
         if (!mounted) return;
         const u = res?.user ?? res;
         if (u && (u.name || u.username)) setLiveUser(u);
-      })
-      .catch(() => {});
-    socialV2Api
-      .getStats(id)
-      .then((res: any) => {
-        if (!mounted) return;
-        const st = res?.stats ?? res;
-        if (st) {
-          setLiveStats({ followers: st.followersCount, following: st.followingCount });
+        if (!isUuid && u?.id) {
+          loadForUuid(String(u.id));
         }
       })
       .catch(() => {});
-    postsV2Api
-      .list({ authorId: id })
-      .then((res: any) => {
+
+    if (isUuid) {
+      loadForUuid(id);
+    }
+
+    if (authUser?.id && String(authUser.id) === id) {
+      Promise.all([
+        engagementV2Api.getSaved().catch(() => null),
+        engagementV2Api.getActivity().catch(() => null),
+      ]).then(([sv, act]: any) => {
         if (!mounted) return;
-        const rows: any[] = Array.isArray(res?.posts)
-          ? res.posts
-          : Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res)
-              ? res
-              : [];
-        setLivePosts(rows.filter((p) => p?.type !== 'short' && p?.type !== 'story'));
-        setLiveShorts(rows.filter((p) => p?.type === 'short'));
-      })
-      .catch(() => {
-        if (mounted) {
-          setLivePosts([]);
-          setLiveShorts([]);
-        }
+        const rawSaved: any[] = Array.isArray(sv?.saved)
+          ? sv.saved
+          : Array.isArray(sv?.posts)
+            ? sv.posts
+            : Array.isArray(sv?.items)
+              ? sv.items
+              : Array.isArray(sv)
+                ? sv
+                : [];
+        setLiveSaved(rawSaved.map((s: any) => s?.post ?? s).filter(Boolean));
+
+        const rawLikes: any[] = Array.isArray(act?.activity?.likes)
+          ? act.activity.likes
+          : Array.isArray(act?.likes)
+            ? act.likes
+            : Array.isArray(act?.activity)
+              ? act.activity.filter((a: any) => a.type === 'like' || a.post)
+              : Array.isArray(act)
+                ? act
+                : [];
+        setLiveLiked(rawLikes.map((a: any) => a?.post ?? a).filter(Boolean));
       });
+    } else {
+      setLiveSaved([]);
+      setLiveLiked([]);
+    }
     postsV2Api
       .listStories()
       .then((res: any) => {
@@ -111,7 +222,19 @@ export default function CreatorProfileScreen() {
                 : [];
         const match = rows.find((s: any) => {
           const aid = String(s.author_id || s.authorId || s.author?.id || s.userId || '');
-          return aid === id;
+          if (aid !== id) return false;
+          const now = Date.now();
+          const expRaw = s?.expires_at || s?.expiresAt;
+          if (expRaw) {
+            const expMs = new Date(expRaw).getTime();
+            if (Number.isFinite(expMs) && expMs <= now) return false;
+          }
+          const createdRaw = s?.createdAt || s?.created_at;
+          if (createdRaw) {
+            const createdMs = new Date(createdRaw).getTime();
+            if (Number.isFinite(createdMs) && now - createdMs >= 24 * 60 * 60 * 1000) return false;
+          }
+          return true;
         });
         const firstMedia = Array.isArray(match?.media) ? match.media[0] : null;
         const mediaUrl =
@@ -155,8 +278,13 @@ export default function CreatorProfileScreen() {
         },
       }
     : baseCreator;
+  const isOwnProfile = Boolean(
+    authUser?.id &&
+      (String(authUser.id) === String(params.id || '') ||
+        (liveUser?.id && String(authUser.id) === String(liveUser.id))),
+  );
   const following = isFollowing(creator.id);
-  const [tab, setTab] = useState<'grid' | 'shorts'>('grid');
+  const [tab, setTab] = useState<'grid' | 'shorts' | 'saved' | 'liked' | 'tagged'>('grid');
   const scrollRef = useRef<ScrollView>(null);
   const tabsYRef = useRef(0);
 
@@ -298,36 +426,48 @@ export default function CreatorProfileScreen() {
           <Text style={styles.bioEmail}>{creator.email}</Text>
         </View>
 
-        {/* Action Buttons: Follow / Following + Message */}
-        <View style={styles.btnRow}>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() =>
-              toggleFollow({
-                id: creator.id,
-                name: creator.name,
-                handle: creator.handle,
-                about: creator.role,
-              })
-            }
-            style={[
-              styles.pill,
-              following ? { backgroundColor: pillBg } : { backgroundColor: '#5F03FF' },
-            ]}
-          >
-            <Text style={[styles.pillText, { color: following ? textPrimary : '#FFFFFF' }]}>
-              {following ? 'Following' : 'Follow'}
-            </Text>
-          </TouchableOpacity>
+        {/* Action Buttons: Edit Profile on own profile; Follow + Message on other users */}
+        {isOwnProfile ? (
+          <View style={styles.btnRow}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => router.push('/edit-profile' as never)}
+              style={[styles.pill, { backgroundColor: pillBg }]}
+            >
+              <Text style={[styles.pillText, { color: textPrimary }]}>Edit Profile</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.btnRow}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() =>
+                toggleFollow({
+                  id: creator.id,
+                  name: creator.name,
+                  handle: creator.handle,
+                  about: creator.role,
+                })
+              }
+              style={[
+                styles.pill,
+                following ? { backgroundColor: pillBg } : { backgroundColor: '#5F03FF' },
+              ]}
+            >
+              <Text style={[styles.pillText, { color: following ? textPrimary : '#FFFFFF' }]}>
+                {following ? 'Following' : 'Follow'}
+              </Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => router.push(`/chat/${creator.id}?name=${encodeURIComponent(creator.name)}` as never)}
-            style={[styles.pill, { backgroundColor: pillBg }]}
-          >
-            <Text style={[styles.pillText, { color: textPrimary }]}>Message</Text>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => router.push(`/chat/${creator.id}?name=${encodeURIComponent(creator.name)}` as never)}
+              style={[styles.pill, { backgroundColor: pillBg }]}
+            >
+              <Text style={[styles.pillText, { color: textPrimary }]}>Message</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Tabs */}
         <View
@@ -339,6 +479,9 @@ export default function CreatorProfileScreen() {
           {[
             { key: 'grid' as const, src: A.tabGrid },
             { key: 'shorts' as const, src: A.tabPlay },
+            { key: 'saved' as const, src: A.tabSaved },
+            { key: 'liked' as const, src: A.tabLiked },
+            { key: 'tagged' as const, src: A.tabTagged },
           ].map((t) => {
             const active = tab === t.key;
             return (
@@ -354,17 +497,81 @@ export default function CreatorProfileScreen() {
           })}
         </View>
 
-        {/* 2-Column Aligned Grid: Posts vs Shorts */}
-        {tab === 'grid' ? (
-          livePosts.length === 0 ? (
+        {/* 2-Column Aligned Grid: Posts, Shorts, Saved, Liked, Tagged */}
+        {tab === 'shorts' ? (
+          liveShorts.length === 0 ? (
             <View style={{ paddingVertical: fx(48), alignItems: 'center' }}>
               <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: textSecondary }}>
-                No posts yet.
+                No shorts yet.
               </Text>
             </View>
           ) : (
             <View style={[styles.grid, { paddingHorizontal: sidePad, gap: colGap }]}>
-              {livePosts.map((post, i) => {
+              {liveShorts.map((shortItem, i) => {
+                const thumbUrl =
+                  shortItem?.media?.[0]?.thumbnail_url ||
+                  shortItem?.media?.[0]?.cdn_url ||
+                  shortItem?.media?.[0]?.thumbnailUrl ||
+                  shortItem?.media?.[0]?.url ||
+                  null;
+                return (
+                  <TouchableOpacity
+                    key={shortItem?.id || `short-${i}`}
+                    activeOpacity={0.9}
+                    onPress={() =>
+                      router.push(
+                        `/(tabs)/shorts?authorId=${encodeURIComponent(creator.id)}&shortId=${encodeURIComponent(String(shortItem?.id || ''))}` as never,
+                      )
+                    }
+                    style={[styles.gridTile, { width: tileWidth, height: shortHeight }]}
+                  >
+                    {thumbUrl ? (
+                      <Image source={{ uri: thumbUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                    ) : null}
+                    <LinearGradient
+                      colors={['transparent', 'rgba(0,0,0,0.65)']}
+                      style={styles.shortGradient}
+                    />
+                    <View style={styles.shortBadge}>
+                      <Play size={12} color="#FFFFFF" fill="#FFFFFF" />
+                      <Text style={styles.shortViews}>
+                        {String(shortItem?.viewersCount ?? shortItem?.viewers_count ?? shortItem?.views_count ?? shortItem?.viewsCount ?? 0)}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )
+        ) : (() => {
+          const activeList =
+            tab === 'grid'
+              ? livePosts
+              : tab === 'saved'
+                ? liveSaved
+                : tab === 'liked'
+                  ? liveLiked
+                  : liveTagged;
+          const emptyMsg =
+            tab === 'grid'
+              ? 'No posts yet.'
+              : tab === 'saved'
+                ? 'No saved posts yet.'
+                : tab === 'liked'
+                  ? 'No liked posts yet.'
+                  : 'No tagged posts yet.';
+          if (activeList.length === 0) {
+            return (
+              <View style={{ paddingVertical: fx(48), alignItems: 'center' }}>
+                <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: textSecondary }}>
+                  {emptyMsg}
+                </Text>
+              </View>
+            );
+          }
+          return (
+            <View style={[styles.grid, { paddingHorizontal: sidePad, gap: colGap }]}>
+              {activeList.map((post, i) => {
                 const mediaUrl =
                   post?.media?.[0]?.thumbnail_url ||
                   post?.media?.[0]?.cdn_url ||
@@ -372,16 +579,14 @@ export default function CreatorProfileScreen() {
                   post?.media?.[0]?.url ||
                   post?.imageUrl ||
                   null;
-                const fullUrl =
-                  post?.media?.[0]?.cdn_url ||
-                  post?.media?.[0]?.url ||
-                  mediaUrl ||
-                  null;
                 return (
                   <TouchableOpacity
-                    key={post?.id || `post-${i}`}
+                    key={post?.id || `${tab}-${i}`}
                     activeOpacity={0.9}
-                    onPress={() => setPostsFeedIndex(i)}
+                    onPress={() => {
+                      if (tab === 'grid') setPostsFeedIndex(i);
+                      else if (mediaUrl) setSelectedGalleryImg({ uri: mediaUrl });
+                    }}
                     style={[styles.gridTile, { width: tileWidth, height: postHeight }]}
                   >
                     {mediaUrl ? (
@@ -406,49 +611,8 @@ export default function CreatorProfileScreen() {
                 );
               })}
             </View>
-          )
-        ) : liveShorts.length === 0 ? (
-          <View style={{ paddingVertical: fx(48), alignItems: 'center' }}>
-            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: textSecondary }}>
-              No shorts yet.
-            </Text>
-          </View>
-        ) : (
-          <View style={[styles.grid, { paddingHorizontal: sidePad, gap: colGap }]}>
-            {liveShorts.map((shortItem, i) => {
-              const thumbUrl =
-                shortItem?.media?.[0]?.thumbnail_url ||
-                shortItem?.media?.[0]?.cdn_url ||
-                shortItem?.media?.[0]?.thumbnailUrl ||
-                shortItem?.media?.[0]?.url ||
-                null;
-              return (
-                <TouchableOpacity
-                  key={shortItem?.id || `short-${i}`}
-                  activeOpacity={0.9}
-                  onPress={() =>
-                    router.push(
-                      `/(tabs)/shorts?authorId=${encodeURIComponent(creator.id)}&shortId=${encodeURIComponent(String(shortItem?.id || ''))}` as never,
-                    )
-                  }
-                  style={[styles.gridTile, { width: tileWidth, height: shortHeight }]}
-                >
-                  {thumbUrl ? (
-                    <Image source={{ uri: thumbUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />
-                  ) : null}
-                  <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.65)']}
-                    style={styles.shortGradient}
-                  />
-                  <View style={styles.shortBadge}>
-                    <Play size={12} color="#FFFFFF" fill="#FFFFFF" />
-                    <Text style={styles.shortViews}>{String(shortItem?.views_count ?? shortItem?.viewsCount ?? 0)}</Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
+          );
+        })()}
       </ScrollView>
 
       {/* Two-option sheet when user has an active story */}

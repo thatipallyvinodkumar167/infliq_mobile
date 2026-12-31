@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts } from '../theme';
+import { PeopleListSkeleton } from '../components/ui/Skeleton';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { useAuth } from '../hooks/useAuth';
 import { useFollowing, type FollowingPerson } from '../hooks/useFollowing';
@@ -58,10 +59,12 @@ export default function FollowingListScreen() {
     avatar: targetUserId ? null : user?.avatar || null,
   });
   const [remoteList, setRemoteList] = useState<FollowingPerson[] | null>(null);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'Default' | 'Name'>('Default');
 
   const load = useCallback(async () => {
+    setLoading(true);
     if (targetUserId) {
       usersV2Api
         .getUserById(targetUserId)
@@ -94,6 +97,8 @@ export default function FollowingListScreen() {
         );
       } catch {
         setRemoteList([]);
+      } finally {
+        setLoading(false);
       }
       return;
     }
@@ -102,6 +107,8 @@ export default function FollowingListScreen() {
       setMe({ name: res.user.name || res.user.username || 'User', avatar: res.user.avatar || null });
     } catch {
       /* keep current user */
+    } finally {
+      setLoading(false);
     }
   }, [targetUserId, targetName]);
 
@@ -185,7 +192,9 @@ export default function FollowingListScreen() {
             <Divider />
 
             <View style={{ gap: fx(8) }}>
-              {shown.map((r) => {
+              {loading && shown.length === 0 ? (
+                <PeopleListSkeleton />
+              ) : shown.map((r) => {
                 const off = !!unfollowed[r.id];
                 return (
                   <View key={r.id} style={styles.account}>

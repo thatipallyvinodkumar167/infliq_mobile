@@ -16,6 +16,7 @@ export interface FeedPostItem {
   caption: string;
   hashtags: string[];
   likesCount: string;
+  initialLiked?: boolean;
   commentsCount: string;
   repostsCount: string;
   sharesCount: string;

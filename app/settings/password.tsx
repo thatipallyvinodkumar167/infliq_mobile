@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
+import { useAndroidKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import { authV2Api, usersV2Api } from '../../services/infliqApi';
 import { validatePassword } from '../../services/validation';
 import { fx, infliqFonts } from '../../theme';
@@ -27,6 +31,8 @@ interface SessionItem {
 }
 
 export default function PasswordSecurity() {
+  const { height: windowHeight } = useWindowDimensions();
+  const keyboardHeight = useAndroidKeyboardHeight();
   const [loading, setLoading] = useState(true);
   const [twoFa, setTwoFa] = useState(false);
   const [loginAlerts, setLoginAlerts] = useState(true);
@@ -39,6 +45,7 @@ export default function PasswordSecurity() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [changingPw, setChangingPw] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
 
   const loadSecurity = useCallback(async () => {
     setLoading(true);
@@ -130,32 +137,63 @@ export default function PasswordSecurity() {
   };
 
   const handleChangePassword = async () => {
+    setPwError(null);
     if (!currentPassword) {
-      Alert.alert('Validation Error', 'Current password is required.');
+      setPwError('Current password is required.');
       return;
     }
     const pwCheck = validatePassword(newPassword, 8);
     if (!pwCheck.valid) {
-      Alert.alert('Validation Error', pwCheck.error!);
+      setPwError(pwCheck.error!);
+      return;
+    }
+    if (!/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setPwError('Password must include at least one letter and one number.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      Alert.alert('Validation Error', 'New passwords do not match.');
+      setPwError('New passwords do not match.');
       return;
     }
 
     setChangingPw(true);
     try {
-      await authV2Api.changePassword({ currentPassword, newPassword });
+      await authV2Api.changePassword({ currentPassword, newPassword, confirmPassword });
       setPwModalOpen(false);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setPwError(null);
       Alert.alert('Password Changed', 'Your password has been updated.');
     } catch (err: any) {
-      Alert.alert('Change Password Failed', err?.message || 'Unable to change password.');
+      setPwError(err?.message || 'Unable to change password.');
     } finally {
       setChangingPw(false);
+    }
+  };
+
+  const handleRefreshToken = async () => {
+    try {
+      const rt =
+        (await SecureStore.getItemAsync('refreshToken')) ||
+        (await SecureStore.getItemAsync('infliq_refresh_token'));
+      if (!rt) {
+        showInfliqToast({ title: 'No Refresh Token', message: 'Please sign in again to obtain a refresh token.', kind: 'info' });
+        return;
+      }
+      const res: any = await authV2Api.refresh(rt);
+      const newAccess = res?.accessToken ?? res?.token;
+      if (newAccess) {
+        await AsyncStorage.setItem('auth_token', newAccess);
+        await SecureStore.setItemAsync('accessToken', newAccess).catch(() => {});
+      }
+      if (res?.refreshToken) {
+        await SecureStore.setItemAsync('refreshToken', res.refreshToken).catch(() => {});
+      }
+      await loadSecurity();
+      showInfliqToast({ title: 'Token Refreshed', message: 'Your session token has been renewed.', kind: 'info' });
+    } catch (err: any) {
+      showInfliqToast({ title: 'Refresh Failed', message: err?.message || 'Unable to refresh session token.', kind: 'error' });
     }
   };
 
@@ -212,7 +250,32 @@ export default function PasswordSecurity() {
             const ip = s.ip_address || s.ipAddress || '';
             const activeAt = s.last_active_at ? new Date(s.last_active_at).toLocaleString() : 'Active';
             const icon = (s.device_type || '').toLowerCase() === 'mobile' ? I.smartphone : I.monitor;
-            return (
+            const handleRefreshToken = async () => {
+    try {
+      const rt =
+        (await SecureStore.getItemAsync('refreshToken')) ||
+        (await SecureStore.getItemAsync('infliq_refresh_token'));
+      if (!rt) {
+        showInfliqToast({ title: 'No Refresh Token', message: 'Please sign in again to obtain a refresh token.', kind: 'info' });
+        return;
+      }
+      const res: any = await authV2Api.refresh(rt);
+      const newAccess = res?.accessToken ?? res?.token;
+      if (newAccess) {
+        await AsyncStorage.setItem('auth_token', newAccess);
+        await SecureStore.setItemAsync('accessToken', newAccess).catch(() => {});
+      }
+      if (res?.refreshToken) {
+        await SecureStore.setItemAsync('refreshToken', res.refreshToken).catch(() => {});
+      }
+      await loadSecurity();
+      showInfliqToast({ title: 'Token Refreshed', message: 'Your session token has been renewed.', kind: 'info' });
+    } catch (err: any) {
+      showInfliqToast({ title: 'Refresh Failed', message: err?.message || 'Unable to refresh session token.', kind: 'error' });
+    }
+  };
+
+  return (
               <Row
                 key={s.id}
                 icon={icon}
@@ -238,51 +301,88 @@ export default function PasswordSecurity() {
 
       <Group heading="Security alerts">
         <Row
+          icon={I.shieldCheck}
+          label="Refresh session token"
+          detail="Renew access token via POST /api/auth/refresh"
+          chevron
+          onPress={handleRefreshToken}
+        />
+        <Row
           label="Unrecognized login alerts"
           detail="Get notified about new devices"
           toggle={{ value: loginAlerts, onChange: toggleLoginAlerts }}
         />
       </Group>
 
-      <Modal visible={pwModalOpen} transparent animationType="slide" onRequestClose={() => setPwModalOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: fx(20), borderTopRightRadius: fx(20), padding: fx(20), gap: fx(14) }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(18), color: C.primary }}>Change Password</Text>
-              <TouchableOpacity onPress={() => setPwModalOpen(false)} hitSlop={8}>
-                <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: C.action }}>Cancel</Text>
-              </TouchableOpacity>
+      <Modal visible={pwModalOpen} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setPwModalOpen(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
+        >
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: 'rgba(0,0,0,0.45)',
+              justifyContent: 'flex-end',
+              paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0,
+            }}
+          >
+            <View
+              style={{
+                backgroundColor: '#FFFFFF',
+                borderTopLeftRadius: fx(20),
+                borderTopRightRadius: fx(20),
+                maxHeight: keyboardHeight > 0 ? Math.max(fx(240), windowHeight - keyboardHeight - fx(48)) : '88%',
+              }}
+            >
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ padding: fx(20), paddingBottom: fx(28), gap: fx(14) }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(18), color: C.primary }}>Change Password</Text>
+                  <TouchableOpacity onPress={() => setPwModalOpen(false)} hitSlop={8}>
+                    <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: C.action }}>Cancel</Text>
+                  </TouchableOpacity>
+                </View>
+                <Field
+                  label="Current password"
+                  value={currentPassword}
+                  onChangeText={setCurrentPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  placeholder="Enter current password"
+                />
+                <Field
+                  label="New password"
+                  value={newPassword}
+                  onChangeText={(v) => { setNewPassword(v); setPwError(null); }}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  placeholder="8+ chars with letter & number"
+                />
+                <Field
+                  label="Confirm new password"
+                  value={confirmPassword}
+                  onChangeText={(v) => { setConfirmPassword(v); setPwError(null); }}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  placeholder="Re-enter new password"
+                />
+                {pwError ? (
+                  <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: '#EF4444' }}>
+                    {pwError}
+                  </Text>
+                ) : null}
+                <PrimaryButton
+                  label={changingPw ? 'Updating...' : 'Update password'}
+                  onPress={changingPw ? () => {} : handleChangePassword}
+                />
+              </ScrollView>
             </View>
-            <Field
-              label="Current password"
-              value={currentPassword}
-              onChangeText={setCurrentPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              placeholder="Enter current password"
-            />
-            <Field
-              label="New password"
-              value={newPassword}
-              onChangeText={setNewPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              placeholder="At least 8 characters"
-            />
-            <Field
-              label="Confirm new password"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              placeholder="Re-enter new password"
-            />
-            <PrimaryButton
-              label={changingPw ? 'Updating...' : 'Update password'}
-              onPress={changingPw ? () => {} : handleChangePassword}
-            />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SettingsPage>
   );

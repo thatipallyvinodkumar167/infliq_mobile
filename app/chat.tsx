@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CommunitiesView } from '../components/chat/CommunitiesView';
 import SocketService, { ConnectionState, SocketEvent } from '../services/socketService';
 import { authFonts, fx, infliqFonts } from '../theme';
 
@@ -52,11 +53,12 @@ const CHATS = [
 ].map(([id, name, avatar]) => ({ id: id as string, name: name as string, avatar: avatar as number }));
 
 const HEADER_Y = 35;
-const LIST_TOP = 310;
+const LIST_TOP = 334;
 
 export default function ChatInboxScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [activeTab, setActiveTab] = useState<'messages' | 'communities'>('messages');
   const [query, setQuery] = useState('');
   const [latestByChat, setLatestByChat] = useState<Record<string, string>>({});
 
@@ -94,7 +96,9 @@ export default function ChatInboxScreen() {
       />
 
       {/* Header */}
-      <Text style={[styles.title, { top: y(47) }]}>Messages</Text>
+      <Text style={[styles.title, { top: y(47) }]}>
+        {activeTab === 'messages' ? 'Messages' : 'Communities'}
+      </Text>
       <Pressable onPress={() => router.back()} style={{ position: 'absolute', left: fx(24), top: y(35) }} accessibilityLabel="Back">
         <Image source={A.back} style={{ width: fx(48), height: fx(48) }} />
       </Pressable>
@@ -106,58 +110,126 @@ export default function ChatInboxScreen() {
         <Image source={A.more} style={{ width: fx(48), height: fx(48) }} />
       </Pressable>
 
-      {/* Search input: x23 y112, 384 × 55 */}
-      <View style={[styles.input, { top: y(112) }]}>
-        <Image source={A.search} style={{ width: fx(24), height: fx(24) }} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search"
-          placeholderTextColor="#667085"
-          style={styles.inputText}
-        />
-        <View style={{ width: fx(24), height: fx(24) }}>
-          <Image source={A.filter} style={{ position: 'absolute', left: fx(3), top: fx(6), width: fx(18), height: fx(11) }} />
-        </View>
+      {/* Messages / Communities Switcher */}
+      <View style={[styles.sectionTabs, { top: y(98) }]}>
+        <Pressable
+          onPress={() => setActiveTab('messages')}
+          style={[styles.sectionTab, activeTab === 'messages' && styles.sectionTabActive]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(6) }}>
+            <Text style={[styles.sectionTabText, activeTab === 'messages' && styles.sectionTabTextActive]}>
+              Messages
+            </Text>
+            <View style={{ backgroundColor: '#F3E8FF', paddingHorizontal: fx(6), paddingVertical: fx(2), borderRadius: fx(8) }}>
+              <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(9.5), color: '#5F03FF' }}>
+                Coming Soon
+              </Text>
+            </View>
+          </View>
+        </Pressable>
+        <Pressable
+          onPress={() => setActiveTab('communities')}
+          style={[styles.sectionTab, activeTab === 'communities' && styles.sectionTabActive]}
+        >
+          <Text style={[styles.sectionTabText, activeTab === 'communities' && styles.sectionTabTextActive]}>
+            Communities
+          </Text>
+        </Pressable>
       </View>
 
-      {/* Active people: x23 y196 */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ position: 'absolute', left: fx(23), right: 0, top: y(196), height: fx(75) }}
-        contentContainerStyle={{ width: fx(82 * STORIES.length) }}
-      >
-        {STORIES.map(([name, avatar], i) => (
-          <Pressable key={name} onPress={() => openRoom(`s${i}`, name)} style={{ position: 'absolute', left: fx(82 * i), top: 0, width: fx(57), height: fx(75) }}>
-            <Image source={avatar} style={[styles.storyAvatar]} contentFit="cover" />
-            <Image source={A.dotStory} style={{ position: 'absolute', left: fx(41), top: fx(36), width: fx(16), height: fx(16) }} />
-            <Text style={styles.storyName} numberOfLines={1}>{name}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      {activeTab === 'messages' ? (
+        <>
+          {/* Search input: x23 y156, 384 × 55 */}
+          <View style={[styles.input, { top: y(156) }]}>
+            <Image source={A.search} style={{ width: fx(24), height: fx(24) }} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search"
+              placeholderTextColor="#667085"
+              style={styles.inputText}
+            />
+            <View style={{ width: fx(24), height: fx(24) }}>
+              <Image source={A.filter} style={{ position: 'absolute', left: fx(3), top: fx(6), width: fx(18), height: fx(11) }} />
+            </View>
+          </View>
 
-      {/* Conversations: x24 y310 */}
-      <ScrollView
-        style={{ position: 'absolute', left: fx(24), width: fx(383), top: y(LIST_TOP), bottom: 0 }}
-        contentContainerStyle={{ height: fx(75 * filtered.length) + insets.bottom + fx(24) }}
-        showsVerticalScrollIndicator={false}
-      >
-        {filtered.map((c, i) => (
-          <Pressable key={c.id} onPress={() => openRoom(c.id, c.name)} style={{ position: 'absolute', left: 0, right: 0, top: fx(75 * i), height: fx(55) }}>
-            <Image source={c.avatar} style={styles.rowAvatar} contentFit="cover" />
-            <Image source={A.dotRow} style={{ position: 'absolute', left: fx(40.81), top: fx(39.03), width: fx(14.19), height: fx(14.19) }} />
-            <Text style={styles.rowName}>{c.name}</Text>
-            <Text style={styles.rowPreview} numberOfLines={1}>{latestByChat[c.id] ?? PREVIEW}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+          {/* Active people: x23 y228 */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ position: 'absolute', left: fx(23), right: 0, top: y(228), height: fx(75) }}
+            contentContainerStyle={{ width: fx(82 * STORIES.length) }}
+          >
+            {STORIES.map(([name, avatar], i) => (
+              <Pressable key={name} onPress={() => openRoom(`s${i}`, name)} style={{ position: 'absolute', left: fx(82 * i), top: 0, width: fx(57), height: fx(75) }}>
+                <Image source={avatar} style={[styles.storyAvatar]} contentFit="cover" />
+                <Image source={A.dotStory} style={{ position: 'absolute', left: fx(41), top: fx(36), width: fx(16), height: fx(16) }} />
+                <Text style={styles.storyName} numberOfLines={1}>{name}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+
+          {/* Conversations: x24 y334 */}
+          <ScrollView
+            style={{ position: 'absolute', left: fx(24), width: fx(383), top: y(LIST_TOP), bottom: 0 }}
+            contentContainerStyle={{ height: fx(75 * filtered.length) + insets.bottom + fx(24) }}
+            showsVerticalScrollIndicator={false}
+          >
+            {filtered.map((c, i) => (
+              <Pressable key={c.id} onPress={() => openRoom(c.id, c.name)} style={{ position: 'absolute', left: 0, right: 0, top: fx(75 * i), height: fx(55) }}>
+                <Image source={c.avatar} style={styles.rowAvatar} contentFit="cover" />
+                <Image source={A.dotRow} style={{ position: 'absolute', left: fx(40.81), top: fx(39.03), width: fx(14.19), height: fx(14.19) }} />
+                <Text style={styles.rowName}>{c.name}</Text>
+                <Text style={styles.rowPreview} numberOfLines={1}>{latestByChat[c.id] ?? PREVIEW}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </>
+      ) : (
+        <View style={{ position: 'absolute', left: 0, right: 0, top: y(156), bottom: 0 }}>
+          <CommunitiesView />
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#FFFFFF' },
+  sectionTabs: {
+    position: 'absolute',
+    left: fx(23),
+    width: fx(384),
+    height: fx(42),
+    flexDirection: 'row',
+    backgroundColor: '#F2F4F7',
+    borderRadius: fx(12),
+    padding: fx(4),
+    gap: fx(4),
+  },
+  sectionTab: {
+    flex: 1,
+    borderRadius: fx(9),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTabActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#101828',
+    shadowOpacity: 0.08,
+    shadowRadius: fx(3),
+    shadowOffset: { width: 0, height: fx(1) },
+    elevation: 2,
+  },
+  sectionTabText: {
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(14),
+    color: '#667085',
+  },
+  sectionTabTextActive: {
+    color: '#5F03FF',
+  },
   fade: { position: 'absolute', left: 0, width: fx(430), opacity: 0.9 },
   title: {
     position: 'absolute',

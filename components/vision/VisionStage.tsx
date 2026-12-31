@@ -16,6 +16,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { ChevronLeft, Maximize2, Minimize2, Pause, Play, RotateCcw, RotateCw, Settings } from 'lucide-react-native';
 import { mediaUrl, type VisionVideo } from '../../services/vision';
+import { claimPlayback, isAppInForeground, onPauseAllPlayback, releasePlayback } from '../../services/media/playbackManager';
 import { ratioToTime, seekTarget, selectableQualities } from './playbackMath';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -62,6 +63,8 @@ export default function VisionStage({
   });
   const playerRef = useRef(player);
   playerRef.current = player;
+  const stageIdRef = useRef(`vision-stage-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const focusedRef = useRef(true);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
@@ -106,10 +109,18 @@ export default function VisionStage({
   };
 
   useEffect(() => {
+    const id = stageIdRef.current;
     return () => {
+      releasePlayback(id);
+      try {
+        player.muted = true;
+        player.pause();
+      } catch {
+        // ignore if already released
+      }
       persist(positionRef.current);
     };
-  }, [videoId]);
+  }, [videoId, player]);
 
   useEffect(() => {
     if (!sourceUri || !videoId) return undefined;
@@ -138,7 +149,16 @@ export default function VisionStage({
         positionRef.current = resume;
         setPosition(resume);
       }
-      player.play();
+      if (focusedRef.current && isAppInForeground()) {
+        claimPlayback(stageIdRef.current, () => {
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+        });
+        player.play();
+      }
       setPlaybackError('');
     })().catch((error: unknown) => {
       if (!cancelled) setPlaybackError(error instanceof Error ? error.message : 'This video could not be played.');
@@ -160,7 +180,20 @@ export default function VisionStage({
         persist(currentTime);
       }
     });
-    const play = player.addListener('playingChange', ({ isPlaying }) => setPlaying(isPlaying));
+    const play = player.addListener('playingChange', ({ isPlaying }) => {
+      setPlaying(isPlaying);
+      if (isPlaying) {
+        claimPlayback(stageIdRef.current, () => {
+          try {
+            player.pause();
+          } catch {
+            // ignore
+          }
+        });
+      } else {
+        releasePlayback(stageIdRef.current);
+      }
+    });
     const playback = player.addListener('statusChange', ({ status: next, error }) => {
       setStatus(next);
       if (error?.message) setPlaybackError(error.message);
@@ -198,8 +231,30 @@ export default function VisionStage({
     return () => clearTimeout(timer);
   }, [chrome, playing, pulse, settingsOpen]);
 
+  useEffect(() => {
+    const offPause = onPauseAllPlayback(() => {
+      try {
+        playerRef.current.pause();
+      } catch {
+        // ignore
+      }
+    });
+    const id = stageIdRef.current;
+    return () => {
+      offPause();
+      releasePlayback(id);
+      try {
+        playerRef.current.pause();
+        playerRef.current.replaceAsync(null as any).catch(() => {});
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
   useFocusEffect(
     React.useCallback(() => {
+      focusedRef.current = true;
       let subscription: ScreenOrientation.Subscription | undefined;
       let alive = true;
       ScreenOrientation.unlockAsync()
@@ -219,6 +274,13 @@ export default function VisionStage({
       });
       return () => {
         alive = false;
+        focusedRef.current = false;
+        releasePlayback(stageIdRef.current);
+        try {
+          playerRef.current.pause();
+        } catch {
+          // ignore
+        }
         subscription?.remove();
         ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined);
       };

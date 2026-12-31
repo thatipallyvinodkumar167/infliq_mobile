@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import { io, type Socket } from 'socket.io-client';
+import { refreshAccessToken } from './auth/sessionManager';
 
 export type RealtimeProfile = { id: string; username: string; name: string; avatar: string | null; isVerified: boolean };
 
@@ -191,7 +192,7 @@ class RealtimeConnection {
     });
     socket.on('disconnect', () => this.emitLocal('connection', { connected: false }));
     socket.on('connect_error', (error) => this.emitLocal('connection', { connected: false, error: error.message }));
-    for (const event of ['msg:new', 'msg:receipt', 'msg:deleted', 'typing', 'presence', 'conversation:hidden', 'conversation:muted', 'call:incoming', 'call:ringing', 'call:accepted', 'call:answered-elsewhere', 'call:connected', 'call:ended', 'call:signal', 'call:peer-reconnecting', 'call:peer-reconnected', 'call:resume', 'session:expired', 'session:throttled']) {
+    for (const event of ['msg:new', 'msg:receipt', 'msg:deleted', 'typing', 'presence', 'conversation:hidden', 'conversation:muted', 'call:incoming', 'call:ringing', 'call:accepted', 'call:answered-elsewhere', 'call:connected', 'call:ended', 'call:signal', 'call:peer-reconnecting', 'call:peer-reconnected', 'call:resume', 'post:like', 'engagement:like', 'notification:new', 'notification', 'session:expired', 'session:throttled']) {
       socket.on(event, (data) => this.emitLocal(event, data));
     }
     socket.on('session:expired', () => this.refreshSession().catch(() => this.disconnect()));
@@ -276,20 +277,16 @@ class RealtimeConnection {
     return this.ack(event, payload);
   }
 
+  syncAccessToken(token: string) {
+    if (!this.socket || !token) return Promise.resolve();
+    return this.ack('auth:refresh', { token }).catch(() => {});
+  }
+
   private async refreshSession() {
-    const refreshToken = await SecureStore.getItemAsync('refreshToken');
-    if (!refreshToken || !this.socket) return;
-    const base = (process.env.EXPO_PUBLIC_API_URL || realtimeBaseUrl().replace(':3005', ':3000')).replace(/\/$/, '');
-    const response = await fetch(`${base}/api/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    });
-    if (!response.ok) return;
-    const data = await response.json();
-    if (!data.accessToken) return;
-    await SecureStore.setItemAsync('accessToken', data.accessToken);
-    await this.ack('auth:refresh', { token: data.accessToken });
+    if (!this.socket) return;
+    const newToken = await refreshAccessToken();
+    if (!newToken) return;
+    await this.ack('auth:refresh', { token: newToken });
   }
 }
 

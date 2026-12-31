@@ -42,11 +42,43 @@ export const authApi = {
   },
 
   verifyOtp(target: string, purpose: 'register' | 'reset_password' | 'login' | 'verify_contact', code: string) {
-    return apiRequest<{ success: boolean; verified: boolean }>('/auth/otp/verify', {
+    return apiRequest<{ success: boolean; verified: boolean; verificationToken?: string }>('/auth/otp/verify', {
       method: 'POST',
       auth: false,
       body: { target, purpose, code },
     });
+  },
+
+  async firebaseVerifyPhone(input: {
+    idToken: string;
+    username?: string;
+    name?: string;
+    email?: string;
+    password?: string;
+    createNew?: boolean;
+  }) {
+    const res = await apiRequest<{
+      success: boolean;
+      isNewUser?: boolean;
+      phoneVerified?: boolean;
+      accountSelectionRequired?: boolean;
+      selectionToken?: string;
+      accounts?: Array<{ id: string; username: string; name?: string }>;
+      accessToken?: string;
+      refreshToken?: string;
+      sessionId?: string;
+      user?: UserSummary;
+    }>('/auth/firebase/verify-phone', {
+      method: 'POST',
+      auth: false,
+      body: input,
+    });
+    if (res.accessToken) {
+      await tokenStorage.saveTokens(res.accessToken, res.refreshToken || '', res.sessionId);
+      await SecureStore.setItemAsync('accessToken', res.accessToken).catch(() => {});
+      if (res.refreshToken) await SecureStore.setItemAsync('refreshToken', res.refreshToken).catch(() => {});
+    }
+    return res;
   },
 
   async register(input: {
@@ -54,6 +86,8 @@ export const authApi = {
     phone?: string;
     email?: string;
     otp?: string;
+    verificationToken?: string;
+    firebaseIdToken?: string;
     password: string;
     confirmPassword?: string;
     name?: string;
@@ -95,7 +129,7 @@ export const authApi = {
     });
   },
 
-  resetPassword(input: { identifier: string; code: string; newPassword: string; confirmPassword?: string }) {
+  resetPassword(input: { identifier: string; code: string; newPassword: string; confirmPassword?: string; userId?: string }) {
     return apiRequest<{ success: boolean; message: string }>('/auth/reset-password', {
       method: 'POST',
       auth: false,

@@ -1,6 +1,7 @@
 import { File, UploadType } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { apiOrigin, getImageUrl } from './api';
+import { getValidAccessToken, refreshAccessToken } from './auth/sessionManager';
 
 export type MediaFile = {
   uri: string;
@@ -88,26 +89,39 @@ export async function uploadMultipart<T>(options: {
 }): Promise<T> {
   const file = options.file;
   if (!file?.uri) throw new Error('Choose a file before uploading.');
-  const token = (await SecureStore.getItemAsync('accessToken')) || (await SecureStore.getItemAsync('guestAccessToken'));
   const deviceId = await SecureStore.getItemAsync('deviceId');
   const disk = new File(file.uri);
-  const task = disk.createUploadTask(`${apiOrigin()}/api${options.path}`, {
-    uploadType: UploadType.MULTIPART,
-    fieldName: options.fieldName || 'media',
-    mimeType: file.type || file.mimeType || 'application/octet-stream',
-    parameters: options.fields,
-    headers: {
-      Accept: 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(deviceId ? { 'X-Device-ID': deviceId } : {}),
-    },
-    onProgress: ({ bytesSent, totalBytes }) => {
-      if (totalBytes > 0) options.onProgress?.(Math.min(1, bytesSent / totalBytes));
-    },
-  });
-  let result;
+  const runUpload = async (overrideToken?: string) => {
+    const token =
+      overrideToken ||
+      (await getValidAccessToken()) ||
+      (await SecureStore.getItemAsync('guestAccessToken'));
+    const task = disk.createUploadTask(`${apiOrigin()}/api${options.path}`, {
+      uploadType: UploadType.MULTIPART,
+      fieldName: options.fieldName || 'media',
+      mimeType: file.type || file.mimeType || 'application/octet-stream',
+      parameters: options.fields,
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(deviceId ? { 'X-Device-ID': deviceId } : {}),
+      },
+      onProgress: ({ bytesSent, totalBytes }) => {
+        if (totalBytes > 0) options.onProgress?.(Math.min(1, bytesSent / totalBytes));
+      },
+    });
+    return { result: await task.uploadAsync(), usedToken: token ?? undefined };
+  };
+
+  let uploadOutcome;
   try {
-    result = await task.uploadAsync();
+    uploadOutcome = await runUpload();
+    if (uploadOutcome.result.status === 401) {
+      const refreshed = await refreshAccessToken(uploadOutcome.usedToken);
+      if (refreshed) {
+        uploadOutcome = await runUpload(refreshed);
+      }
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Upload failed';
     if (/Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out/i.test(message)) {
@@ -115,6 +129,7 @@ export async function uploadMultipart<T>(options: {
     }
     throw error instanceof Error ? error : new Error(message);
   }
+  const result = uploadOutcome.result;
   let payload: any = {};
   try {
     payload = result.body ? JSON.parse(result.body) : {};

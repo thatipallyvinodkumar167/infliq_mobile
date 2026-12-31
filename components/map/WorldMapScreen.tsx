@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Share, StyleSheet, Text, View } from 'react-native';
 import type { Region } from 'react-native-maps';
 // Temporarily stubbed for local Android testing without Google Maps API key
@@ -18,9 +18,10 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BadgeCheck } from 'lucide-react-native';
-import { MOCK_VERIFIED_VOICE, VerifiedVoicePost } from '../../data/mockVerifiedVoice';
-import { MOCK_GLOBAL_PULSE, PULSE_COLORS, GlobalPulseItem } from '../../data/mockGlobalPulse';
-import { MOCK_HASHTAGS, TrendingHashtag } from '../../data/mockHashtags';
+import type { VerifiedVoicePost } from '../../data/mockVerifiedVoice';
+import { PULSE_COLORS, type GlobalPulseItem } from '../../data/mockGlobalPulse';
+import type { TrendingHashtag } from '../../data/mockHashtags';
+import { feedV2Api, hashtagsV2Api } from '../../services/infliqApi';
 import { MapSection, MapSectionSelector } from './MapSectionSelector';
 import { MapDetailBottomSheet, MapSheet } from './MapDetailBottomSheet';
 import { InfliqHeader, INFLIQ_HEADER_HEIGHT } from '../InfliqHeader';
@@ -67,10 +68,72 @@ export default function WorldMapScreen() {
   const [sheet, setSheet] = useState<MapSheet | null>(null);
   const [liked, setLiked] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [verifiedPosts, setVerifiedPosts] = useState<VerifiedVoicePost[]>([]);
+  const [pulseItems, setPulseItems] = useState<GlobalPulseItem[]>([]);
+  const [trendingTags, setTrendingTags] = useState<TrendingHashtag[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      feedV2Api.verified().catch(() => null),
+      feedV2Api.globalPulse().catch(() => null),
+      hashtagsV2Api.trending().catch(() => null),
+    ]).then(([vRes, pRes, hRes]: any[]) => {
+      if (!active) return;
+      const vList = Array.isArray(vRes?.posts) ? vRes.posts : Array.isArray(vRes) ? vRes : [];
+      setVerifiedPosts(
+        vList.map((p: any, i: number) => ({
+          id: String(p.id || i),
+          name: String(p.author?.name || p.author?.username || 'Creator'),
+          username: String(p.author?.username || 'creator'),
+          avatar: String(p.author?.avatar || ''),
+          category: String(p.category || 'Verified'),
+          text: String(p.caption || ''),
+          city: String(p.city || p.location || 'Global'),
+          country: String(p.country || ''),
+          timestamp: p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '',
+          likes: Number(p.likesCount ?? 0),
+          image: p.media?.[0]?.url,
+          latitude: Number(p.latitude ?? 18 + (i % 5) * 4),
+          longitude: Number(p.longitude ?? 10 + (i % 7) * 8),
+        })),
+      );
+      const pList = Array.isArray(pRes?.posts) ? pRes.posts : Array.isArray(pRes) ? pRes : [];
+      setPulseItems(
+        pList.map((p: any, i: number) => ({
+          id: String(p.id || i),
+          title: String(p.title || p.caption || 'Global Pulse'),
+          category: (p.category || 'World') as GlobalPulseItem['category'],
+          city: String(p.city || p.location || 'Global'),
+          country: String(p.country || ''),
+          description: String(p.caption || p.description || ''),
+          discussions: Number(p.commentsCount ?? p.discussions ?? 0),
+          latitude: Number(p.latitude ?? 15 + (i % 5) * 5),
+          longitude: Number(p.longitude ?? -20 + (i % 7) * 12),
+        })),
+      );
+      const hList = Array.isArray(hRes?.hashtags) ? hRes.hashtags : Array.isArray(hRes) ? hRes : [];
+      setTrendingTags(
+        hList.map((h: any, i: number) => ({
+          id: String(h.id || h.tag || i),
+          tag: String(h.tag?.startsWith('#') ? h.tag : `#${h.tag || 'infliq'}`),
+          rank: Number(h.rank ?? i + 1),
+          region: String(h.region || 'Global'),
+          country: String(h.country || 'World'),
+          posts: Number(h.postsCount ?? h.posts ?? 0),
+          latitude: Number(h.latitude ?? 20 + (i % 5) * 6),
+          longitude: Number(h.longitude ?? 0 + (i % 7) * 10),
+        })),
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const hashtagPins = useMemo(
-    () => clusterHashtags(MOCK_HASHTAGS, region.latitudeDelta),
-    [region.latitudeDelta]
+    () => clusterHashtags(trendingTags, region.latitudeDelta),
+    [trendingTags, region.latitudeDelta]
   );
 
   const openVoice = (post: VerifiedVoicePost) => {
@@ -131,7 +194,7 @@ export default function WorldMapScreen() {
         showsCompass
         onRegionChangeComplete={setRegion}
       >
-        {section === 'verified' && MOCK_VERIFIED_VOICE.map((post) => (
+        {section === 'verified' && verifiedPosts.map((post) => (
           <Marker
             key={post.id}
             coordinate={{ latitude: post.latitude, longitude: post.longitude }}
@@ -144,14 +207,14 @@ export default function WorldMapScreen() {
             </View>
           </Marker>
         ))}
-        {section === 'pulse' && MOCK_GLOBAL_PULSE.map((item) => (
+        {section === 'pulse' && pulseItems.map((item) => (
           <Marker
             key={item.id}
             coordinate={{ latitude: item.latitude, longitude: item.longitude }}
             tracksViewChanges={false}
             onPress={() => openPulse(item)}
           >
-            <View style={[styles.pulsePin, { backgroundColor: PULSE_COLORS[item.category] }]}>
+            <View style={[styles.pulsePin, { backgroundColor: PULSE_COLORS[item.category] || '#5F03FF' }]}>
               <Text style={styles.pulseText}>{item.category.slice(0, 1)}</Text>
             </View>
           </Marker>

@@ -1,9 +1,20 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { usersV2Api } from '../../services/infliqApi';
-import { fx, infliqFonts } from '../../theme';
+import {
+  getPlanByTier,
+  MEMBERSHIP_PLANS,
+  MembershipBadge,
+  type MembershipPlanConfig,
+  type MembershipTier,
+  resolveMembershipTier,
+} from '../../components/ui/MembershipBadge';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { C, Group, InfoCard, Intro, PrimaryButton, Row, SectionDivider, SettingsPage, settingsIcons, useToggles } from '../../components/ui/SettingsKit';
+import { useAuth } from '../../hooks/useAuth';
+import { paymentsV2Api, usersV2Api } from '../../services/infliqApi';
+import { fx, infliqFonts } from '../../theme';
 
 // Figma: Verified 4:24495
 const I = {
@@ -14,49 +25,291 @@ const I = {
 };
 
 export default function Verified() {
+  const { user, updateUser } = useAuth();
   const t = useToggles({ badge: true });
   const [status, setStatus] = useState<'verified' | 'pending' | 'eligible'>('verified');
+  const [activeTier, setActiveTier] = useState<MembershipTier | null>(() => resolveMembershipTier(user as any, null));
+  const [selectedTier, setSelectedTier] = useState<MembershipTier>('blue');
+  const [pendingOrder, setPendingOrder] = useState<{ id: string; txnid?: string; tier: MembershipTier } | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [loadingOrders, setLoadingOrders] = useState(true);
+
+  const displayName = (user as any)?.displayName || user?.name || user?.username || 'User';
+  const activePlan = getPlanByTier(activeTier);
+
+  const syncMembershipState = useCallback(async () => {
+    setLoadingOrders(true);
+    try {
+      const [verRes, ordersRes]: [any, any] = await Promise.all([
+        usersV2Api.getVerificationRequest().catch(() => null),
+        paymentsV2Api.listOrders().catch(() => null),
+      ]);
+
+      if (verRes?.status === 'pending' || verRes?.status === 'eligible' || verRes?.status === 'verified') {
+        setStatus(verRes.status);
+      }
+
+      const ordersList: Array<Record<string, any>> = Array.isArray(ordersRes)
+        ? ordersRes
+        : Array.isArray(ordersRes?.orders)
+          ? ordersRes.orders
+          : Array.isArray(ordersRes?.data)
+            ? ordersRes.data
+            : [];
+
+      const resolved = resolveMembershipTier(user as any, ordersList);
+      setActiveTier(resolved);
+      if (resolved) {
+        setSelectedTier(resolved);
+        if ((user as any)?.membershipTier !== resolved) {
+          updateUser({ membershipTier: resolved } as any);
+        }
+      }
+    } finally {
+      setLoadingOrders(false);
+    }
+  }, [user, updateUser]);
 
   useEffect(() => {
-    usersV2Api
-      .getVerificationRequest()
-      .then((res: any) => {
-        if (res?.status === 'pending' || res?.status === 'eligible' || res?.status === 'verified') {
-          setStatus(res.status);
-        }
-      })
-      .catch(() => {});
-  }, []);
+    syncMembershipState();
+  }, [syncMembershipState]);
 
   const handleApply = async () => {
     try {
       await usersV2Api.submitVerificationRequest({ category: 'creator', reason: 'Official INFLIQ creator account' });
       setStatus('pending');
-      Alert.alert('Submitted', 'Your verification request has been submitted for review.');
+      showInfliqToast({ title: 'Submitted', message: 'Your verification request has been submitted for review.', kind: 'info' });
     } catch (err: any) {
-      Alert.alert('Verification', err?.message || 'Verification request submitted.');
+      Alert.alert('Verification', err?.message || 'Unable to submit verification request.');
     }
   };
 
+  const handleStartPayment = async (plan: MembershipPlanConfig) => {
+    if (paying) return;
+    if (activeTier === plan.tier) {
+      showInfliqToast({ title: 'Already Active', message: `Your ${plan.name} membership is already active.`, kind: 'info' });
+      return;
+    }
+
+    setPaying(true);
+    try {
+      const res: any = await paymentsV2Api.createOrder({
+        amountMinor: plan.amountMinor,
+        purpose: 'badge',
+        firstname: displayName,
+        email: (user as any)?.email || `${user?.username || 'member'}@infliq.app`,
+        phone: (user as any)?.phone || '9999999999',
+      });
+
+      const orderId = res?.order?.id || res?.orderId || res?.id;
+      const checkout = res?.checkout || res?.order?.checkout || {};
+      const paymentUrl = checkout?.paymentUrl || res?.paymentUrl;
+
+      if (!orderId) {
+        throw new Error('Order creation did not return a valid order ID.');
+      }
+
+      setPendingOrder({ id: String(orderId), txnid: checkout?.txnid, tier: plan.tier });
+
+      if (paymentUrl) {
+        const supported = await Linking.canOpenURL(paymentUrl).catch(() => false);
+        if (supported) {
+          await Linking.openURL(paymentUrl);
+        } else {
+          Alert.alert('Complete Payment', `Open checkout URL to complete your ${plan.name} payment, then tap Verify Payment below.`);
+        }
+      } else {
+        Alert.alert(
+          'Checkout Initiated',
+          `Order ${orderId} created for ${plan.name}. Complete payment and tap Verify Payment to confirm with the server.`,
+        );
+      }
+    } catch (err: any) {
+      showInfliqToast({
+        title: 'Payment Failed',
+        message: err?.message || 'Unable to initiate membership payment. No badge was assigned.',
+        kind: 'error',
+      });
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleVerifyPendingOrder = async () => {
+    if (!pendingOrder || verifyingPayment) return;
+    setVerifyingPayment(true);
+    try {
+      const verifyRes: any = await paymentsV2Api.verifyOrder(pendingOrder.id, {
+        txnid: pendingOrder.txnid,
+        tier: pendingOrder.tier,
+      });
+
+      const orderObj = verifyRes?.order || verifyRes || {};
+      const orderStatus = String(orderObj?.status || '').toLowerCase();
+      const verified =
+        verifyRes?.success === true &&
+        ['captured', 'paid', 'verified', 'success', 'completed'].includes(orderStatus);
+
+      if (verified) {
+        setPendingOrder(null);
+        setActiveTier(pendingOrder.tier);
+        updateUser({ membershipTier: pendingOrder.tier } as any);
+        showInfliqToast({
+          title: 'Membership Activated',
+          message: `${getPlanByTier(pendingOrder.tier)?.name || 'Badge'} verified and assigned to your profile.`,
+          kind: 'published',
+        });
+        await syncMembershipState();
+      } else if (orderStatus === 'pending' || orderStatus === 'initiated') {
+        showInfliqToast({
+          title: 'Payment Pending',
+          message: 'Payment is still pending confirmation. Complete checkout and try verifying again.',
+          kind: 'info',
+        });
+      } else {
+        setPendingOrder(null);
+        showInfliqToast({
+          title: 'Payment Not Verified',
+          message: `Order status: ${orderStatus || 'failed'}. Badge was not assigned.`,
+          kind: 'error',
+        });
+      }
+    } catch (err: any) {
+      showInfliqToast({
+        title: 'Verification Failed',
+        message: err?.message || 'Could not verify payment with the server.',
+        kind: 'error',
+      });
+    } finally {
+      setVerifyingPayment(false);
+    }
+  };
+
+  const selectedPlan = getPlanByTier(selectedTier) || MEMBERSHIP_PLANS[0];
+
   return (
-    <SettingsPage title="Verified" section="More info & Support" note="Verification confirms authenticity, not endorsement.">
+    <SettingsPage title="Verified" section="More info & Support" note="Membership badges are assigned only after server-side payment verification.">
       {/* Identity block: 18 vertical padding, 12 gap, centred */}
       <View style={{ alignItems: 'center', gap: fx(12), paddingVertical: fx(18) }}>
-        <Image source={I.avatar64} style={{ width: fx(64), height: fx(64), borderRadius: fx(32) }} />
-        <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(18), lineHeight: fx(24), color: C.primary }}>John Doe</Text>
+        <Image source={((user as any)?.avatarUrl || user?.avatar) ? { uri: (user as any)?.avatarUrl || user?.avatar } : I.avatar64} style={{ width: fx(64), height: fx(64), borderRadius: fx(32) }} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(6) }}>
+          <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(18), lineHeight: fx(24), color: C.primary }}>{displayName}</Text>
+          {activeTier ? <MembershipBadge tier={activeTier} size={fx(18)} /> : null}
+        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(8) }}>
-          {/* 16px slot; the badge svg overflows it by 2.42% / 4.09% as in Figma */}
-          <View style={{ width: fx(16), height: fx(16) }}>
-            <Image source={I.badge} style={{ position: 'absolute', left: fx(-0.39), top: fx(-0.65), width: fx(16.77), height: fx(17.31) }} />
-          </View>
-          <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), lineHeight: fx(24), color: C.primary }}>Verified</Text>
+          {activePlan ? (
+            <>
+              <MembershipBadge tier={activePlan.tier} size={fx(16)} />
+              <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), lineHeight: fx(24), color: activePlan.color }}>
+                {activePlan.name} Active
+              </Text>
+            </>
+          ) : (
+            <>
+              <View style={{ width: fx(16), height: fx(16) }}>
+                <Image source={I.badge} style={{ position: 'absolute', left: fx(-0.39), top: fx(-0.65), width: fx(16.77), height: fx(17.31) }} />
+              </View>
+              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), lineHeight: fx(24), color: C.primary }}>Verified</Text>
+            </>
+          )}
         </View>
       </View>
-      <Intro heading="Authentically you" text="Your verified badge helps people know they're connecting with the real you." />
+
+      <Intro heading="Authentically you" text="Choose a Blue, Purple, or Gold membership badge. Badges activate automatically after backend payment verification." />
+
+      {/* Three Payment-Based Membership Badges */}
+      <View style={styles.sectionHeaderRow}>
+        <Text style={styles.sectionTitle}>Membership Badges</Text>
+        {loadingOrders ? <ActivityIndicator size="small" color="#7D3CF8" /> : null}
+      </View>
+
+      <View style={styles.plansList}>
+        {MEMBERSHIP_PLANS.map((plan) => {
+          const isSelected = selectedTier === plan.tier;
+          const isActive = activeTier === plan.tier;
+          return (
+            <Pressable
+              key={plan.tier}
+              onPress={() => setSelectedTier(plan.tier)}
+              style={[
+                styles.planCard,
+                {
+                  borderColor: isSelected ? plan.color : '#E2E8F0',
+                  backgroundColor: isSelected ? plan.bgSoft : '#FFFFFF',
+                },
+              ]}
+            >
+              <View style={styles.planTopRow}>
+                <View style={styles.planTitleRow}>
+                  <MembershipBadge tier={plan.tier} size={fx(22)} />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.planNameLine}>
+                      <Text style={[styles.planName, { color: C.primary }]}>{plan.name}</Text>
+                      {isActive ? (
+                        <View style={[styles.activePill, { backgroundColor: plan.color }]}>
+                          <Text style={styles.activePillText}>Active</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.planSubtitle}>{plan.subtitle}</Text>
+                  </View>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.planPrice, { color: plan.color }]}>{plan.priceDisplay}</Text>
+                  <Text style={styles.planPeriod}>{plan.billingPeriod}</Text>
+                </View>
+              </View>
+
+              <View style={styles.benefitsList}>
+                {plan.benefits.map((b) => (
+                  <View key={b} style={styles.benefitRow}>
+                    <Ionicons name="checkmark" size={fx(14)} color={plan.color} />
+                    <Text style={styles.benefitText}>{b}</Text>
+                  </View>
+                ))}
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {pendingOrder ? (
+        <View style={styles.pendingBox}>
+          <Text style={styles.pendingTitle}>Pending Payment Verification</Text>
+          <Text style={styles.pendingDesc}>
+            Order #{pendingOrder.id} ({getPlanByTier(pendingOrder.tier)?.name}) is awaiting server confirmation.
+          </Text>
+          <PrimaryButton
+            label={verifyingPayment ? 'Verifying Payment...' : 'Verify Payment'}
+            onPress={handleVerifyPendingOrder}
+          />
+        </View>
+      ) : (
+        <PrimaryButton
+          label={
+            paying
+              ? 'Starting Checkout...'
+              : activeTier === selectedPlan.tier
+                ? `${selectedPlan.name} Active`
+                : activeTier
+                  ? `Switch to ${selectedPlan.name} (${selectedPlan.priceDisplay})`
+                  : `Get ${selectedPlan.name} (${selectedPlan.priceDisplay})`
+          }
+          onPress={() => handleStartPayment(selectedPlan)}
+        />
+      )}
+
+      <SectionDivider />
+
       <InfoCard
         icon={I.badgeCheck}
-        title="Your account is verified"
-        text="Identity confirmed on October 12, 2026. Your badge is visible on your profile and posts."
+        title={activePlan ? `${activePlan.name} verified` : 'Your account is verified'}
+        text={
+          activePlan
+            ? `Your ${activePlan.name} membership is verified and visible on your profile and posts.`
+            : 'Identity confirmed. Upgrade to Blue, Purple, or Gold to display a colored membership badge.'
+        }
       />
       <Group heading="Your verification">
         <Row icon={I.contact} label="Identity verification" detail="Government-issued ID confirmed" value="Complete" chevron />
@@ -78,3 +331,108 @@ export default function Verified() {
     </SettingsPage>
   );
 }
+
+const styles = StyleSheet.create({
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: fx(8),
+    marginBottom: fx(10),
+  },
+  sectionTitle: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(16),
+    color: C.primary,
+  },
+  plansList: {
+    gap: fx(12),
+    marginBottom: fx(14),
+  },
+  planCard: {
+    borderWidth: 1.5,
+    borderRadius: fx(16),
+    padding: fx(14),
+    gap: fx(10),
+  },
+  planTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: fx(10),
+  },
+  planTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(10),
+    flex: 1,
+  },
+  planNameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(8),
+  },
+  planName: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(15),
+  },
+  planSubtitle: {
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(12),
+    color: '#64748B',
+    marginTop: fx(2),
+  },
+  planPrice: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(15),
+  },
+  planPeriod: {
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(11),
+    color: '#64748B',
+  },
+  activePill: {
+    paddingHorizontal: fx(8),
+    paddingVertical: fx(2),
+    borderRadius: fx(999),
+  },
+  activePillText: {
+    fontFamily: infliqFonts.semiBold,
+    fontSize: fx(10),
+    color: '#FFFFFF',
+  },
+  benefitsList: {
+    gap: fx(6),
+    paddingLeft: fx(4),
+  },
+  benefitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(8),
+  },
+  benefitText: {
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(12),
+    color: '#334155',
+    flex: 1,
+  },
+  pendingBox: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: fx(14),
+    padding: fx(12),
+    gap: fx(8),
+    marginBottom: fx(8),
+  },
+  pendingTitle: {
+    fontFamily: infliqFonts.bold,
+    fontSize: fx(13),
+    color: '#92400E',
+  },
+  pendingDesc: {
+    fontFamily: infliqFonts.regular,
+    fontSize: fx(12),
+    color: '#78350F',
+  },
+});

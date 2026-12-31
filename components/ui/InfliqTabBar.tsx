@@ -7,7 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../hooks/useAuth';
 import { getCreateAccess } from '../../services/createPermissions';
-import { fx } from '../../theme';
+import { appStore } from '../../store';
+import { fx, useTheme } from '../../theme';
 import { UserAvatar } from './UserAvatar';
 
 // Figma bottom navigation (e.g. 4:19558 Home, 4:20857 Profile, 4:20552 Videos).
@@ -83,6 +84,7 @@ const SLOTS: Slot[] = [
 ];
 
 export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
+  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
@@ -115,6 +117,9 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
 
   // "+" follows Figma: Access screen (4:20802) until gallery, camera and mic are allowed, then the create menu (4:21321).
   const openCreate = async () => {
+    if (current && current !== 'create') {
+      appStore.getState().setLastNonCreateTab(current);
+    }
     const access = await getCreateAccess();
     router.push((access === 'granted' ? '/create-menu' : '/access') as never);
   };
@@ -128,21 +133,39 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
     <View style={[styles.bar, { height }, onHome && styles.homeShadow]} pointerEvents="box-none">
       {/* Background per Figma frame */}
       {onHome ? (
-        <View style={[StyleSheet.absoluteFill, styles.homeBg]} />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.surfaceDefault }]} />
       ) : onVideo ? (
         <View style={[StyleSheet.absoluteFill, styles.videoBg]} />
       ) : Platform.OS === 'android' ? (
-        <View style={[StyleSheet.absoluteFill, styles.frostFallback]} />
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: theme.isDark ? 'rgba(11,13,24,0.92)' : 'rgba(255,255,255,0.85)' },
+          ]}
+        />
       ) : (
-        <BlurView intensity={30} tint="light" style={StyleSheet.absoluteFill}>
-          <View style={[StyleSheet.absoluteFill, styles.frostTint]} />
+        <BlurView intensity={30} tint={theme.isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill}>
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: theme.isDark ? 'rgba(11,13,24,0.45)' : 'rgba(255,255,255,0.1)' },
+            ]}
+          />
         </BlurView>
       )}
-      {!onVideo && <View style={styles.topBorder} />}
+      {!onVideo && (
+        <View
+          style={[
+            styles.topBorder,
+            { backgroundColor: theme.isDark ? theme.colors.borderSubtle : '#DFDFDF' },
+          ]}
+        />
+      )}
 
       {SLOTS.map((slot) => {
         const active = current === slot.route;
-        const ic = slot.icon(active, onVideo);
+        const darkIcons = onVideo || theme.isDark;
+        const ic = slot.icon(active, darkIcons);
         return (
           <TouchableOpacity
             key={slot.route}
@@ -153,9 +176,16 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
             style={[styles.hit, { left: fx(slot.left + ic.w / 2 - 30) }]}
           >
             <View style={{ marginTop: fx(slot.top - 22 + (ic.dy ?? 0)), marginLeft: fx(ic.dx ?? 0) }}>
-              <Image source={ic.src} style={{ width: fx(ic.w), height: fx(ic.h) }} contentFit="contain" />
-              {/* Home active state adds a 14px black dot over the globe (4:19568) */}
-              {slot.route === 'index' && active && !onVideo ? <View style={styles.globeDot} /> : null}
+              <Image
+                source={ic.src}
+                tintColor={active ? '#5F03FF' : undefined}
+                style={{ width: fx(ic.w), height: fx(ic.h) }}
+                contentFit="contain"
+              />
+              {/* Home active state adds a 14px dot over the globe (4:19568) */}
+              {slot.route === 'index' && active && !darkIcons ? (
+                <View style={[styles.globeDot, { backgroundColor: '#5F03FF' }]} />
+              ) : null}
             </View>
           </TouchableOpacity>
         );
@@ -173,7 +203,7 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
           <UserAvatar
             uri={user?.avatar}
             size={profileActive ? fx(35) : fx(31)}
-            ringColor={profileActive ? (onVideo ? '#FFFFFF' : '#101828') : undefined}
+            ringColor={profileActive ? '#5F03FF' : undefined}
             ringWidth={profileActive ? 2 : 0}
           />
         </View>

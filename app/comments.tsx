@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UserAvatar } from '../components/ui/UserAvatar';
+import { showInfliqToast } from '../components/ui/InfliqToast';
+import { CommentsSkeleton } from '../components/ui/Skeleton';
 import { useAuth } from '../hooks/useAuth';
+import { useAndroidKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { engagementV2Api, type ReactionType } from '../services/infliqApi';
+import { useAppStore } from '../store';
 import { validateComment } from '../services/validation';
 import { fx, infliqFonts } from '../theme';
 
@@ -23,7 +28,27 @@ const A = {
   send: require('../assets/figma/comments/send.svg'),
 };
 
-type Comment = { id: string; authorId?: string; avatar: string | null; name: string; time: string; text: string; likesCount: number; replies: number };
+type Comment = { id: string; authorId?: string; avatar: string | null; name: string; time: string; text: string; likesCount: number; replies: number; initialLiked?: boolean };
+
+function formatRelativeTime(raw?: string): string {
+  if (!raw) return 'now';
+  const ts = new Date(raw).getTime();
+  if (!Number.isFinite(ts)) return 'now';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks < 4) return weeks === 1 ? '1 week ago' : `${weeks} weeks ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return months === 1 ? '1 month ago' : `${months} months ago`;
+  const years = Math.floor(days / 365);
+  return years === 1 ? '1 year ago' : `${years} years ago`;
+}
 
 /** Reaction buttons: 47px boxes at Figma y 767; icon rect inside each box. */
 const REACTIONS: { key: ReactionType; left: number; icon: number; x: number; y: number; w: number; h: number }[] = [
@@ -40,8 +65,21 @@ const r = (y: number) => fx(y - SHEET_TOP); // Figma y → y inside the sheet
 export default function CommentsScreen() {
   const router = useRouter();
   const { user } = useAuth();
-  const params = useLocalSearchParams<{ postId?: string }>();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const keyboardHeight = useAndroidKeyboardHeight();
+  const params = useLocalSearchParams<{ postId?: string; commentId?: string }>();
   const postId = typeof params.postId === 'string' ? params.postId : '';
+  const highlightCommentId = typeof params.commentId === 'string' ? params.commentId : '';
+  const commentsOff = useAppStore((s) => !!(postId && s.commentsDisabledPostIds[postId]));
+
+  const defaultSheetH = Math.min(fx(932 - SHEET_TOP), Math.round((windowHeight - insets.top) * 0.78));
+  const sheetHeight =
+    keyboardHeight > 0
+      ? Math.max(fx(260), Math.min(defaultSheetH, windowHeight - insets.top - keyboardHeight - fx(12)))
+      : defaultSheetH;
+  const scrollHeight = Math.max(fx(80), sheetHeight - fx(221));
+  const footerOffset = sheetHeight - defaultSheetH;
 
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(!!postId);
@@ -59,20 +97,27 @@ export default function CommentsScreen() {
     try {
       const res: any = await engagementV2Api.getComments(postId, 'newest');
       const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
-      setComments(
-        raw.map((c) => ({
-          id: String(c.id),
-          authorId: c.author?.id || c.author_id || c.user?.id || c.user_id ? String(c.author?.id || c.author_id || c.user?.id || c.user_id) : undefined,
-          avatar: c.author?.avatar || c.user?.avatar || null,
-          name: String(c.author?.name || c.author?.username || c.user?.name || 'User'),
-          time: c.created_at || c.createdAt ? 'now' : '',
-          text: String(c.body || c.text || c.content || ''),
-          likesCount: Number(c.likes_count ?? c.likesCount ?? 0),
-          replies: Number(c.replies_count ?? c.repliesCount ?? 0),
-        })),
-      );
+      const mapped: Comment[] = raw.map((c) => ({
+        id: String(c.id),
+        authorId: c.author?.id || c.author_id || c.user?.id || c.user_id ? String(c.author?.id || c.author_id || c.user?.id || c.user_id) : undefined,
+        avatar: c.author?.avatar || c.user?.avatar || null,
+        name: String(c.author?.name || c.author?.username || c.user?.name || 'User'),
+        time: formatRelativeTime(c.created_at || c.createdAt),
+        text: String(c.body || c.text || c.content || ''),
+        likesCount: Number(c.likes_count ?? c.likesCount ?? 0),
+        replies: Number(c.replies_count ?? c.repliesCount ?? 0),
+        initialLiked: Boolean(c.isLiked ?? c.is_liked ?? c.viewer_liked ?? false),
+      }));
+      setComments(mapped);
+      setLiked((prev) => {
+        const next = { ...prev };
+        for (const m of mapped) {
+          if (m.initialLiked) next[m.id] = true;
+        }
+        return next;
+      });
     } catch (err: any) {
-      Alert.alert('Comments Error', err?.message || 'Unable to load comments.');
+      showInfliqToast({ title: 'Comments Error', message: err?.message || 'Unable to load comments.', kind: 'error' });
     } finally {
       setLoading(false);
     }
@@ -85,11 +130,11 @@ export default function CommentsScreen() {
   const send = async () => {
     const check = validateComment(draft);
     if (!check.valid) {
-      Alert.alert('Validation Error', check.error!);
+      showInfliqToast({ title: 'Validation Error', message: check.error!, kind: 'error' });
       return;
     }
     if (!postId) {
-      Alert.alert('Error', 'Missing post identifier.');
+      showInfliqToast({ title: 'Error', message: 'Missing post identifier.', kind: 'error' });
       return;
     }
     const text = draft.trim();
@@ -117,26 +162,30 @@ export default function CommentsScreen() {
       }
     } catch (err: any) {
       setDraft(text);
-      Alert.alert('Comment Failed', err?.message || 'Unable to post comment.');
+      showInfliqToast({ title: 'Comment Failed', message: err?.message || 'Unable to post comment.', kind: 'error' });
     }
   };
 
   return (
     <View style={styles.backdrop}>
       <Pressable style={StyleSheet.absoluteFill} onPress={() => router.back()} accessibilityLabel="Close comments" />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetWrap}>
-        <View style={styles.sheet}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[styles.sheetWrap, Platform.OS === 'android' && keyboardHeight > 0 ? { bottom: keyboardHeight } : null]}
+      >
+        <View style={[styles.sheet, { height: sheetHeight }]}>
           <Pressable onPress={() => router.back()} hitSlop={16} style={{ position: 'absolute', left: fx(182), top: r(252) }}>
             <Image source={A.handle} style={{ width: fx(66), height: fx(4) }} />
           </Pressable>
 
-          {/* Comments Scroll: x23 y280, 385 × 476 */}
+          {/* Comments Scroll: x23 y280, 385 × scrollHeight */}
           <ScrollView
-            style={{ position: 'absolute', left: fx(23), top: r(280), width: fx(385), height: fx(476) }}
+            style={{ position: 'absolute', left: fx(23), top: r(280), width: fx(385), height: scrollHeight }}
+            keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             {loading ? (
-              <ActivityIndicator size="small" color="#5F03FF" style={{ marginTop: fx(40) }} />
+              <CommentsSkeleton />
             ) : comments.length === 0 ? (
               <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', textAlign: 'center', marginTop: fx(40) }}>
                 No comments yet. Be the first to comment!
@@ -144,8 +193,15 @@ export default function CommentsScreen() {
             ) : (
               comments.map((c) => {
                 const on = !!liked[c.id];
+                const isHighlighted = Boolean(highlightCommentId && c.id === highlightCommentId);
                 return (
-                  <View key={c.id} style={{ height: fx(68) }}>
+                  <View
+                    key={c.id}
+                    style={[
+                      { height: fx(68) },
+                      isHighlighted && { backgroundColor: 'rgba(95, 3, 255, 0.10)', borderRadius: fx(12) },
+                    ]}
+                  >
                     <Pressable
                       onPress={() => {
                         if (!c.authorId) return;
@@ -164,7 +220,24 @@ export default function CommentsScreen() {
                       <Text style={[styles.name, { left: fx(71), top: fx(10) }]} numberOfLines={1}>{c.name}</Text>
                     </Pressable>
                     <Text style={[styles.body, { left: fx(185), top: fx(10) }]}>{c.time}</Text>
-                    <Text style={[styles.body, { left: fx(71), top: fx(28), width: fx(200) }]} numberOfLines={1}>{c.text}</Text>
+                    <Pressable
+                      onLongPress={() => {
+                        if (!user?.id || c.authorId !== user.id) return;
+                        Alert.alert('Delete Comment', 'Remove this comment?', [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Delete',
+                            style: 'destructive',
+                            onPress: () => {
+                              setComments((prev) => prev.filter((x) => x.id !== c.id));
+                              engagementV2Api.deleteComment(c.id).catch(() => {});
+                            },
+                          },
+                        ]);
+                      }}
+                    >
+                      <Text style={[styles.body, { left: fx(71), top: fx(28), width: fx(200) }]} numberOfLines={1}>{c.text}</Text>
+                    </Pressable>
 
                     <Pressable
                       onPress={() => {
@@ -178,10 +251,19 @@ export default function CommentsScreen() {
                     >
                       <Image
                         source={A.fingerLove}
-                        style={{ position: 'absolute', left: fx(5.17), top: fx(2.55), width: fx(16.35), height: fx(23.25), opacity: on ? 0.55 : 1 }}
+                        style={{
+                          position: 'absolute',
+                          left: fx(5.17),
+                          top: fx(2.55),
+                          width: fx(16.35),
+                          height: fx(23.25),
+                          tintColor: on ? '#FF3B5C' : undefined,
+                        }}
                       />
                     </Pressable>
-                    <Text style={[styles.count, { left: fx(273), top: fx(36) }]}>{String(c.likesCount + (on ? 1 : 0))}</Text>
+                    <Text style={[styles.count, { left: fx(273), top: fx(36) }, on && { color: '#FF3B5C' }]}>
+                      {String(Math.max(0, c.likesCount + (on ? (c.initialLiked ? 0 : 1) : c.initialLiked ? -1 : 0)))}
+                    </Text>
 
                     <Pressable
                       onPress={() => {
@@ -200,7 +282,7 @@ export default function CommentsScreen() {
             )}
           </ScrollView>
 
-          <Image source={A.line} style={[styles.line, { top: r(763) }]} />
+          <Image source={A.line} style={[styles.line, { top: r(763) + footerOffset }]} />
 
           {REACTIONS.map((x) => (
             <Pressable
@@ -215,7 +297,7 @@ export default function CommentsScreen() {
               }}
               style={[
                 styles.reaction,
-                { left: fx(x.left), top: r(767) },
+                { left: fx(x.left), top: r(767) + footerOffset },
                 reaction === x.key && { backgroundColor: 'rgba(95,3,255,0.1)' },
               ]}
               accessibilityLabel={`React ${x.key}`}
@@ -224,23 +306,33 @@ export default function CommentsScreen() {
             </Pressable>
           ))}
 
-          <Image source={A.line} style={[styles.line, { top: r(823) }]} />
+          <Image source={A.line} style={[styles.line, { top: r(823) + footerOffset }]} />
 
-          <View style={[styles.avatar, { left: fx(23), top: r(840) }]}>
-            <UserAvatar uri={user?.avatar} size={fx(48)} />
-          </View>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            onSubmitEditing={send}
-            placeholder="Type Comment"
-            placeholderTextColor="#000000"
-            returnKeyType="send"
-            style={[styles.input, { top: r(847) }]}
-          />
-          <Pressable onPress={send} style={[styles.send, { top: r(837) }]} accessibilityLabel="Send comment">
-            <Image source={A.send} style={{ width: fx(24), height: fx(24) }} />
-          </Pressable>
+          {commentsOff ? (
+            <View style={{ position: 'absolute', left: fx(23), right: fx(23), top: r(844) + footerOffset, alignItems: 'center' }}>
+              <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: '#667085' }}>
+                Comments are turned off for this post.
+              </Text>
+            </View>
+          ) : (
+            <>
+              <View style={[styles.avatar, { left: fx(23), top: r(840) + footerOffset }]}>
+                <UserAvatar uri={user?.avatar} size={fx(48)} />
+              </View>
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                onSubmitEditing={send}
+                placeholder="Type Comment"
+                placeholderTextColor="#000000"
+                returnKeyType="send"
+                style={[styles.input, { top: r(847) + footerOffset }]}
+              />
+              <Pressable onPress={send} style={[styles.send, { top: r(837) + footerOffset }]} accessibilityLabel="Send comment">
+                <Image source={A.send} style={{ width: fx(24), height: fx(24) }} />
+              </Pressable>
+            </>
+          )}
         </View>
       </KeyboardAvoidingView>
     </View>
@@ -265,12 +357,12 @@ const styles = StyleSheet.create({
   name: { position: 'absolute', fontFamily: infliqFonts.bold, fontSize: fx(14), color: '#000000', maxWidth: fx(112) },
   body: { position: 'absolute', fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#000000' },
   count: { position: 'absolute', width: fx(29), fontFamily: infliqFonts.bold, fontSize: fx(12), color: '#000000' },
-  line: { position: 'absolute', left: 0, width: fx(430), height: 1 },
+  line: { position: 'absolute', left: 0, width: '100%', height: 1 },
   reaction: { position: 'absolute', width: fx(47), height: fx(47), borderRadius: fx(23.5) },
   input: {
     position: 'absolute',
-    left: fx(106),
-    width: fx(240),
+    left: fx(86),
+    right: fx(84),
     height: fx(36),
     padding: 0,
     fontFamily: infliqFonts.regular,
@@ -279,7 +371,7 @@ const styles = StyleSheet.create({
   },
   send: {
     position: 'absolute',
-    left: fx(357),
+    right: fx(16),
     width: fx(52),
     height: fx(55),
     borderRadius: fx(10),

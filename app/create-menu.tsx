@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
@@ -15,52 +16,34 @@ const A = {
   short: require('../assets/figma/access/i-short.svg'),
   story: require('../assets/figma/access/i-story.svg'),
   live: require('../assets/figma/access/i-live.svg'),
-  hashtag: require('../assets/figma/access/i-hashtag.svg'),
-  h1: require('../assets/figma/access/i-hashtag-v1.svg'),
-  h2: require('../assets/figma/access/i-hashtag-v2.svg'),
-  h3: require('../assets/figma/access/i-hashtag-v3.svg'),
-  h4: require('../assets/figma/access/i-hashtag-v4.svg'),
   verified: require('../assets/figma/access/i-verified.svg'),
 };
 
-const SHEET_TOP = 466;
+const SHEET_TOP = 406;
 
 type Item = {
   label: string;
   route: string;
   ty: number; // text top
   tx: number; // text left
-  icon?: { src: number; x: number; y: number; w: number; h: number };
+  locked?: boolean;
+  icon: { src: number; x: number; y: number; w: number; h: number };
 };
 
 const ITEMS: Item[] = [
-  { label: 'Create a post', route: '/(tabs)/create', ty: 534, tx: 106, icon: { src: A.post, x: 59, y: 533, w: 25.83, h: 25.83 } },
-  { label: 'Create a short', route: '/(tabs)/create?mode=short', ty: 596.83, tx: 104, icon: { src: A.short, x: 59, y: 598.81, w: 25.83, h: 19.38 } },
+  { label: 'Create a post', route: '/(tabs)/create?mode=post', ty: 472, tx: 106, icon: { src: A.post, x: 59, y: 471, w: 25.83, h: 25.83 } },
+  { label: 'Create a short', route: '/(tabs)/create?mode=short', ty: 534, tx: 104, icon: { src: A.short, x: 59, y: 536, w: 25.83, h: 19.38 } },
+  { label: 'Create a vision', route: '/(tabs)/create?mode=video', ty: 596.83, tx: 104, icon: { src: A.short, x: 59, y: 598.81, w: 25.83, h: 19.38 } },
   { label: 'Create a story', route: '/(tabs)/create?mode=story', ty: 659.83, tx: 106, icon: { src: A.story, x: 59, y: 658.83, w: 25.85, h: 25.85 } },
   { label: 'Go live', route: '/live-studio?mode=broadcast', ty: 722.69, tx: 105, icon: { src: A.live, x: 59, y: 722.67, w: 25.79, h: 25.66 } },
-  { label: 'Create a #Hashtag', route: '/(tabs)/create?mode=hashtag', ty: 788.34, tx: 105 },
-  { label: 'Verified voice', route: '/(tabs)/create?mode=verified', ty: 852.34, tx: 105, icon: { src: A.verified, x: 59, y: 852.31, w: 21.95, h: 25.82 } },
+  { label: 'Verified voice', route: '/(tabs)/create?mode=verified', ty: 786.34, tx: 105, locked: true, icon: { src: A.verified, x: 59, y: 786.31, w: 21.95, h: 25.82 } },
 ];
-
-/** Hashtag icon: 29.03 × 28.05 box at (55.99, 786.33) holding the hashtag and four accent marks. */
-function HashtagIcon({ top }: { top: number }) {
-  const p = (x: number, y: number, w: number, h: number) => ({ position: 'absolute' as const, left: fx(x), top: fx(y), width: fx(w), height: fx(h) });
-  return (
-    <View style={{ position: 'absolute', left: fx(55.99), top, width: fx(29.03), height: fx(28.05), overflow: 'hidden' }}>
-      <Image source={A.hashtag} style={p(2.5, 0.5, 24.03, 27.05)} />
-      <Image source={A.h1} style={p(4.2, 23.72, 2.9, 2.67)} />
-      <Image source={A.h2} style={p(15.87, 7.39, 3.4, 1.79)} />
-      <Image source={A.h3} style={p(19.72, 8.39, 1.55, 1.08)} />
-      <Image source={A.h4} style={p(2.86, 22.25, 1.35, 1.4)} />
-    </View>
-  );
-}
 
 export default function CreateMenu() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const extra = Math.max(0, insets.bottom - fx(20)); // keep the last row clear of the home indicator
-  const sheetH = fx(932 - SHEET_TOP) + extra;
+  const sheetH = fx(868 - SHEET_TOP) + extra;
   const slide = useRef(new Animated.Value(sheetH)).current;
 
   useEffect(() => {
@@ -84,19 +67,18 @@ export default function CreateMenu() {
       </Pressable>
 
       <Animated.View style={[styles.sheet, { height: sheetH, transform: [{ translateY: slide }] }]}>
-        <Image source={A.handle} style={{ position: 'absolute', left: fx(182), top: ly(484), width: fx(72), height: fx(4) }} />
+        <Image source={A.handle} style={{ position: 'absolute', left: fx(182), top: fx(18), width: fx(72), height: fx(4) }} />
         {ITEMS.map((it) => (
           <Pressable
             key={it.label}
             onPress={() => close(() => router.push(it.route as never))}
             style={({ pressed }) => [{ position: 'absolute', left: 0, right: 0, top: ly(it.ty - 16), height: fx(56), opacity: pressed ? 0.6 : 1 }]}
           >
-            {it.icon ? (
-              <Image source={it.icon.src} style={{ position: 'absolute', left: fx(it.icon.x), top: fx(it.icon.y - it.ty + 16), width: fx(it.icon.w), height: fx(it.icon.h) }} />
-            ) : (
-              <HashtagIcon top={fx(786.33 - it.ty + 16)} />
-            )}
-            <Text style={[styles.label, { left: fx(it.tx), top: fx(16) }]}>{it.label}</Text>
+            <Image source={it.icon.src} style={{ position: 'absolute', left: fx(it.icon.x), top: fx(it.icon.y - it.ty + 16), width: fx(it.icon.w), height: fx(it.icon.h) }} />
+            <View style={{ position: 'absolute', left: fx(it.tx), top: fx(16), flexDirection: 'row', alignItems: 'center', gap: fx(10) }}>
+              <Text style={styles.label}>{it.label}</Text>
+              {it.locked && <Ionicons name="lock-closed" size={fx(18)} color="#7D3CF8" />}
+            </View>
           </Pressable>
         ))}
       </Animated.View>
@@ -122,5 +104,5 @@ const styles = StyleSheet.create({
     elevation: 16,
     zIndex: 10,
   },
-  label: { position: 'absolute', width: fx(300), fontFamily: infliqFonts.medium, fontSize: fx(20), lineHeight: fx(24), color: '#3E3E3E' },
+  label: { fontFamily: infliqFonts.medium, fontSize: fx(20), lineHeight: fx(24), color: '#3E3E3E' },
 });

@@ -9,10 +9,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../theme';
 import { postsApi } from '../../services/api';
+import { pickMediaSafely, uploadMediaAsset, type PickedMediaAsset } from '../../services/media/uploadService';
 import { InfliqButton, InfliqInput } from '../../components/ui/InfliqAuthPrimitives';
 
 const CATEGORIES = ['Tech', 'Music', 'Education', 'Vlog', 'Gaming', 'Fitness'];
@@ -24,16 +24,20 @@ export default function VisionUploadScreen() {
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
   const [category, setCategory] = useState('Tech');
-  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [videoAsset, setVideoAsset] = useState<PickedMediaAsset | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const pickVideo = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
+    const res = await pickMediaSafely({
       mediaTypes: ['videos'],
       quality: 1,
     });
-    if (!res.canceled && res.assets[0]) {
-      setVideoUri(res.assets[0].uri);
+    if (res.status === 'ok' && res.asset) {
+      setVideoAsset(res.asset);
+    } else if (res.status === 'denied' || res.status === 'blocked') {
+      Alert.alert('Permission Needed', res.message || 'Please allow video access in Settings.');
+    } else if (res.status === 'error') {
+      Alert.alert('Picker Error', res.message || 'Unable to select video.');
     }
   };
 
@@ -42,23 +46,19 @@ export default function VisionUploadScreen() {
       Alert.alert('Title Required', 'Please give your Vision video a title.');
       return;
     }
+    if (uploading) return;
     setUploading(true);
     try {
       const mediaIds: string[] = [];
-      if (videoUri) {
-        const presign = await postsApi.presignUpload({
-          kind: 'video',
-          mimeType: 'video/mp4',
-          sizeBytes: 1024 * 1024 * 5,
+      if (videoAsset?.uri) {
+        const uploaded = await uploadMediaAsset({
+          uri: videoAsset.uri,
+          type: 'video',
+          mimeType: videoAsset.mimeType,
+          fileSize: videoAsset.fileSize,
+          isVision: true,
         });
-        const blob = await (await fetch(videoUri)).blob();
-        await fetch(presign.uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'video/mp4' },
-          body: blob,
-        });
-        await postsApi.completeUpload(presign.mediaId);
-        mediaIds.push(presign.mediaId);
+        mediaIds.push(uploaded.mediaId);
       }
 
       await postsApi.createPost({
@@ -97,12 +97,12 @@ export default function VisionUploadScreen() {
           ]}
         >
           <Ionicons
-            name={videoUri ? 'checkmark-circle' : 'cloud-upload-outline'}
+            name={videoAsset ? 'checkmark-circle' : 'cloud-upload-outline'}
             size={38}
-            color={videoUri ? theme.colors.success : theme.colors.primary}
+            color={videoAsset ? theme.colors.success : theme.colors.primary}
           />
           <Text style={[styles.pickerTitle, { color: theme.colors.textPrimary }]}>
-            {videoUri ? 'Video Selected (Tap to Change)' : 'Select 16:9 Video from Library'}
+            {videoAsset ? 'Video Selected (Tap to Change)' : 'Select 16:9 Video from Library'}
           </Text>
           <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
             Direct-to-S3 pre-signed upload · FFmpeg HLS transcoding

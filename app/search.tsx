@@ -1,35 +1,48 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { useAuth } from '../hooks/useAuth';
-import { feedV2Api, postsV2Api, socialV2Api } from '../services/infliqApi';
+import { feedV2Api, postsV2Api, searchV2Api, socialV2Api, usersV2Api } from '../services/infliqApi';
 import { authFonts, fx } from '../theme';
 
-/* Search — Figma 4:23979 ("While_Search"). Numbers are Figma px (430 × 932 frame). */
+/* Search — Figma 4:23979 ("While_Search"). */
 
 const A = {
   search: require('../assets/figma/search/search.svg'),
   close: require('../assets/figma/search/close.svg'),
 };
 
-type SearchPerson = {
-  id: string;
-  name: string;
-  username: string;
-  avatar: string | null;
-};
+type SearchTab = 'all' | 'users' | 'posts' | 'communities';
+type SearchPerson = { id: string; name: string; username: string; avatar: string | null };
+type SearchPost = { id: string; caption: string; authorName: string; thumb: string | null };
+type SearchCommunity = { id: string; name: string; membersCount?: number };
 
-const TOP = 25; // Figma y of the list and close button
+const TOP = 25;
 
 export default function SearchScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [query, setQuery] = useState('');
-  const [people, setPeople] = useState<SearchPerson[]>([]);
+  const [tab, setTab] = useState<SearchTab>('all');
+  const [defaultPeople, setDefaultPeople] = useState<SearchPerson[]>([]);
+  const [users, setUsers] = useState<SearchPerson[]>([]);
+  const [posts, setPosts] = useState<SearchPost[]>([]);
+  const [communities, setCommunities] = useState<SearchCommunity[]>([]);
   const [loading, setLoading] = useState(true);
   const shift = Math.max(insets.top, fx(TOP)) - fx(TOP);
 
@@ -39,16 +52,12 @@ export default function SearchScreen() {
     Promise.all([
       feedV2Api.home().catch(() => null),
       postsV2Api.list().catch(() => null),
-      postsV2Api.listStories().catch(() => null),
-      feedV2Api.explore('all').catch(() => null),
-      feedV2Api.shorts().catch(() => null),
       user?.id ? socialV2Api.getFollowing(user.id).catch(() => null) : Promise.resolve(null),
       user?.id ? socialV2Api.getFollowers(user.id).catch(() => null) : Promise.resolve(null),
     ])
-      .then(([homeRes, postsRes, storiesRes, exploreRes, shortsRes, followingRes, followersRes]: any[]) => {
+      .then(([homeRes, postsRes, followingRes, followersRes]: any[]) => {
         if (!mounted) return;
         const map = new Map<string, SearchPerson>();
-
         const addUser = (u: any) => {
           if (!u) return;
           const uid = String(u.id || u.userId || '');
@@ -62,53 +71,112 @@ export default function SearchScreen() {
             avatar: u.avatar ? String(u.avatar) : null,
           });
         };
-
-        const extractRows = (res: any, key: string) =>
-          Array.isArray(res?.[key])
-            ? res[key]
-            : Array.isArray(res?.posts)
-              ? res.posts
-              : Array.isArray(res?.data)
-                ? res.data
-                : Array.isArray(res)
-                  ? res
-                  : [];
-
-        for (const p of [
-          ...extractRows(homeRes, 'posts'),
-          ...extractRows(postsRes, 'posts'),
-          ...extractRows(storiesRes, 'stories'),
-          ...extractRows(exploreRes, 'posts'),
-          ...extractRows(shortsRes, 'shorts'),
-        ]) {
+        const extract = (res: any, key: string) =>
+          Array.isArray(res?.[key]) ? res[key] : Array.isArray(res?.posts) ? res.posts : Array.isArray(res?.data) ? res.data : [];
+        for (const p of [...extract(homeRes, 'posts'), ...extract(postsRes, 'posts')]) {
           addUser(p?.author || p?.user);
         }
-
-        for (const u of [
-          ...extractRows(followingRes, 'following'),
-          ...extractRows(followersRes, 'followers'),
-        ]) {
+        for (const u of [...extract(followingRes, 'following'), ...extract(followersRes, 'followers')]) {
           addUser(u?.user ?? u);
         }
-
-        setPeople(Array.from(map.values()));
+        const list = Array.from(map.values());
+        setDefaultPeople(list);
+        setUsers(list);
       })
       .finally(() => {
         if (mounted) setLoading(false);
       });
-
     return () => {
       mounted = false;
     };
   }, [user?.id]);
 
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/^@/, '');
-    if (!q) return people;
-    return people.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.username.toLowerCase().includes(q),
-    );
-  }, [people, query]);
+  useEffect(() => {
+    const q = query.trim().replace(/^@/, '');
+    if (!q) {
+      setUsers(defaultPeople);
+      setPosts([]);
+      setCommunities([]);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const mapUser = (u: any): SearchPerson | null => {
+          const uid = String(u?.id || u?.userId || '');
+          if (!uid) return null;
+          const uname = String(u?.username || u?.handle || '').trim();
+          const name = String(u?.name || uname || 'User').trim();
+          return {
+            id: uid,
+            name,
+            username: uname || name.toLowerCase().replace(/\s+/g, ''),
+            avatar: u?.avatar ? String(u.avatar) : null,
+          };
+        };
+        const mapPost = (p: any): SearchPost | null => {
+          const pid = String(p?.id || '');
+          if (!pid) return null;
+          const med = Array.isArray(p?.media) ? p.media[0] : null;
+          return {
+            id: pid,
+            caption: String(p?.caption || p?.title || 'Post'),
+            authorName: String(p?.author?.name || p?.author?.username || 'Creator'),
+            thumb: med?.thumbnail_url || med?.cdn_url || med?.url || null,
+          };
+        };
+
+        if (tab === 'users') {
+          const res: any = await usersV2Api.search(q);
+          if (cancelled) return;
+          const raw: any[] = Array.isArray(res?.users) ? res.users : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+          setUsers(raw.map(mapUser).filter(Boolean) as SearchPerson[]);
+          setPosts([]);
+          setCommunities([]);
+        } else if (tab === 'posts') {
+          const res: any = await postsV2Api.search(q);
+          if (cancelled) return;
+          const raw: any[] = Array.isArray(res?.posts) ? res.posts : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+          setUsers([]);
+          setPosts(raw.map(mapPost).filter(Boolean) as SearchPost[]);
+          setCommunities([]);
+        } else {
+          const res: any = await searchV2Api.global(q, tab);
+          if (cancelled) return;
+          const rawUsers: any[] = Array.isArray(res?.users) ? res.users : Array.isArray(res?.results?.users) ? res.results.users : [];
+          const rawPosts: any[] = Array.isArray(res?.posts) ? res.posts : Array.isArray(res?.results?.posts) ? res.results.posts : [];
+          const rawComms: any[] = Array.isArray(res?.communities) ? res.communities : Array.isArray(res?.results?.communities) ? res.results.communities : [];
+          setUsers(tab === 'all' ? (rawUsers.map(mapUser).filter(Boolean) as SearchPerson[]) : []);
+          setPosts(tab === 'all' ? (rawPosts.map(mapPost).filter(Boolean) as SearchPost[]) : []);
+          setCommunities(
+            rawComms
+              .filter((c: any) => c?.id && c?.name)
+              .map((c: any) => ({
+                id: String(c.id),
+                name: String(c.name),
+                membersCount: typeof c.membersCount === 'number' ? c.membersCount : undefined,
+              })),
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setUsers([]);
+          setPosts([]);
+          setCommunities([]);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, tab, defaultPeople]);
 
   const submit = () => {
     const q = query.trim();
@@ -119,45 +187,94 @@ export default function SearchScreen() {
     if (user?.id && p.id === user.id) {
       router.push('/(tabs)/profile' as never);
     } else {
-      router.push(`/user/${encodeURIComponent(p.id)}?name=${encodeURIComponent(p.name)}` as never);
+      router.push(`/user/${encodeURIComponent(p.id)}?name=${encodeURIComponent(p.name)}&username=${encodeURIComponent(p.username)}` as never);
     }
   };
+
+  const hasResults = users.length > 0 || posts.length > 0 || communities.length > 0;
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <StatusBar barStyle="dark-content" />
 
-      {/* People list: x15 y25, 300 wide; rows every 68 */}
+      {/* Tabs */}
+      <View style={[styles.tabRow, { marginTop: shift + fx(TOP) }]}>
+        {(['all', 'users', 'posts', 'communities'] as SearchTab[]).map((t) => {
+          const active = tab === t;
+          return (
+            <Pressable
+              key={t}
+              onPress={() => setTab(t)}
+              style={[styles.tabPill, active && styles.tabPillActive]}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                {t.charAt(0).toUpperCase() + t.slice(1)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Results list */}
       <ScrollView
-        style={{ flex: 1, marginLeft: fx(15), width: fx(300), marginTop: shift + fx(TOP), marginBottom: fx(12) }}
-        contentContainerStyle={{ minHeight: fx(68 * Math.max(1, results.length)) }}
+        style={{ flex: 1, marginHorizontal: fx(15), marginTop: fx(10), marginBottom: fx(12) }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         {loading ? (
-          <View style={{ paddingTop: fx(24), alignItems: 'flex-start' }}>
+          <View style={{ paddingTop: fx(24), alignItems: 'center' }}>
             <ActivityIndicator size="small" color="#5F03FF" />
           </View>
-        ) : results.length === 0 ? (
-          <Text style={[styles.city, { position: 'relative', left: 0 }]}>User not found</Text>
+        ) : !hasResults ? (
+          <Text style={[styles.emptyText]}>
+            {query.trim() ? 'No matching results found.' : 'User not found'}
+          </Text>
         ) : (
-          results.map((p, i) => (
-            <Pressable
-              key={p.id}
-              onPress={() => openPerson(p)}
-              style={{ position: 'absolute', left: 0, right: 0, top: fx(68 * i), height: fx(60) }}
-            >
-              <View style={styles.avatar}>
-                <UserAvatar uri={p.avatar} size={fx(60)} />
-              </View>
-              <Text style={[styles.name, { top: fx(7.5) }]} numberOfLines={1}>
-                {p.name}
-              </Text>
-              <Text style={[styles.city, { top: fx(23.5) }]} numberOfLines={1}>
-                @{p.username}
-              </Text>
-            </Pressable>
-          ))
+          <View style={{ gap: fx(10) }}>
+            {users.map((p) => (
+              <Pressable key={`u-${p.id}`} onPress={() => openPerson(p)} style={styles.row}>
+                <UserAvatar uri={p.avatar} size={fx(52)} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>{p.name}</Text>
+                  <Text style={styles.rowSub} numberOfLines={1}>@{p.username}</Text>
+                </View>
+              </Pressable>
+            ))}
+            {posts.map((post) => (
+              <Pressable
+                key={`p-${post.id}`}
+                onPress={() => router.push(`/comments?postId=${encodeURIComponent(post.id)}` as never)}
+                style={styles.row}
+              >
+                {post.thumb ? (
+                  <Image source={{ uri: post.thumb }} style={styles.postThumb} contentFit="cover" />
+                ) : (
+                  <View style={[styles.postThumb, { backgroundColor: '#F3F4F6' }]} />
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>{post.caption}</Text>
+                  <Text style={styles.rowSub} numberOfLines={1}>by {post.authorName}</Text>
+                </View>
+              </Pressable>
+            ))}
+            {communities.map((c) => (
+              <Pressable
+                key={`c-${c.id}`}
+                onPress={() => router.push('/communities' as never)}
+                style={styles.row}
+              >
+                <View style={[styles.postThumb, { backgroundColor: '#F4EBFF', alignItems: 'center', justifyContent: 'center' }]}>
+                  <Text style={{ fontFamily: authFonts.bold, fontSize: fx(16), color: '#5F03FF' }}>#</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>{c.name}</Text>
+                  <Text style={styles.rowSub}>
+                    {typeof c.membersCount === 'number' ? `${c.membersCount} members` : 'Community'}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
         )}
       </ScrollView>
 
@@ -170,14 +287,14 @@ export default function SearchScreen() {
         <Image source={A.close} style={{ width: fx(84), height: fx(84) }} />
       </Pressable>
 
-      {/* Search input: x15, 399 × 55, sits on top of the keyboard */}
+      {/* Search input */}
       <View style={[styles.input, { marginBottom: Math.max(insets.bottom, fx(16)) }]}>
         <Image source={A.search} style={{ width: fx(24), height: fx(24) }} />
         <TextInput
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={submit}
-          placeholder="Search people or #hashtags"
+          placeholder="Search users, posts, or communities"
           placeholderTextColor="#667085"
           autoFocus
           returnKeyType="search"
@@ -190,23 +307,55 @@ export default function SearchScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#FFFFFF' },
-  avatar: { position: 'absolute', left: 0, top: 0, width: fx(60), height: fx(60), borderRadius: fx(30) },
-  name: {
-    position: 'absolute',
-    left: fx(73),
-    width: fx(200),
-    fontFamily: authFonts.bold,
-    fontSize: fx(14),
-    lineHeight: fx(24),
-    color: '#1D1D1D',
+  tabRow: {
+    flexDirection: 'row',
+    gap: fx(8),
+    marginLeft: fx(15),
+    marginRight: fx(76),
+    flexWrap: 'wrap',
   },
-  city: {
-    position: 'absolute',
-    left: fx(73),
-    width: fx(200),
+  tabPill: {
+    paddingHorizontal: fx(12),
+    paddingVertical: fx(6),
+    borderRadius: fx(16),
+    backgroundColor: '#F3F4F6',
+  },
+  tabPillActive: {
+    backgroundColor: '#5F03FF',
+  },
+  tabText: {
+    fontFamily: authFonts.medium,
+    fontSize: fx(12.5),
+    color: '#475467',
+  },
+  tabTextActive: {
+    color: '#FFFFFF',
+  },
+  emptyText: {
     fontFamily: authFonts.medium,
     fontSize: fx(14),
-    lineHeight: fx(24),
+    color: '#A1A1A1',
+    paddingTop: fx(16),
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(12),
+    paddingVertical: fx(4),
+  },
+  postThumb: {
+    width: fx(52),
+    height: fx(52),
+    borderRadius: fx(10),
+  },
+  rowTitle: {
+    fontFamily: authFonts.bold,
+    fontSize: fx(14),
+    color: '#1D1D1D',
+  },
+  rowSub: {
+    fontFamily: authFonts.medium,
+    fontSize: fx(13),
     color: '#A1A1A1',
   },
   input: {
