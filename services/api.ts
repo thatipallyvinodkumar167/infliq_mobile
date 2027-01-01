@@ -300,11 +300,11 @@ export const apiClient = new APIClient(BASE_URL);
 
 // Authentication API
 export const authAPI = {
-  login: async (email: string, password: string, deviceId?: string, _deviceName?: string): Promise<LoginResponse> => {
+  login: async (email: string, password: string, deviceId?: string, _deviceName?: string, rememberMe = true): Promise<LoginResponse> => {
     const response = await apiClient.post<LoginResponse>('/auth/login', {
       identifier: email.trim(),
       password,
-      rememberMe: true,
+      rememberMe,
     });
 
     if (!response?.accessToken || !response?.user) {

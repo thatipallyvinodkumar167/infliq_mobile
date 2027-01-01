@@ -198,11 +198,11 @@ function useAuthState() {
   }, [checkAuthStatus]);
 
   // Login function
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, rememberMe = true) => {
     try {
       setAuthState(prev => ({ ...prev, isLoading: true }));
       
-      const response: any = await authAPI.login(email, password);
+      const response: any = await authAPI.login(email, password, undefined, undefined, rememberMe);
       if (response?.twoFactorRequired && response?.challengeToken) {
         setAuthState(prev => ({ ...prev, isLoading: false }));
         return {

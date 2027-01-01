@@ -1,79 +1,157 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
-  TouchableWithoutFeedback,
+  TextInputProps,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Eye, EyeOff } from 'lucide-react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { AtSign, Check, CircleAlert, Eye, EyeOff, KeyRound } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AuthBackground } from '../components/ui/FigmaAuth';
+import { LogoMark, Wordmark } from '../components/ui/BrandLogo';
 import { showInfliqToast } from '../components/ui/InfliqToast';
 import { useAuth } from '../hooks/useAuth';
 import { useAndroidKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { validateIdentifier, validatePassword } from '../services/validation';
 import { authV2Api } from '../services/infliqApi';
-import { apiClient, tokenStorage } from '../services/api';
-import { authFonts, useTheme } from '../theme';
+import { tokenStorage } from '../services/api';
+import { infliqFonts as font, useTheme } from '../theme';
 
-const logoRing = require('../assets/figma/login/logo-ring.svg');
-const logoSparkle = require('../assets/figma/login/logo-sparkle.svg');
-const logoWordmark = require('../assets/figma/login/logo-wordmark.svg');
-const iconMail = require('../assets/figma/login/icon-mail.svg');
-const iconKey = require('../assets/figma/login/icon-key.svg');
+const bgPhoto = require('../assets/figma/login/bg-photo.png');
+
+/** Signed-out people cannot open the in-app settings pages, so these open on the website. */
+const WEBSITE = 'https://infliqweb.vercel.app';
+const LEGAL_LINKS = [
+  ['About', '/settings/about'],
+  ['Help', '/settings/help'],
+  ['Terms', '/terms'],
+  ['Privacy', '/privacy-policy'],
+  ['Delete account', '/delete-account'],
+  ['Child safety', '/child-safety'],
+] as const;
+
+// Same colours as the website's login (infliq_web/src/theme/tokens.ts).
+const light = {
+  bg: '#FFFFFF', card: '#FFFFFF', elevated: '#F3F4F6', border: '#D0D5DD', hairline: '#EAECF0',
+  text: '#101828', text2: '#667085', muted: '#667085', primary: '#5F03FF', primarySoft: '#F1EAFF',
+  primaryText: '#5F03FF', danger: '#D92D20', dangerBg: '#FEF3F2',
+};
+const dark: typeof light = {
+  bg: '#0B0D18', card: '#111526', elevated: '#1C2237', border: '#2D354C', hairline: '#1E2438',
+  text: '#F8FAFC', text2: '#A7B0C0', muted: '#8E97A8', primary: '#5F03FF', primarySoft: '#241A4D',
+  primaryText: '#A98BFF', danger: '#F97066', dangerBg: '#3A1A1F',
+};
+type Colors = typeof light;
+
+type FieldProps = TextInputProps & {
+  c: Colors;
+  label: string;
+  icon: React.ComponentType<{ size?: number; color?: string }>;
+  error?: string;
+  secret?: boolean;
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>;
+};
+
+/** Labelled input with the icon, focus ring and error line used on the website. */
+function Field({ c, label, icon: Icon, error, secret, inputRef, onFocus, onBlur, ...props }: FieldProps) {
+  const [focused, setFocused] = useState(false);
+  const [shown, setShown] = useState(false);
+  const Toggle = shown ? Eye : EyeOff;
+  return (
+    <View style={styles.field}>
+      <Text style={[styles.label, { color: c.text2 }]}>{label}</Text>
+      <View
+        style={[
+          styles.inputWrap,
+          { backgroundColor: c.bg, borderColor: error ? c.danger : focused ? c.primaryText : c.border },
+          focused && { boxShadow: `0px 0px 0px 3px ${c.primarySoft}` },
+        ]}
+      >
+        <Icon size={18} color={c.muted} />
+        <TextInput
+          ref={inputRef}
+          accessibilityLabel={label}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholderTextColor={c.muted}
+          {...props}
+          secureTextEntry={secret && !shown}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.(e);
+          }}
+          style={[styles.input, { color: c.text }]}
+        />
+        {secret ? (
+          <Pressable
+            onPress={() => setShown((v) => !v)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={shown ? 'Hide password' : 'Show password'}
+            style={styles.eyeBtn}
+          >
+            <Toggle size={18} color={c.muted} />
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? <Text accessibilityRole="alert" style={[styles.fieldError, { color: c.danger }]}>{error}</Text> : null}
+    </View>
+  );
+}
 
 export default function LoginScreen() {
   const router = useRouter();
   const { theme } = useTheme();
+  const c = theme.isDark ? dark : light;
   const { login, verify2fa } = useAuth();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const short = height < 700;
+  const headlineSize = short || width < 360 ? 22 : 27;
   const keyboardHeight = useAndroidKeyboardHeight();
-  const showHeadline = keyboardHeight === 0 && windowHeight >= 700;
-  const scrollRef = useRef<ScrollView>(null);
-  const passwordRef = useRef<TextInput>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const sheetY = useRef(0);
 
+  // Bring the whole form above the keyboard.
   useEffect(() => {
     if (keyboardHeight > 0) {
-      const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      const t = setTimeout(() => scrollRef.current?.scrollTo({ y: sheetY.current - insets.top, animated: true }), 80);
       return () => clearTimeout(t);
     }
-  }, [keyboardHeight]);
+  }, [keyboardHeight, insets.top]);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [twoFaCode, setTwoFaCode] = useState('');
   const [selectionToken, setSelectionToken] = useState<string | null>(null);
   const [accountsList, setAccountsList] = useState<Array<{ id: string; username: string; name?: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [remember, setRemember] = useState(true);
+  const [fieldErrors, setFieldErrors] = useState<{ identifier?: string; password?: string }>({});
 
   const handleLogin = async () => {
     setErrorMsg(null);
     const idCheck = validateIdentifier(identifier);
-    if (!idCheck.valid) {
-      setErrorMsg(idCheck.error!);
-      return;
-    }
     const pwCheck = validatePassword(password, 6);
-    if (!pwCheck.valid) {
-      setErrorMsg(pwCheck.error!);
-      return;
-    }
+    setFieldErrors({ identifier: idCheck.error, password: pwCheck.error });
+    if (!idCheck.valid || !pwCheck.valid) return;
     setLoading(true);
     try {
       if (challengeToken) {
@@ -89,7 +167,7 @@ export default function LoginScreen() {
         }
         return;
       }
-      const res: any = await login(identifier.trim(), password);
+      const res: any = await login(identifier.trim(), password, remember);
       if (res.success) {
         router.replace('/(tabs)/explore-screen' as never);
       } else if (res.twoFactorRequired && res.challengeToken) {
@@ -108,246 +186,223 @@ export default function LoginScreen() {
     }
   };
 
+  const openForgotPassword = () =>
+    router.push({
+      pathname: '/otp/ForgotPasswordScreen',
+      params: identifier.trim() ? { identifier: identifier.trim() } : {},
+    } as never);
+
+  const chooseAccount = async (userId: string) => {
+    if (!selectionToken) return;
+    setLoading(true);
+    try {
+      const sel: any = await authV2Api.selectAccount({ selectionToken, userId });
+      if (sel?.accessToken) {
+        await tokenStorage.saveTokens(sel.accessToken, sel.refreshToken || '', sel.sessionId);
+        router.replace('/(tabs)/explore-screen' as never);
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Unable to select account.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" />
+      <ExpoImage source={bgPhoto} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="center" />
+      <LinearGradient
+        colors={['rgba(0,20,135,0.86)', 'rgba(38,26,150,0.72)', 'rgba(112,64,189,0.82)']}
+        locations={[0, 0.5, 1]}
+        style={StyleSheet.absoluteFill}
+      />
 
-      <AuthBackground />
-
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingTop: keyboardHeight > 0 ? Math.max(insets.top + 16, 44) : showHeadline ? Math.max(insets.top + 48, 110) : Math.max(insets.top + 24, 56),
-              paddingBottom: Math.max(16, insets.bottom + 12) + keyboardHeight,
-            },
-          ]}
+          contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
+          bounces={false}
+          overScrollMode="never"
         >
-          <View style={[styles.innerWrap, !showHeadline && { justifyContent: 'flex-start', gap: 18 }]}>
-          {/* Top Brand + Headline Block */}
-          <View style={styles.heroSection}>
-            {/* Figma INFLIQ Logo Assembly */}
-            <View style={[styles.logoRow, !showHeadline && { marginBottom: 4, justifyContent: 'center' }]}>
-              <View style={styles.logoMarkBox}>
-                <ExpoImage
-                  source={logoRing}
-                  style={styles.logoRing}
-                  contentFit="contain"
-                />
-                <ExpoImage
-                  source={logoSparkle}
-                  style={styles.logoSparkle}
-                  contentFit="contain"
-                />
-              </View>
-              <ExpoImage
-                source={logoWordmark}
-                style={styles.logoWordmark}
-                contentFit="contain"
-              />
-            </View>
-
-            {/* Show tagline only on large screens when the keyboard is closed */}
-            {showHeadline ? (
-              <Text style={styles.headline}>
-                <Text style={styles.headlineMedium}>{'Redefines how the world '}</Text>
-                <Text style={styles.headlineBold}>{'connects instant, '}</Text>
-                <Text style={styles.headlineMedium}>intelligent,   and infinitely      inspiring.</Text>
-              </Text>
-            ) : null}
-          </View>
-
-          {/* Bottom White Card: 398 x 348, radius 32, shadow 0 4 14 rgba(0,0,0,0.3) */}
           <View
             style={[
-              styles.card,
-              { marginTop: !showHeadline ? 24 : 16 },
-              theme.isDark && { backgroundColor: theme.colors.surfaceCard },
+              styles.hero,
+              { paddingTop: insets.top + (short ? 14 : 22), paddingBottom: short ? 18 : 30, gap: short ? 14 : 26 },
             ]}
           >
-            <View style={styles.formStack}>
-              {/* Email Input: 55px tall, radius 15, border 1px #D0D5DD, px 14, gap 8, 20px mail icon */}
-              <View
-                style={[
-                  styles.inputWrap,
-                  theme.isDark && {
-                    backgroundColor: theme.colors.surfaceSubtle,
-                    borderColor: theme.colors.borderDefault,
-                  },
-                ]}
-              >
-                <ExpoImage source={iconMail} style={styles.mailIcon} contentFit="contain" />
-                <TextInput
-                  value={identifier}
-                  onChangeText={setIdentifier}
-                  placeholder="Username, email, or mobile"
-                  placeholderTextColor="#667085"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="email-address"
-                  returnKeyType="next"
-                  onFocus={() => {
-                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
-                  }}
-                  onSubmitEditing={() => passwordRef.current?.focus()}
-                  style={[
-                    styles.input,
-                    theme.isDark && { color: theme.colors.textPrimary },
-                  ]}
-                />
-              </View>
+            <View style={styles.logoRow} accessible accessibilityLabel="INFLIQ">
+              <LogoMark size={38} color="#FFFFFF" />
+              <Wordmark height={22} color="#FFFFFF" />
+            </View>
+            <Text
+              style={[
+                styles.headline,
+                { fontSize: headlineSize, lineHeight: headlineSize * 1.28, letterSpacing: -headlineSize * 0.018 },
+              ]}
+            >
+              {'Redefines how the world\n'}
+              <Text style={styles.headlineBold}>connects instant,</Text>
+              {'\nintelligent, and\ninfinitely inspiring.'}
+            </Text>
+          </View>
 
-              {/* Password Input: 55px tall, radius 15, border 1px #D0D5DD, px 14, gap 8, 24px key icon */}
-              <View
-                style={[
-                  styles.inputWrap,
-                  theme.isDark && {
-                    backgroundColor: theme.colors.surfaceSubtle,
-                    borderColor: theme.colors.borderDefault,
-                  },
-                ]}
-              >
-                <ExpoImage source={iconKey} style={styles.keyIcon} contentFit="contain" />
-                <TextInput
-                  ref={passwordRef}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="Password"
-                  placeholderTextColor="#667085"
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  returnKeyType="done"
-                  onFocus={() => {
-                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
-                  }}
-                  style={[
-                    styles.input,
-                    theme.isDark && { color: theme.colors.textPrimary },
-                  ]}
-                  onSubmitEditing={handleLogin}
-                />
-                <TouchableOpacity
-                  onPress={() => setShowPassword((v) => !v)}
-                  hitSlop={8}
-                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? <Eye size={20} color="#667085" /> : <EyeOff size={20} color="#667085" />}
-                </TouchableOpacity>
-              </View>
+          <View
+            onLayout={(e) => {
+              sheetY.current = e.nativeEvent.layout.y;
+            }}
+            style={[styles.sheet, { backgroundColor: c.card, paddingBottom: 18 + insets.bottom + keyboardHeight }]}
+          >
+            <View style={[styles.handle, { backgroundColor: c.border }]} />
 
-              {selectionToken && accountsList.length > 0 ? (
-              <View style={{ gap: 8, marginBottom: 12 }}>
-                <Text style={[styles.label, { color: theme.colors.textPrimary }]}>Select an account</Text>
-                {accountsList.map((acc) => (
-                  <TouchableOpacity
-                    key={acc.id}
-                    style={[styles.inputBox, { paddingHorizontal: 14, justifyContent: 'space-between', flexDirection: 'row', alignItems: 'center' }]}
-                    onPress={async () => {
-                      setLoading(true);
-                      try {
-                        const sel: any = await authV2Api.selectAccount({ selectionToken, userId: acc.id });
-                        if (sel?.accessToken) {
-                          await tokenStorage.saveTokens(sel.accessToken, sel.refreshToken || '', sel.sessionId);
-                          router.replace('/(tabs)/explore-screen' as never);
-                        }
-                      } catch (e: any) {
-                        setErrorMsg(e?.message || 'Unable to select account.');
-                      } finally {
-                        setLoading(false);
-                      }
-                    }}
-                  >
-                    <Text style={{ fontWeight: '600', color: '#111827' }}>@{acc.username}</Text>
-                    <Text style={{ color: '#7D3CF8', fontWeight: '600' }}>Continue</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            ) : null}
+            <View style={styles.titleBlock}>
+              <Text accessibilityRole="header" style={[styles.title, { color: c.text }]}>Log in</Text>
+              <Text style={[styles.subtitle, { color: c.text2 }]}>Good to see you again.</Text>
+            </View>
 
-            {challengeToken ? (
-                <View
-                  style={[
-                    styles.inputWrap,
-                    theme.isDark && {
-                      backgroundColor: theme.colors.surfaceSubtle,
-                      borderColor: theme.colors.borderDefault,
-                    },
-                  ]}
-                >
-                  <ExpoImage source={iconKey} style={styles.keyIcon} contentFit="contain" />
-                  <TextInput
-                    value={twoFaCode}
-                    onChangeText={setTwoFaCode}
-                    placeholder="Enter 6-digit 2FA code"
-                    placeholderTextColor="#667085"
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    style={[
-                      styles.input,
-                      theme.isDark && { color: theme.colors.textPrimary },
-                    ]}
-                    onSubmitEditing={handleLogin}
-                  />
+            <View style={styles.form}>
+              {errorMsg ? (
+                <View accessibilityRole="alert" style={[styles.errorBox, { backgroundColor: c.dangerBg }]}>
+                  <CircleAlert size={18} color={c.danger} style={styles.errorIcon} />
+                  <Text style={[styles.errorText, { color: c.danger }]}>{errorMsg}</Text>
                 </View>
               ) : null}
 
-              {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
+              <Field
+                c={c}
+                label="Username, email or mobile"
+                placeholder="Enter username, email or mobile"
+                icon={AtSign}
+                value={identifier}
+                onChangeText={(v) => {
+                  setIdentifier(v);
+                  setFieldErrors({});
+                }}
+                error={fieldErrors.identifier}
+                autoComplete="username"
+                keyboardType="email-address"
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+              />
+              <Field
+                c={c}
+                inputRef={passwordRef}
+                label="Password"
+                placeholder="Enter your password"
+                icon={KeyRound}
+                secret
+                value={password}
+                onChangeText={(v) => {
+                  setPassword(v);
+                  setFieldErrors({});
+                }}
+                error={fieldErrors.password}
+                autoComplete="current-password"
+                returnKeyType="done"
+                onSubmitEditing={handleLogin}
+              />
 
-              {/* Login Button: 55px tall, radius 10, #5F03FF, Medium 16px white */}
-              <TouchableOpacity
-                activeOpacity={0.88}
+              {selectionToken && accountsList.length > 0 ? (
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: c.text2 }]}>Choose an account</Text>
+                  {accountsList.map((acc) => (
+                    <Pressable
+                      key={acc.id}
+                      disabled={loading}
+                      onPress={() => chooseAccount(acc.id)}
+                      style={[styles.inputWrap, styles.accountRow, { backgroundColor: c.bg, borderColor: c.border }]}
+                    >
+                      <Text style={[styles.link, { color: c.text }]}>@{acc.username}</Text>
+                      <Text style={[styles.link, { color: c.primaryText }]}>Continue</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              {challengeToken ? (
+                <Field
+                  c={c}
+                  label="6-digit code"
+                  icon={KeyRound}
+                  value={twoFaCode}
+                  onChangeText={setTwoFaCode}
+                  autoComplete="one-time-code"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  onSubmitEditing={handleLogin}
+                />
+              ) : null}
+
+              <View style={styles.optionsRow}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: remember }}
+                  onPress={() => setRemember((v) => !v)}
+                  hitSlop={8}
+                  style={styles.rememberBtn}
+                >
+                  <View
+                    style={[
+                      styles.checkbox,
+                      remember
+                        ? { backgroundColor: c.primary }
+                        : { backgroundColor: c.bg, borderWidth: 1.5, borderColor: c.border },
+                    ]}
+                  >
+                    {remember ? <Check size={15} color="#FFFFFF" strokeWidth={3} /> : null}
+                  </View>
+                  <Text style={[styles.body, { color: c.text }]}>Remember me</Text>
+                </Pressable>
+                <Pressable accessibilityRole="link" onPress={openForgotPassword} hitSlop={10}>
+                  <Text style={[styles.link, { color: c.primaryText }]}>Forgot password?</Text>
+                </Pressable>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
                 disabled={loading}
                 onPress={handleLogin}
-                style={[styles.loginBtn, loading && { opacity: 0.7 }]}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.loginBtnText}>{challengeToken ? 'Verify 2FA' : 'Login'}</Text>
-                )}
-              </TouchableOpacity>
-
-              {/* Not in Figma: kept at the product owner's request */}
-              <TouchableOpacity
-                onPress={() =>
-                  router.push({
-                    pathname: '/otp/ForgotPasswordScreen',
-                    params: identifier.trim() ? { identifier: identifier.trim() } : {},
-                  } as never)
-                }
-                style={styles.forgotBtn}
-                hitSlop={8}
-              >
-                <Text style={[styles.forgotText, theme.isDark && { color: theme.colors.textSecondary }]}>
-                  Forgot Password?
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Create a New Account: 16px Regular black, underlined */}
-            <TouchableOpacity
-              onPress={() => router.push('/signup' as never)}
-              style={styles.createAccountBtn}
-            >
-              <Text
-                style={[
-                  styles.createAccountText,
-                  theme.isDark && { color: theme.colors.textPrimary },
+                style={({ pressed }) => [
+                  styles.button,
+                  { backgroundColor: c.primary },
+                  pressed && styles.pressed,
+                  loading && styles.disabled,
                 ]}
               >
-                Create a New Account
-              </Text>
-            </TouchableOpacity>
-          </View>
+                {loading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{challengeToken ? 'Verify' : 'Log in'}</Text>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={[styles.newHere, { borderColor: c.hairline }]}>
+              <Text style={[styles.body, styles.center, { color: c.text2 }]}>New to INFLIQ?</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push('/signup' as never)}
+                style={({ pressed }) => [styles.button, { backgroundColor: c.elevated }, pressed && styles.pressed]}
+              >
+                <Text style={[styles.buttonText, { color: c.text }]}>Create new account</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.legal}>
+              {LEGAL_LINKS.map(([label, path]) => (
+                <Pressable
+                  key={path}
+                  accessibilityRole="link"
+                  hitSlop={8}
+                  onPress={() => WebBrowser.openBrowserAsync(WEBSITE + path).catch(() => undefined)}
+                >
+                  <Text style={[styles.legalText, { color: c.text2 }]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -356,187 +411,62 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#001487',
-  },
-  flex: {
-    flex: 1,
-  },
-  bgPhoto: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  bgOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  scrollContent: {
+  root: { flex: 1, backgroundColor: '#13197D' },
+  flex: { flex: 1 },
+  scrollContent: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center' },
+  hero: { paddingHorizontal: 22 },
+  logoRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  headline: { fontFamily: font.regular, color: '#FFFFFF', textAlign: 'center' },
+  headlineBold: { fontFamily: font.bold },
+  sheet: {
     flexGrow: 1,
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 129,
-    paddingBottom: 16,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    boxShadow: '0px -12px 40px rgba(6,8,50,0.35)',
   },
-  innerWrap: {
-    flexGrow: 1,
-    justifyContent: 'space-between',
-  },
-  heroSection: {
-    width: '100%',
-    maxWidth: 399,
-    alignSelf: 'center',
-  },
-  logoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 45,
-    marginBottom: 31,
-  },
-  logoMarkBox: {
-    width: 44,
-    height: 45,
-    position: 'relative',
-  },
-  logoRing: {
-    position: 'absolute',
-    left: 0,
-    top: 12.5,
-    width: 32.6,
-    height: 32.8,
-  },
-  logoSparkle: {
-    position: 'absolute',
-    left: 21.2,
-    top: 0,
-    width: 19.1,
-    height: 20.3,
-  },
-  logoWordmark: {
-    width: 82.9,
-    height: 21.4,
-    marginLeft: 3,
-    marginTop: 8,
-  },
-  headline: {
-    fontSize: 34,
-    lineHeight: 55,
-    color: '#FFFFFF',
-    textShadowColor: 'rgba(0, 0, 0, 0.25)',
-    textShadowOffset: { width: 0, height: 4 },
-    textShadowRadius: 4,
-  },
-  headlineMedium: {
-    fontFamily: authFonts.medium,
-  },
-  headlineBold: {
-    fontFamily: authFonts.bold,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 398,
-    minHeight: 348,
-    alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 32,
-    paddingTop: 30,
-    paddingBottom: 34,
-    paddingHorizontal: 34,
-    justifyContent: 'space-between',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 14,
-    elevation: 10,
-  },
-  formStack: {
-    width: '100%',
-    gap: 13,
-  },
+  handle: { width: 40, height: 4, borderRadius: 4, alignSelf: 'center', marginBottom: 22 },
+  titleBlock: { gap: 6, marginBottom: 20 },
+  title: { fontFamily: font.bold, fontSize: 23, lineHeight: 27.6, letterSpacing: -0.4 },
+  subtitle: { fontFamily: font.regular, fontSize: 15, lineHeight: 21.3 },
+  form: { gap: 16 },
+  field: { gap: 6 },
+  label: { fontFamily: font.medium, fontSize: 13, lineHeight: 18.5 },
   inputWrap: {
-    width: '100%',
-    height: 55,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    gap: 10,
     borderWidth: 1,
-    borderColor: '#D0D5DD',
-    borderRadius: 15,
+    borderRadius: 14,
     paddingHorizontal: 14,
-    gap: 8,
-    shadowColor: '#101828',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
   },
-  mailIcon: {
-    width: 20,
-    height: 20,
-  },
-  keyIcon: {
-    width: 24,
-    height: 24,
-  },
-  input: {
-    flex: 1,
-    height: 53,
-    fontFamily: authFonts.regular,
-    fontSize: 16,
-    lineHeight: 24,
-    color: '#101828',
-    paddingVertical: 0,
-  },
-  errorText: {
-    fontFamily: authFonts.medium,
-    fontSize: 13,
-    color: '#F04438',
-    textAlign: 'center',
-  },
-  loginBtn: {
-    width: '100%',
-    height: 55,
-    backgroundColor: '#5F03FF',
-    borderRadius: 10,
-    alignItems: 'center',
+  input: { flex: 1, minHeight: 46, paddingVertical: 0, fontFamily: font.regular, fontSize: 15 },
+  eyeBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  fieldError: { fontFamily: font.regular, fontSize: 13, lineHeight: 18.5 },
+  errorBox: { flexDirection: 'row', gap: 10, padding: 13, borderRadius: 14 },
+  errorIcon: { marginTop: 1 },
+  errorText: { flex: 1, fontFamily: font.regular, fontSize: 14, lineHeight: 19.9 },
+  accountRow: { justifyContent: 'space-between' },
+  optionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  rememberBtn: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  checkbox: { width: 22, height: 22, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
+  body: { fontFamily: font.regular, fontSize: 14, lineHeight: 19.9 },
+  center: { textAlign: 'center' },
+  link: { fontFamily: font.semiBold, fontSize: 14, lineHeight: 19.9 },
+  button: { height: 50, borderRadius: 12, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
+  buttonText: { fontFamily: font.semiBold, fontSize: 15, lineHeight: 21.3 },
+  pressed: { opacity: 0.72 },
+  disabled: { opacity: 0.45 },
+  newHere: { gap: 12, marginTop: 20, paddingTop: 18, borderTopWidth: 1 },
+  legal: {
+    marginTop: 'auto',
+    paddingTop: 28,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
+    gap: 18,
   },
-  loginBtnText: {
-    fontFamily: authFonts.medium,
-    fontSize: 16,
-    color: '#FFFFFF',
-    paddingHorizontal: 8,
-    textAlign: 'center',
-  },
-  forgotBtn: {
-    alignSelf: 'flex-end',
-  },
-  forgotText: {
-    fontFamily: authFonts.medium,
-    fontSize: 14,
-    lineHeight: 20,
-    color: '#667085',
-    paddingHorizontal: 4,
-  },
-  createAccountBtn: {
-    alignSelf: 'center',
-    marginTop: 16,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-  },
-  createAccountText: {
-    fontFamily: authFonts.regular,
-    fontSize: 16,
-    lineHeight: 24,
-    color: '#000000',
-    textDecorationLine: 'underline',
-    paddingHorizontal: 4,
-    textAlign: 'center',
-  },
+  legalText: { fontFamily: font.regular, fontSize: 13, lineHeight: 18.5 },
 });
