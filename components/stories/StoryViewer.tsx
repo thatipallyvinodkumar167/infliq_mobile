@@ -29,6 +29,7 @@ import { ReportModal } from '../safety/ReportModal';
 import { useFollowing } from '../../hooks/useFollowing';
 import { useStories } from '../../hooks/useStories';
 import { engagementV2Api, postsV2Api } from '../../services/infliqApi';
+import { pollWhileActive } from '../../services/poll';
 import { realtime } from '../../services/realtimeClient';
 import { infliqFonts } from '../../theme';
 import { UserAvatar } from '../ui/UserAvatar';
@@ -406,10 +407,10 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
     }
   }, [visible, currentItem, isOwnStory, fetchOwnerInsights]);
 
-  // Event-driven real-time like listener + 5s background sync while owner watches their story
+  // Event-driven real-time like listener + background sync while owner watches their story
   useEffect(() => {
     if (!visible || !isOwnStory || !currentItem) return;
-    const timer = setInterval(() => fetchOwnerInsights(false), 5000);
+    const stopPolling = pollWhileActive(() => fetchOwnerInsights(false), 10_000);
     const handleLikeEvent = (payload: any) => {
       const targetId = String(payload?.postId || payload?.storyId || '');
       const actorId = String(payload?.userId || payload?.actorId || payload?.actorUserId || '');
@@ -427,7 +428,7 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
       }
     });
     return () => {
-      clearInterval(timer);
+      stopPolling();
       offLike();
       offNotif();
     };

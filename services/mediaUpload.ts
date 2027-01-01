@@ -125,7 +125,7 @@ export async function uploadMultipart<T>(options: {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Upload failed';
     if (/Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out/i.test(message)) {
-      throw new Error(`Cannot reach the API at ${apiOrigin()}. Start the upload server on this computer and keep the phone on the same Wi-Fi.`);
+      throw new Error("Can't reach INFLIQ. Check your internet connection and try again.");
     }
     throw error instanceof Error ? error : new Error(message);
   }

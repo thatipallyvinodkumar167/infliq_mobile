@@ -413,12 +413,13 @@ export const supportV2Api = {
 };
 
 export const eventsV2Api = {
-  list: (query?: { city?: string; category?: string; q?: string; fromDate?: string }) => {
+  list: (query?: { city?: string; category?: string; q?: string; fromDate?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (query?.city) qs.set('city', query.city);
     if (query?.category) qs.set('category', query.category);
     if (query?.q) qs.set('q', query.q);
     if (query?.fromDate) qs.set('fromDate', query.fromDate);
+    if (query?.limit) qs.set('limit', String(query.limit));
     const s = qs.toString();
     return apiClient.get(`/events${s ? `?${s}` : ''}`);
   },

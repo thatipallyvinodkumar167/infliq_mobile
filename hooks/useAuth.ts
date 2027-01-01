@@ -99,6 +99,11 @@ function useAuthState() {
           });
           return;
         } catch {
+          // The server ended this session while we asked: stay signed out.
+          if (!(await tokenStorage.getAccessToken())) {
+            setAuthState({ user: null, isLoading: false, isAuthenticated: false });
+            return;
+          }
           // Fallback to cached user if offline while token is present
           const cachedUser = await AsyncStorage.getItem('user_data');
           if (cachedUser) {
@@ -211,6 +216,10 @@ function useAuthState() {
           challengeToken: String(response.challengeToken),
         };
       }
+      if (!response?.accessToken && response?.selectionToken) {
+        setAuthState(prev => ({ ...prev, isLoading: false }));
+        return { success: false, selectionToken: String(response.selectionToken), accounts: response.accounts };
+      }
       
       // Store tokens in unified SecureStore + arm proactive refresh timer
       if (response.accessToken) {
@@ -269,6 +278,26 @@ function useAuthState() {
     } catch (error: any) {
       setAuthState(prev => ({ ...prev, isLoading: false }));
       return { success: false, error: error?.message || '2FA verification failed' };
+    }
+  }, []);
+
+  /** One login can own several accounts: opens the one that was picked. */
+  const selectAccount = useCallback(async (selectionToken: string, userId: string) => {
+    try {
+      const response: any = await authV2Api.selectAccount({ selectionToken, userId });
+      if (response?.twoFactorRequired && response?.challengeToken) {
+        return { success: false, twoFactorRequired: true, challengeToken: String(response.challengeToken) };
+      }
+      if (!response?.accessToken) return { success: false, error: 'Unable to open this account. Please log in again.' };
+      await tokenStorage.saveTokens(response.accessToken, response.refreshToken || '', response.sessionId, { silent: true });
+      if (response.user) {
+        await AsyncStorage.setItem('user_data', JSON.stringify(response.user));
+        await SecureStore.setItemAsync('userId', response.user.id || response.user.userId || '').catch(() => {});
+      }
+      setAuthState({ user: response.user || null, isLoading: false, isAuthenticated: true });
+      return { success: true, user: response.user };
+    } catch (error: any) {
+      return { success: false, error: error?.message || 'Unable to open this account.' };
     }
   }, []);
 
@@ -366,6 +395,7 @@ function useAuthState() {
           !key.startsWith('infliq_story_archive_') &&
           !key.startsWith('infliq_highlight_snapshots_') &&
           !key.startsWith('infliq_highlights_') &&
+          !key.startsWith('infliq_bookings_') &&
           (key.startsWith('infliq_') || 
           key.startsWith('user_') ||
           key.includes('auth') ||
@@ -602,6 +632,7 @@ function useAuthState() {
     ...authState,
     login,
     verify2fa,
+    selectAccount,
     register,
     logout,
     updateUser,

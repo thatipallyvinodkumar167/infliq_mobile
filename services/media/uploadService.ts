@@ -1,9 +1,11 @@
-import { Platform } from 'react-native';
+import { Image, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { File } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { mediaV2Api } from '../infliqApi';
+import { HttpStatusError, putFile, uploadResumable, type UploadProgress } from './resumableUpload';
+
+export type { UploadProgress };
 
 export interface PickedMediaAsset {
   uri: string;
@@ -19,12 +21,6 @@ export interface PickMediaResult {
   status: 'ok' | 'canceled' | 'denied' | 'blocked' | 'error';
   asset?: PickedMediaAsset;
   message?: string;
-}
-
-export interface UploadProgress {
-  progress: number; // 0..1
-  loadedBytes: number;
-  totalBytes: number;
 }
 
 export interface UploadMediaOptions {
@@ -44,8 +40,9 @@ export interface UploadMediaResult {
 
 const IMAGE_MAX_DIMENSION = 1600;
 const IMAGE_COMPRESS_QUALITY = 0.85;
-const MULTIPART_THRESHOLD_BYTES = 50 * 1024 * 1024;
-const MULTIPART_PART_SIZE_BYTES = 10 * 1024 * 1024;
+/** Bigger videos go up in pieces, so a lost connection never starts them again from zero. */
+const RESUMABLE_FROM_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_UPLOAD_RETRIES = 3;
 
 export function inferMediaType(uri: string, type?: string, mimeType?: string): 'image' | 'video' {
@@ -210,6 +207,16 @@ export async function recoverPendingPickerAsset(): Promise<PickedMediaAsset | nu
   return null;
 }
 
+function imageSize(uri: string): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    try {
+      Image.getSize(uri, (width, height) => resolve({ width, height }), () => resolve(null));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 /**
  * Resizes and compresses oversized images on native threads via expo-image-manipulator
  * without loading images into JS memory or Base64. Returns original URI if already small
@@ -220,9 +227,16 @@ export async function prepareImageForUpload(
   tempFiles: string[],
 ): Promise<{ uri: string; mimeType: string }> {
   try {
+    const size = await imageSize(uri);
+    const longest = size ? Math.max(size.width, size.height) : Infinity;
+    // Only ever shrink: enlarging a small photo makes it blurry and the file bigger.
+    const resize =
+      longest <= IMAGE_MAX_DIMENSION
+        ? []
+        : [{ resize: size && size.height > size.width ? { height: IMAGE_MAX_DIMENSION } : { width: IMAGE_MAX_DIMENSION } }];
     const manipulated = await ImageManipulator.manipulateAsync(
       uri,
-      [{ resize: { width: IMAGE_MAX_DIMENSION } }],
+      resize,
       { compress: IMAGE_COMPRESS_QUALITY, format: ImageManipulator.SaveFormat.JPEG },
     );
     if (manipulated?.uri && manipulated.uri !== uri) {
@@ -261,97 +275,10 @@ async function resolveUploadFileUri(
   return { uploadUri, sizeBytes };
 }
 
-class HttpStatusError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function uploadSingleFileStreaming(
-  uploadUrl: string,
-  fileUri: string,
-  headers: Record<string, string>,
-  totalBytes: number,
-  signal?: AbortSignal,
-  onProgress?: (p: UploadProgress) => void,
-): Promise<void> {
-  if (signal?.aborted) throw new Error('Upload cancelled');
-
-  const task = FileSystem.createUploadTask(
-    uploadUrl,
-    fileUri,
-    {
-      httpMethod: 'PUT',
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers,
-    },
-    (data) => {
-      if (onProgress && data.totalBytesExpectedToSend > 0) {
-        onProgress({
-          progress: Math.min(1, data.totalBytesSent / data.totalBytesExpectedToSend),
-          loadedBytes: data.totalBytesSent,
-          totalBytes: data.totalBytesExpectedToSend || totalBytes,
-        });
-      }
-    },
-  );
-
-  const timedCtrl = new AbortController();
-  const timeoutTimer = setTimeout(() => timedCtrl.abort(), 180_000);
-  const onAbort = () => {
-    timedCtrl.abort();
-    task.cancelAsync().catch(() => {});
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
-  timedCtrl.signal.addEventListener('abort', () => task.cancelAsync().catch(() => {}), { once: true });
-
-  try {
-    const res = await task.uploadAsync();
-    if (signal?.aborted) throw new Error('Upload cancelled');
-    if (timedCtrl.signal.aborted) throw new HttpStatusError(408, 'Upload timed out. Check your connection and try again.');
-    if (!res || res.status < 200 || res.status >= 300) {
-      throw new HttpStatusError(res?.status ?? 0, `Media upload failed (HTTP ${res?.status ?? 'network'})`);
-    }
-    onProgress?.({ progress: 1, loadedBytes: totalBytes, totalBytes });
-  } finally {
-    clearTimeout(timeoutTimer);
-    signal?.removeEventListener('abort', onAbort);
-  }
-}
-
-async function uploadPartWithFileSlice(
-  partUrl: string,
-  file: File,
-  start: number,
-  end: number,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (signal?.aborted) throw new Error('Upload cancelled');
-  const partCtrl = new AbortController();
-  const timer = setTimeout(() => partCtrl.abort(), 90_000);
-  const onAbort = () => partCtrl.abort();
-  signal?.addEventListener('abort', onAbort, { once: true });
-  try {
-    const slice = file.slice(start, end);
-    const res = await fetch(partUrl, {
-      method: 'PUT',
-      body: slice as any,
-      signal: partCtrl.signal,
-    });
-    if (!res.ok) {
-      throw new HttpStatusError(res.status, `Part upload failed (HTTP ${res.status})`);
-    }
-    return res.headers.get('etag') || res.headers.get('ETag') || `"part-${start}"`;
-  } catch (err) {
-    if (signal?.aborted) throw new Error('Upload cancelled');
-    if (partCtrl.signal.aborted) throw new HttpStatusError(408, 'Video part upload timed out.');
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-  }
+/** Finished uploads whose post is not created yet: if publishing fails, trying again does not upload twice. */
+const finished = new Map<string, UploadMediaResult>();
+export function clearFinishedUploads(): void {
+  finished.clear();
 }
 
 /**
@@ -359,6 +286,8 @@ async function uploadPartWithFileSlice(
  * expired presign recovery, cancellation, progress reporting, and temp file cleanup.
  */
 export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<UploadMediaResult> {
+  const ready = finished.get(opts.uri);
+  if (ready) return ready;
   const tempFiles: string[] = [];
   try {
     if (opts.signal?.aborted) throw new Error('Upload cancelled');
@@ -380,49 +309,15 @@ export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<Upload
       throw new Error('Selected video file is empty or could not be read from device storage.');
     }
 
-    if (kind === 'video' && sizeBytes > MULTIPART_THRESHOLD_BYTES) {
-      const partSize = MULTIPART_PART_SIZE_BYTES;
-      const initRes: any = await mediaV2Api.initMultipart({ mimeType, sizeBytes, partSizeBytes: partSize }).catch(() => null);
-      const mpMediaId = initRes?.mediaId;
-      if (mpMediaId) {
+    if (sizeBytes > MAX_VIDEO_BYTES) throw new Error('Videos must be 4 GB or smaller.');
 
-      try {
-        const file = new File(resolved.uploadUri);
-        const totalParts = Math.ceil(sizeBytes / partSize);
-        const parts: Array<{ partNumber: number; eTag: string }> = [];
-        let uploadedBytes = 0;
-
-        for (let p = 1; p <= totalParts; p++) {
-          const start = (p - 1) * partSize;
-          const end = Math.min(p * partSize, sizeBytes);
-          const eTag = await withRetry(
-            async () => {
-              const partUrlRes: any = await mediaV2Api.getMultipartPartUrl(mpMediaId, p);
-              const partUrl = partUrlRes?.uploadUrl || partUrlRes?.url;
-              if (!partUrl) throw new Error(`Missing upload URL for part ${p}`);
-              return uploadPartWithFileSlice(partUrl, file, start, end, opts.signal);
-            },
-            {
-              signal: opts.signal,
-              shouldRetry: (err) => !(err instanceof HttpStatusError) || isRetryableHttpStatus(err.status) || err.status === 403,
-            },
-          );
-          parts.push({ partNumber: p, eTag });
-          uploadedBytes = end;
-          opts.onProgress?.({
-            progress: Math.min(1, uploadedBytes / sizeBytes),
-            loadedBytes: uploadedBytes,
-            totalBytes: sizeBytes,
-          });
-        }
-
-        await mediaV2Api.completeMultipart(mpMediaId, parts);
-        return { mediaId: mpMediaId };
-      } catch (mpErr) {
-        await mediaV2Api.abortMultipart(mpMediaId).catch(() => {});
-        throw mpErr;
-      }
-      }
+    if (kind === 'video' && sizeBytes > RESUMABLE_FROM_BYTES) {
+      const done = await uploadResumable(resolved.uploadUri, mimeType, sizeBytes, {
+        signal: opts.signal,
+        onProgress: opts.onProgress,
+      });
+      finished.set(opts.uri, done);
+      return done;
     }
 
     // Standard single-PUT streaming upload with expired-presign recovery and backoff retry
@@ -445,13 +340,8 @@ export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<Upload
           'Content-Type':
             currentPresign.headers?.['Content-Type'] || currentPresign.contentType || mimeType,
         };
-        await uploadSingleFileStreaming(
-          uploadUrl,
-          resolved.uploadUri,
-          signedHeaders,
-          sizeBytes,
-          opts.signal,
-          opts.onProgress,
+        await putFile(uploadUrl, resolved.uploadUri, signedHeaders, opts.signal, (sent, total) =>
+          opts.onProgress?.({ progress: Math.min(1, sent / total), loadedBytes: sent, totalBytes: total }),
         );
         return String(currentPresign.mediaId);
       },
@@ -467,7 +357,11 @@ export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<Upload
       },
     );
 
-    await mediaV2Api.complete(uploadedMediaId);
+    // Asking twice is safe, and the file is already stored.
+    await withRetry(() => mediaV2Api.complete(uploadedMediaId), {
+      signal: opts.signal,
+      shouldRetry: (err) => isRetryableHttpStatus((err as { status?: number })?.status),
+    });
     const statusRes: any = await mediaV2Api.getStatus(uploadedMediaId).catch(() => null);
     const cdnUrl =
       statusRes?.media?.cdn_url ||
@@ -476,10 +370,12 @@ export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<Upload
       currentPresign?.cdnUrl ||
       currentPresign?.publicUrl;
 
-    return {
+    const done: UploadMediaResult = {
       mediaId: uploadedMediaId,
       ...(cdnUrl ? { cdnUrl: String(cdnUrl) } : {}),
     };
+    finished.set(opts.uri, done);
+    return done;
   } finally {
     await cleanupTempFiles(tempFiles);
   }

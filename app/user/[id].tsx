@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { pickVideoUrl } from '../../services/media/videoSource';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { BadgeCheck, ChevronLeft, Eye, Image as ImageIcon, Link2, MoreVertical, Play, QrCode, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -665,7 +666,7 @@ export default function CreatorProfileScreen() {
                       } else if ((isVisionItem || isVideoItem) && post?.id) {
                         router.push({
                           pathname: '/(tabs)/shorts',
-                          params: { tab: 'vision', visionId: String(post.id) },
+                          params: { tab: 'vision', visionId: String(post.id), openedAt: String(Date.now()) },
                         } as never);
                       } else if (tab === 'grid') {
                         setPostsFeedIndex(i);
@@ -906,12 +907,7 @@ export default function CreatorProfileScreen() {
             post?.imageUrl ||
             null;
           const vUrl =
-            post?.playback?.hlsUrl ||
-            post?.playback?.cdnUrl ||
-            post?.playbackUrl ||
-            post?.videoUrl ||
-            (med?.kind === 'video' ? med?.hls_url || med?.cdn_url || med?.url : null) ||
-            null;
+            pickVideoUrl(med?.kind === 'video' ? med : null, post?.playback, post?.playbackUrl || post?.videoUrl) || null;
           const rawKind = String(post?.type || post?.postType || '').toLowerCase();
           const isShortItem = rawKind === 'short';
           const isVisionItem = rawKind === 'vision' || Boolean(post?.isVision);

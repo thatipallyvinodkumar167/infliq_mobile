@@ -9,6 +9,7 @@ export interface AppStoreState {
   savedPostIds: Record<string, boolean>;
   repostedPostIds: Record<string, boolean>;
   postRepostCounts: Record<string, number>;
+  postCommentCounts: Record<string, number>;
   hiddenLikePostIds: Record<string, boolean>;
   hiddenSharePostIds: Record<string, boolean>;
   commentsDisabledPostIds: Record<string, boolean>;
@@ -54,6 +55,7 @@ export const appStore = createStore<AppStoreState>(
     savedPostIds: {},
     repostedPostIds: {},
     postRepostCounts: {},
+    postCommentCounts: {},
     hiddenLikePostIds: {},
     hiddenSharePostIds: {},
     commentsDisabledPostIds: {},
@@ -83,6 +85,7 @@ export const appStore = createStore<AppStoreState>(
         const nextLiked = { ...s.likedPostIds };
         const nextRepostCounts = { ...s.postRepostCounts };
         const nextReposted = { ...s.repostedPostIds };
+        const nextCommentCounts = { ...s.postCommentCounts };
         let changed = false;
         for (const [id, m] of Object.entries(metricsMap)) {
           if (!id || !m || typeof m !== 'object') continue;
@@ -97,6 +100,11 @@ export const appStore = createStore<AppStoreState>(
           const rawLiked = (m as any).viewerLiked ?? (m as any).isLiked ?? (m as any).liked;
           if (typeof rawLiked === 'boolean' && !!nextLiked[id] !== rawLiked) {
             nextLiked[id] = rawLiked;
+            changed = true;
+          }
+          const rawComments = (m as any).commentsCount ?? (m as any).comments_count;
+          if (typeof rawComments === 'number' && Number.isFinite(rawComments) && nextCommentCounts[id] !== rawComments) {
+            nextCommentCounts[id] = Math.max(0, rawComments);
             changed = true;
           }
           const rawRepCnt = (m as any).repostsCount ?? (m as any).reposts_count;
@@ -114,11 +122,11 @@ export const appStore = createStore<AppStoreState>(
           }
         }
         return changed
-          ? { postLikeCounts: nextCounts, likedPostIds: nextLiked, postRepostCounts: nextRepostCounts, repostedPostIds: nextReposted }
+          ? { postLikeCounts: nextCounts, likedPostIds: nextLiked, postRepostCounts: nextRepostCounts, repostedPostIds: nextReposted, postCommentCounts: nextCommentCounts }
           : {};
       });
     },
-    resetEngagementState: () => set({ likedPostIds: {}, postLikeCounts: {}, savedPostIds: {}, repostedPostIds: {}, postRepostCounts: {}, unreadNotificationsCount: 0 }),
+    resetEngagementState: () => set({ likedPostIds: {}, postLikeCounts: {}, savedPostIds: {}, repostedPostIds: {}, postRepostCounts: {}, postCommentCounts: {}, unreadNotificationsCount: 0 }),
     toggleSavePost: (postId) => {
       const current = !!get().savedPostIds[postId];
       set((s) => ({ savedPostIds: { ...s.savedPostIds, [postId]: !current } }));

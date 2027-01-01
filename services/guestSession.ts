@@ -16,7 +16,7 @@ const EXPIRY_KEY = 'guestExpiresAt';
 
 function unreachable(error: unknown): Error {
   const detail = error instanceof Error ? error.message : 'The upload server did not respond';
-  return new Error(`Cannot reach the API at ${apiRoot()}. Start the upload server on this computer and keep the phone on the same Wi-Fi. ${detail}`);
+  return new Error("Can't reach INFLIQ. Check your internet connection and try again.");
 }
 
 /** Server-issued guest identity. A signed-in access token is left untouched. */

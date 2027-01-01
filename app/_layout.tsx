@@ -20,12 +20,14 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StyleSheet, LogBox, View, Text, TouchableOpacity } from 'react-native';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
-import { EventsBookingProvider } from '../hooks/useEventsBooking';
+import { PulseEventsProvider } from '../hooks/usePulseEvents';
 import { FollowingProvider } from '../hooks/useFollowing';
 import { PostAudioProvider } from '../hooks/usePostAudio';
 import { StoriesProvider } from '../hooks/useStories';
+import { ScreenBoundary } from '../components/ui/ScreenBoundary';
 import { ThemeProvider, useTheme } from '../theme';
 import { InfliqToastHost } from '../components/ui/InfliqToast';
+import { CommentsHost } from '../components/comments/CommentsHost';
 import { InfliqAlertHost } from '../components/ui/InfliqAlert';
 import { backgroundService } from '../services/backgroundService';
 import { realtime } from '../services/realtimeClient';
@@ -42,6 +44,13 @@ SplashScreen.preventAutoHideAsync().catch(() => undefined);
 ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined);
 void preloadSettingsContent();
 
+// In the released app, an error inside a button or timer should not close the whole app.
+// Errors while drawing a screen are handled by the boundaries below.
+const errorUtils = (globalThis as any).ErrorUtils;
+if (!__DEV__ && errorUtils?.setGlobalHandler) {
+  errorUtils.setGlobalHandler((error: Error) => console.error('[uncaught]', error?.message, error?.stack));
+}
+
 export const unstable_settings = {
   anchor: '(tabs)',
 };
@@ -56,12 +65,18 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
     return { hasError: true, message: error?.message || 'Unexpected error' };
   }
 
+  componentDidCatch(error: Error) {
+    console.error('[app]', error?.message, error?.stack);
+  }
+
   render() {
     if (this.state.hasError) {
       return (
         <View style={styles.errorContainer}>
           <Text style={styles.errorTitle}>Something went wrong</Text>
-          <Text style={styles.errorBody}>{this.state.message}</Text>
+          <Text style={styles.errorBody}>
+            {__DEV__ ? this.state.message : 'Please try again. Your account and posts are not affected.'}
+          </Text>
           <TouchableOpacity
             style={styles.errorBtn}
             onPress={() => this.setState({ hasError: false, message: '' })}
@@ -80,7 +95,7 @@ export default function RootLayout() {
     <AppErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
-          <EventsBookingProvider>
+          <PulseEventsProvider>
             <StoriesProvider>
               <PostAudioProvider>
                 <FollowingProvider>
@@ -88,7 +103,7 @@ export default function RootLayout() {
                 </FollowingProvider>
               </PostAudioProvider>
             </StoriesProvider>
-          </EventsBookingProvider>
+          </PulseEventsProvider>
         </AuthProvider>
       </ThemeProvider>
     </AppErrorBoundary>
@@ -170,7 +185,8 @@ function RootLayoutInner() {
       first === 'login' ||
       first === 'signup' ||
       first === 'otp';
-    if (!isAuthenticated && !inAuthGroup) {
+    // Help and legal pages are public.
+    if (!isAuthenticated && !inAuthGroup && first !== 'legal') {
       didInitialHomeRedirectRef.current = false;
       router.replace('/login' as never);
     } else if (isAuthenticated && inAuthGroup) {
@@ -187,10 +203,11 @@ function RootLayoutInner() {
   return (
     <GestureHandlerRootView style={[styles.container, { backgroundColor: theme.colors.surfaceDefault }]}>
       <CallManager>
-        <Stack>
+        <Stack screenLayout={({ children }) => <ScreenBoundary>{children}</ScreenBoundary>}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="signup" options={{ headerShown: false }} />
+          <Stack.Screen name="legal" options={{ headerShown: false }} />
           <Stack.Screen name="account-settings" options={{ headerShown: false }} />
           <Stack.Screen name="edit-profile" options={{ headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
@@ -227,6 +244,7 @@ function RootLayoutInner() {
           <Stack.Screen name="otp/ResetPasswordScreen" options={{ headerShown: false }} />
         </Stack>
       </CallManager>
+      <CommentsHost />
       <InfliqToastHost />
       <InfliqAlertHost />
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />

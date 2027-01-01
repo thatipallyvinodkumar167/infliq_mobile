@@ -26,7 +26,8 @@ import { useAuth } from '../../hooks/useAuth';
 import { useStories } from '../../hooks/useStories';
 import { useTabExitToHome } from '../../hooks/useTabExitToHome';
 import { postsV2Api, usersV2Api, type PostType } from '../../services/infliqApi';
-import { pickMediaSafely, recoverPendingPickerAsset, uploadMediaAsset } from '../../services/media/uploadService';
+import { friendlyError } from '../../services/http';
+import { clearFinishedUploads, pickMediaSafely, recoverPendingPickerAsset, uploadMediaAsset } from '../../services/media/uploadService';
 import { appStore } from '../../store';
 import { fx, infliqFonts } from '../../theme';
 
@@ -205,6 +206,7 @@ export default function CreatePostScreen() {
   const [publishing, setPublishing] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadWaiting, setUploadWaiting] = useState(false);
   const publishingRef = useRef(false);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const loadedFilterRef = useRef<'video' | 'all' | null>(null);
@@ -401,7 +403,10 @@ export default function CreatePostScreen() {
           fileSize: deviceAsset.fileSize,
           isVision: postType === 'vision',
           signal: abortCtrl.signal,
-          onProgress: (p) => setUploadProgress(p.progress),
+          onProgress: (p) => {
+            setUploadProgress(p.progress);
+            setUploadWaiting(Boolean(p.waiting));
+          },
         });
         mediaIds.push(uploaded.mediaId);
       }
@@ -449,6 +454,7 @@ export default function CreatePostScreen() {
       const createdRes: any = isDraft
         ? await postsV2Api.createDraft(payload)
         : await postsV2Api.create(payload as any);
+      clearFinishedUploads();
       const createdId = String(createdRes?.post?.id || createdRes?.id || '');
       if (createdId) {
         if (editorOpts?.hideLikeCount) appStore.getState().setPostHideLikes(createdId, true);
@@ -477,16 +483,19 @@ export default function CreatePostScreen() {
             : `Your ${label.toLowerCase()} is now live on INFLIQ.`,
         kind: 'published',
       });
+      // Put Home behind the new video, so Back does not return to the empty Create page.
+      if (postType === 'vision') router.navigate('/(tabs)/explore-screen' as never);
       router.push((postType === 'vision' ? '/(tabs)/shorts?tab=vision' : '/(tabs)/explore-screen') as never);
     } catch (err: any) {
       if (err?.message === 'Upload cancelled') return;
-      showInfliqToast({ title: isDraft ? 'Draft Failed' : 'Publish Failed', message: err?.message || 'Unable to publish.', kind: 'error' });
+      showInfliqToast({ title: isDraft ? 'Draft Failed' : 'Publish Failed', message: friendlyError(err, 'Unable to publish.'), kind: 'error' });
     } finally {
       uploadAbortRef.current = null;
       publishingRef.current = false;
       setPublishing(false);
       setSavingDraft(false);
       setUploadProgress(0);
+      setUploadWaiting(false);
     }
   };
 
@@ -758,6 +767,7 @@ export default function CreatePostScreen() {
         publishing={publishing}
         savingDraft={savingDraft}
         uploadProgress={uploadProgress}
+        uploadWaiting={uploadWaiting}
         onCancelUpload={cancelActiveUpload}
         onBack={() => setEditorOpen(false)}
         onPickAnother={() => {
@@ -787,7 +797,11 @@ export default function CreatePostScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(10) }}>
             <ActivityIndicator size="small" color="#FFFFFF" />
             <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(13), color: '#FFFFFF' }}>
-              {uploadProgress > 0 ? `Uploading ${Math.round(uploadProgress * 100)}%` : 'Publishing...'}
+              {uploadWaiting
+                ? 'Waiting for connection...'
+                : uploadProgress > 0
+                  ? `Uploading ${Math.round(uploadProgress * 100)}%`
+                  : 'Publishing...'}
             </Text>
           </View>
           <Pressable onPress={cancelActiveUpload} hitSlop={8}>

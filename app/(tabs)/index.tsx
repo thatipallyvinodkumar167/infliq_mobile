@@ -12,9 +12,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { ScrollView as GHScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BookingToast } from '../../components/events/BookingToast';
-import { EventDiscoveryModal } from '../../components/events/EventDiscoveryModal';
-import { InteractiveGlobeMap } from '../../components/home/InteractiveGlobeMap';
+import { GlobalPulse } from '../../components/globe/GlobalPulse';
 import { VerifiedPostModal, type VerifiedPinData } from '../../components/home/VerifiedPostModal';
 import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
 import { useAuth } from '../../hooks/useAuth';
@@ -38,8 +36,6 @@ const H = {
   badgeBg: require('../../assets/figma/home/badge-bg.svg'),
   badgeCheck: require('../../assets/figma/home/badge-check.svg'),
   mapVerified: require('../../assets/figma/home/map-verified.jpg'),
-  mapPulse: require('../../assets/figma/home/pulse/map.jpg'),
-  countBubble: require('../../assets/figma/home/pulse/count-bubble.svg'),
   trendWhite: require('../../assets/figma/home/trend-white.svg'),
   trendGreen: require('../../assets/figma/home/trend-green.svg'),
 };
@@ -69,60 +65,6 @@ const PINS: Pin[] = [
   { x: 336, y: 576, src: require('../../assets/figma/home/pin-5.png'), badge: [34, 36], playBack: true },
   { x: 218, y: 669, src: require('../../assets/figma/home/pin-6.png'), badge: [35, 36], playBack: true },
   { x: 65, y: 460, src: require('../../assets/figma/home/pin-7.png'), badge: [36, 37] },
-];
-
-// ---------- Global Pulse tab ----------
-type Card = { x: number; y: number; w: number; h: number; src: ImageSource };
-type RotCard = { bx: number; by: number; bw: number; bh: number; w: number; h: number; rot: number; src: ImageSource };
-type DateBadge = { x: number; y: number; month: string; day: string; rot?: number };
-type Avatar = { x: number; y: number; size: 30 | 31; src: ImageSource };
-
-const PULSE_CARDS: Card[] = [
-  { x: 41, y: 340, w: 61, h: 67, src: require('../../assets/figma/home/pulse/card-2224.png') },
-  { x: 250, y: 298, w: 61, h: 67, src: require('../../assets/figma/home/pulse/card-2225.png') },
-  { x: 193, y: 446, w: 48, h: 49, src: require('../../assets/figma/home/pulse/card-2226.png') },
-];
-const PULSE_STACK_APR: RotCard[] = [
-  { bx: 268, by: 434, bw: 68.44, bh: 89.26, w: 88.165, h: 67, rot: 90.94, src: require('../../assets/figma/home/pulse/card-2227.png') },
-  { bx: 273, by: 428, bw: 87.82, bh: 102.68, w: 88.165, h: 67, rot: 105.24, src: require('../../assets/figma/home/pulse/card-2228.png') },
-  { bx: 273, by: 437, bw: 107.72, bh: 110.66, w: 88.165, h: 67, rot: 129.36, src: require('../../assets/figma/home/pulse/card-2229.png') },
-  { bx: 277, by: 456, bw: 110.73, bh: 106.62, w: 88.165, h: 67, rot: 142.91, src: require('../../assets/figma/home/pulse/card-2230.png') },
-];
-const PULSE_CARD_FEB09: Card = { x: 12, y: 675, w: 79, h: 46, src: require('../../assets/figma/home/pulse/card-2231.png') };
-const PULSE_STACK_MAR: RotCard[] = [
-  { bx: 116, by: 645, bw: 122.13, bh: 125.75, w: 87.5, h: 96.107, rot: -27.68, src: require('../../assets/figma/home/pulse/card-2232.png') },
-  { bx: 134.02, by: 631.84, bw: 110.1, bh: 116.08, w: 87.5, h: 96.107, rot: -15.58, src: require('../../assets/figma/home/pulse/card-2233.png') },
-  { bx: 161.72, by: 655.47, bw: 106.66, bh: 113.14, w: 87.5, h: 96.107, rot: 12.83, src: require('../../assets/figma/home/pulse/card-2234.png') },
-  { bx: 165.1, by: 665.58, bw: 122.45, bh: 125.99, w: 87.5, h: 96.107, rot: 28.09, src: require('../../assets/figma/home/pulse/card-2235.png') },
-];
-const PULSE_CARD_MAY: Card = { x: 301, y: 585, w: 116, h: 67, src: require('../../assets/figma/home/pulse/card-2236.png') };
-
-const PULSE_BADGES: DateBadge[] = [
-  { x: 45, y: 329, month: 'FEB', day: '14' },
-  { x: 254, y: 287, month: 'JAN', day: '31' },
-  { x: 197, y: 435, month: 'MAR', day: '23' },
-  { x: 276.84, y: 422.32, month: 'APR', day: '20' },
-  { x: 53, y: 661, month: 'FEB', day: '09' },
-];
-// Rotated badges sit centered in their Figma bounding box
-const BADGE_MAR18: DateBadge = { x: 247 + 18.34 - 13.5, y: 668 + 18.34 - 13.5, month: 'MAR', day: '18', rot: 28.89 };
-const BADGE_MAY02: DateBadge = { x: 377 + 15.12 - 13.5, y: 570 + 15.12 - 13.5, month: 'MAY', day: '02', rot: 7.36 };
-
-const AVATARS_A: Avatar[] = [
-  { x: 252, y: 507, size: 30, src: require('../../assets/figma/home/pulse/avatar-428.png') },
-  { x: 129, y: 732, size: 30, src: require('../../assets/figma/home/pulse/avatar-429.png') },
-  { x: 266, y: 507, size: 31, src: require('../../assets/figma/home/pulse/avatar-430.png') },
-  { x: 144, y: 732, size: 31, src: require('../../assets/figma/home/pulse/avatar-431.png') },
-  { x: 285, y: 509, size: 30, src: require('../../assets/figma/home/pulse/avatar-432.png') },
-  { x: 160, y: 734, size: 30, src: require('../../assets/figma/home/pulse/avatar-434.png') },
-  { x: 175, y: 735, size: 30, src: require('../../assets/figma/home/pulse/avatar-435.png') },
-];
-const AVATARS_MAY: Avatar[] = [
-  { x: 285, y: 637, size: 30, src: require('../../assets/figma/home/pulse/avatar-436.png') },
-  { x: 299, y: 637, size: 31, src: require('../../assets/figma/home/pulse/avatar-437.png') },
-  { x: 315, y: 639, size: 30, src: require('../../assets/figma/home/pulse/avatar-438.png') },
-  { x: 329, y: 640, size: 30, src: require('../../assets/figma/home/pulse/avatar-439.png') },
-  { x: 343, y: 641, size: 30, src: require('../../assets/figma/home/pulse/avatar-440.png') },
 ];
 
 // ---------- Hashtags tab ----------
@@ -161,20 +103,12 @@ export default function HomeScreen() {
   const tabBarHeight = useTabBarHeight();
   const [tab, setTab] = useState<HomeTab>('verified');
   const [chip, setChip] = useState('All');
-  const [eventsModalOpen, setEventsModalOpen] = useState(false);
-  const [selectedEventId, setSelectedEventId] = useState<string | undefined>('evt-starlight-trek');
   const [activeVerifiedPin, setActiveVerifiedPin] = useState<VerifiedPinData | null>(null);
 
   useEffect(() => {
     if (tab === 'verified') feedV2Api.verified().catch(() => {});
-    else if (tab === 'pulse') feedV2Api.globalPulse().catch(() => {});
     else if (tab === 'hashtags') feedV2Api.ghostNotes().catch(() => {});
   }, [tab]);
-
-  const openEventDiscovery = (eventId?: string) => {
-    setSelectedEventId(eventId || 'evt-starlight-trek');
-    setEventsModalOpen(true);
-  };
 
   // Shift the whole Figma frame down if the status bar is taller than Figma's 40px.
   const shift = Math.max(insets.top, fx(FIGMA_TOP)) - fx(FIGMA_TOP);
@@ -193,64 +127,6 @@ export default function HomeScreen() {
     { key: 'pulse', label: 'Global Pulse', x: 145, w: 150 },
     { key: 'hashtags', label: 'Hashtags', x: 299, w: 128 },
   ];
-
-  const renderRotCard = (c: RotCard, i: number, eventId = 'evt-starlight-trek') => (
-    <TouchableOpacity
-      key={i}
-      activeOpacity={0.9}
-      onPress={() => openEventDiscovery(eventId)}
-      style={[
-        styles.pulseCard,
-        {
-          position: 'absolute',
-          left: fx(c.bx + c.bw / 2 - c.w / 2),
-          top: y(c.by + c.bh / 2 - c.h / 2),
-          width: fx(c.w),
-          height: fx(c.h),
-          transform: [{ rotate: `${c.rot}deg` }],
-        },
-      ]}
-    >
-      <Image source={c.src} style={styles.fill} contentFit="cover" />
-    </TouchableOpacity>
-  );
-
-  const renderCard = (c: Card, key: string, eventId = 'evt-design-atelier') => (
-    <TouchableOpacity
-      key={key}
-      activeOpacity={0.9}
-      onPress={() => openEventDiscovery(eventId)}
-      style={[styles.pulseCard, abs(c.x, c.y, c.w, c.h)]}
-    >
-      <Image source={c.src} style={styles.fill} contentFit="cover" />
-    </TouchableOpacity>
-  );
-
-  const renderBadge = (b: DateBadge, key: string) => (
-    <View
-      key={key}
-      style={[abs(b.x, b.y, 27, 27), styles.dateBadge, b.rot ? { transform: [{ rotate: `${b.rot}deg` }] } : null]}
-    >
-      <View style={styles.dateTop} />
-      <Text style={[styles.dateText, { color: '#FFFFFF', top: fx(1) }]}>{b.month}</Text>
-      <Text style={[styles.dateText, { color: '#000000', top: fx(14) }]}>{b.day}</Text>
-    </View>
-  );
-
-  const renderAvatar = (a: Avatar, i: number) => (
-    <Image
-      key={i}
-      source={a.src}
-      style={[abs(a.x + 0.29 - a.size * 0.1333, a.y + 0.29, a.size * 1.2667, a.size * 1.2667), { transform: [{ rotate: '-1.13deg' }] }]}
-    />
-  );
-
-  const renderCount = (x: number, fy: number, n: string) => (
-    <View key={n} style={abs(x - 4, fy, 29, 29)}>
-      <Image source={H.countBubble} style={styles.fill} />
-      <Text style={[styles.countText, { left: fx(4), width: fx(21), top: fx(4) }]}>{n}</Text>
-    </View>
-  );
 
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
@@ -296,31 +172,6 @@ export default function HomeScreen() {
           </TouchableOpacity>
         ))}
 
-      {/* ---------- Global Pulse interactive globe/map with pan & zoom ---------- */}
-      {tab === 'pulse' && (
-        <InteractiveGlobeMap
-          mapSource={H.mapPulse}
-          mapStyle={abs(-376.3, -72.6, 1589, 1059)}
-          bottomOffset={tabBarHeight}
-        >
-          {PULSE_CARDS.map((c, i) => renderCard(c, `c${i}`, 'evt-design-atelier'))}
-          {PULSE_BADGES.slice(0, 3).map((b, i) => renderBadge(b, `b${i}`))}
-          {PULSE_STACK_APR.map((c, i) => renderRotCard(c, i, 'evt-starlight-trek'))}
-          {renderBadge(PULSE_BADGES[3], 'apr')}
-          {renderCard(PULSE_CARD_FEB09, 'feb09', 'evt-neon-nights')}
-          {renderBadge(PULSE_BADGES[4], 'feb09b')}
-          {PULSE_STACK_MAR.map((c, i) => renderRotCard(c, i, 'evt-neon-nights'))}
-          {renderBadge(BADGE_MAR18, 'mar18')}
-          {AVATARS_A.map(renderAvatar)}
-          {renderCount(356, 496, '88')}
-          {renderCount(226, 758, '16')}
-          {renderCard(PULSE_CARD_MAY, 'may', 'evt-tech-conf')}
-          {renderBadge(BADGE_MAY02, 'may02')}
-          {AVATARS_MAY.map(renderAvatar)}
-          {renderCount(391, 628, '30')}
-        </InteractiveGlobeMap>
-      )}
-
       {/* Top white fade 4:19432: white (70.65%) → transparent (93.86%), opacity 0.9, y −13…263 */}
       <LinearGradient
         pointerEvents="none"
@@ -328,6 +179,8 @@ export default function HomeScreen() {
         locations={[0, y(182) / y(246), 1]}
         style={[styles.topFade, { height: y(246) }]}
       />
+
+      {tab === 'pulse' && <GlobalPulse top={y(168)} bottom={tabBarHeight} />}
 
       {/* ---------- Hashtags content 4:19739 ---------- */}
       {tab === 'hashtags' && (
@@ -482,17 +335,11 @@ export default function HomeScreen() {
         );
       })}
 
-      <EventDiscoveryModal
-        visible={eventsModalOpen}
-        initialEventId={selectedEventId}
-        onClose={() => setEventsModalOpen(false)}
-      />
       <VerifiedPostModal
         visible={!!activeVerifiedPin}
         pin={activeVerifiedPin}
         onClose={() => setActiveVerifiedPin(null)}
       />
-      <BookingToast />
     </View>
   );
 }
@@ -528,63 +375,6 @@ const styles = StyleSheet.create({
   playTri: { position: 'absolute', left: '12.22%', top: '7.56%', width: '75.56%', height: '67.44%' },
   badge: { position: 'absolute', width: fx(20), height: fx(20) },
   badgeCheck: { position: 'absolute', left: fx(2), top: fx(2), width: fx(16), height: fx(16) },
-  // Global Pulse cards: white 4px border, radius 6, shadow 0 4 4 rgba(0,0,0,.25)
-  exploreEventsPill: {
-    position: 'absolute',
-    alignSelf: 'center',
-    backgroundColor: '#5F03FF',
-    paddingHorizontal: fx(16),
-    paddingVertical: fx(9),
-    borderRadius: fx(999),
-    shadowColor: '#5F03FF',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 6,
-  },
-  exploreEventsText: {
-    fontFamily: infliqFonts.bold,
-    fontSize: fx(13),
-    color: '#FFFFFF',
-  },
-  pulseCard: {
-    borderWidth: fx(4),
-    borderColor: '#FFFFFF',
-    borderRadius: fx(6),
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
-  },
-  dateBadge: { backgroundColor: '#FFFFFF', borderRadius: fx(5), overflow: 'hidden' },
-  dateTop: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    right: 0,
-    height: fx(13.5),
-    backgroundColor: '#FF6B6B',
-  },
-  dateText: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    textAlign: 'center',
-    fontFamily: infliqFonts.black,
-    fontSize: fx(10),
-    lineHeight: fx(13),
-  },
-  countText: {
-    position: 'absolute',
-    textAlign: 'center',
-    fontFamily: infliqFonts.black,
-    fontSize: fx(10),
-    lineHeight: fx(13),
-    color: '#000000',
-  },
   // Hashtags
   livePulse: {
     fontFamily: infliqFonts.regular,

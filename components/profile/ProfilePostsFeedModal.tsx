@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
   FlatList,
   Modal,
@@ -8,7 +7,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -18,14 +16,10 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Video as ExpoVideo } from '../media/ExpoVideo';
 import { pauseAllPlayback } from '../../services/media/playbackManager';
 import {
-  Bookmark,
-  BookmarkCheck,
   ChevronLeft,
-  Heart,
   MoreHorizontal,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react-native';
 
 const FEED_ICONS = {
@@ -36,9 +30,11 @@ const FEED_ICONS = {
 };
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { engagementV2Api } from '../../services/infliqApi';
+import { pollWhileActive } from '../../services/poll';
 import { realtime } from '../../services/realtimeClient';
 import { appStore, useAppStore } from '../../store';
 import { fx, infliqFonts } from '../../theme';
+import { CommentsSheet, type CommentsTarget } from '../comments/CommentsSheet';
 import { PostSocialFooter } from '../feed/PostSocialFooter';
 import { FingerHeartBurst } from '../ui/FingerHeartBurst';
 import { showInfliqToast } from '../ui/InfliqToast';
@@ -106,6 +102,7 @@ export function ProfilePostsFeedModal({
   const activePostIdRef = useRef<string | null>(null);
   activePostIdRef.current = activePostId;
   const [muted, setMuted] = useState(false);
+  const [comments, setComments] = useState<CommentsTarget | null>(null);
   const [isFocused, setIsFocused] = useState(true);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [metricsMap, setMetricsMap] = useState<Record<string, { likesCount?: number; commentsCount?: number; sharesCount?: number }>>({});
@@ -196,17 +193,26 @@ export function ProfilePostsFeedModal({
         .catch(() => {});
     };
     fetchMetrics();
-    const timer = setInterval(fetchMetrics, 8000);
+    const stopPolling = pollWhileActive(fetchMetrics, 15_000);
     const offLike = realtime.on('post:like', (data: any) => {
       if (data?.postId && typeof data?.likesCount === 'number') {
         appStore.getState().setPostLikeCount(String(data.postId), data.likesCount);
       }
     });
     return () => {
-      clearInterval(timer);
+      stopPolling();
       offLike();
     };
   }, [visible, posts, initialIndex]);
+
+  // From a comment notification: show the post, then its comments over it.
+  const firstPostId = posts[initialIndex]?.id;
+  useEffect(() => {
+    setComments(null);
+    if (!visible || !autoOpenComments || !firstPostId) return;
+    const t = setTimeout(() => setComments({ postId: firstPostId, commentId: highlightCommentId }), 350);
+    return () => clearTimeout(t);
+  }, [visible, autoOpenComments, firstPostId, highlightCommentId]);
 
   // Jump to the tapped post once per opening, not again each time older posts are added.
   const didJumpRef = useRef(false);
@@ -260,7 +266,6 @@ export function ProfilePostsFeedModal({
             <PostCardRow
               item={hydrated}
               width={screenW}
-              currentUserId={currentUserId}
               isActive={isVideoActive}
               muted={muted}
               onToggleMute={() => setMuted((prev) => !prev)}
@@ -270,19 +275,17 @@ export function ProfilePostsFeedModal({
                 if (hydrated.isShort || String(hydrated.type || '').toLowerCase() === 'short') {
                   router.push({
                     pathname: '/(tabs)/shorts',
-                    params: { tab: 'shorts', shortId: hydrated.id, returnTo: 'profile' },
+                    params: { tab: 'shorts', shortId: hydrated.id },
                   } as never);
                 } else {
                   router.push({
                     pathname: '/(tabs)/shorts',
-                    params: { tab: 'vision', visionId: hydrated.id, returnTo: 'profile' },
+                    params: { tab: 'vision', visionId: hydrated.id, openedAt: String(Date.now()) },
                   } as never);
                 }
               }}
               onComment={() => {
-                pauseAllPlayback();
-                onClose();
-                router.push(`/comments?postId=${encodeURIComponent(hydrated.id)}` as never);
+                setComments({ postId: hydrated.id });
               }}
               onShare={() => {
                 engagementV2Api.sharePost(hydrated.id, 'in_app').catch(() => {});
@@ -308,13 +311,12 @@ export function ProfilePostsFeedModal({
               defaultSaved={title === 'Saved'}
               onToggleSave={onToggleSave}
               onToggleRepost={onToggleRepost}
-              autoOpenComments={autoOpenComments}
-              highlightCommentId={highlightCommentId}
             />
             );
           }}
         />
 
+        <CommentsSheet target={comments} onClose={() => setComments(null)} onLeave={onClose} />
         <ShareToFriendsModal visible={!!shareItem} item={shareItem} onClose={() => setShareItem(null)} />
         <PostOptionsSheet
           visible={!!moreItem}
@@ -335,7 +337,6 @@ export function ProfilePostsFeedModal({
 function PostCardRow({
   item,
   width,
-  currentUserId,
   isActive,
   muted,
   onToggleMute,
@@ -346,12 +347,9 @@ function PostCardRow({
   defaultSaved,
   onToggleSave,
   onToggleRepost,
-  autoOpenComments = false,
-  highlightCommentId = null,
 }: {
   item: ProfileFeedPost;
   width: number;
-  currentUserId?: string;
   isActive: boolean;
   muted: boolean;
   onToggleMute: () => void;
@@ -362,8 +360,6 @@ function PostCardRow({
   defaultSaved?: boolean;
   onToggleSave?: (id: string, saved: boolean) => void;
   onToggleRepost?: (id: string, reposted: boolean) => void;
-  autoOpenComments?: boolean;
-  highlightCommentId?: string | null;
 }) {
   const liked = useAppStore((s) => !!s.likedPostIds[item.id]);
   const sharedLikeCount = useAppStore((s) => s.postLikeCounts[item.id]);
@@ -374,81 +370,13 @@ function PostCardRow({
   const hideLikes = useAppStore((s) => !!s.hiddenLikePostIds[item.id]);
   const hideShares = useAppStore((s) => !!s.hiddenSharePostIds[item.id]);
   const commentsOff = useAppStore((s) => !!s.commentsDisabledPostIds[item.id]);
+  const commentsCount = useAppStore((s) => s.postCommentCounts[item.id]) ?? item.commentsCount;
   const likingRef = useRef(false);
   const saved = storeSaved !== undefined ? storeSaved : Boolean(item.isSaved ?? defaultSaved);
   const storeReposted = useAppStore((s) => !!s.repostedPostIds[item.id]);
   const storeRepostCount = useAppStore((s) => s.postRepostCounts[item.id]);
   const [reposted, setReposted] = useState(storeReposted);
   const [repostsCount, setRepostsCount] = useState(0);
-  const [inlineComments, setInlineComments] = useState<
-    Array<{
-      id: string;
-      authorId?: string;
-      author: string;
-      avatar: string | null;
-      time: string;
-      text: string;
-      likesCount: number;
-      liked: boolean;
-      repliesCount: number;
-      replies?: Array<{ id: string; authorId?: string; author: string; avatar: string | null; time: string; text: string; likesCount: number; liked: boolean }>;
-      repliesExpanded?: boolean;
-    }>
-  >([]);
-  const [inlineLoading, setInlineLoading] = useState(false);
-  const [inlineDraft, setInlineDraft] = useState('');
-  const [replyTo, setReplyTo] = useState<{ id: string; author: string } | null>(null);
-
-  const fmtTime = (raw?: string) => {
-    if (!raw) return 'now';
-    const ms = Date.now() - new Date(raw).getTime();
-    if (!Number.isFinite(ms) || ms < 60000) return 'now';
-    const m = Math.floor(ms / 60000);
-    if (m < 60) return `${m}m`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h}h`;
-    const d = Math.floor(h / 24);
-    if (d < 7) return `${d}d`;
-    return `${Math.floor(d / 7)}w`;
-  };
-
-  useEffect(() => {
-    if (!autoOpenComments || !item.id) return;
-    setInlineLoading(true);
-    engagementV2Api
-      .getComments(item.id, 'newest')
-      .then((res: any) => {
-        const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
-        setInlineComments(
-          raw.map((c: any) => ({
-            id: String(c.id),
-            authorId: c.author?.id || c.author_id || c.user?.id ? String(c.author?.id || c.author_id || c.user?.id) : undefined,
-            author: String(c.author?.username || c.author?.name || c.user?.username || 'User'),
-            avatar: c.author?.avatar || c.user?.avatar || null,
-            time: fmtTime(c.created_at || c.createdAt),
-            text: String(c.body || c.text || c.content || ''),
-            likesCount: Number(c.likes_count ?? c.likesCount ?? 0),
-            liked: Boolean(c.isLiked ?? c.is_liked ?? c.viewer_liked ?? false),
-            repliesCount: Number(c.replies_count ?? c.repliesCount ?? 0),
-            replies: Array.isArray(c.replies)
-              ? c.replies.map((r: any) => ({
-                  id: String(r.id),
-                  authorId: r.author?.id || r.author_id ? String(r.author?.id || r.author_id) : undefined,
-                  author: String(r.author?.username || r.author?.name || 'User'),
-                  avatar: r.author?.avatar || null,
-                  time: fmtTime(r.created_at || r.createdAt),
-                  text: String(r.body || r.text || r.content || ''),
-                  likesCount: Number(r.likes_count ?? r.likesCount ?? 0),
-                  liked: Boolean(r.isLiked ?? r.is_liked ?? false),
-                }))
-              : undefined,
-            repliesExpanded: false,
-          })),
-        );
-      })
-      .catch(() => {})
-      .finally(() => setInlineLoading(false));
-  }, [autoOpenComments, item.id]);
   const [burstKey, setBurstKey] = useState(0);
   const lastTapRef = useRef(0);
 
@@ -648,7 +576,7 @@ function PostCardRow({
               style={{ width: fx(21), height: fx(21), tintColor: '#101828' }}
               contentFit="contain"
             />
-            <Text style={styles.actionCount}>{commentsOff ? 'Off' : item.commentsCount}</Text>
+            <Text style={styles.actionCount}>{commentsOff ? 'Off' : commentsCount}</Text>
           </TouchableOpacity>
 
           <View style={styles.actionDivider} />
@@ -719,259 +647,11 @@ function PostCardRow({
         <PostSocialFooter
           postId={item.id}
           likesCount={likeTotal}
-          commentsCount={item.commentsCount}
+          commentsCount={commentsCount}
           onOpenComments={onComment}
         />
       ) : null}
 
-      {/* Instagram-Style Comments Sheet (when opened from a comment notification) */}
-      {autoOpenComments ? (
-        <View style={styles.inlineCommentsBox}>
-          <View style={styles.sheetHandle} />
-          <Text style={styles.inlineCommentsHeading}>Comments</Text>
-          {inlineLoading ? (
-            <ActivityIndicator size="small" color="#5F03FF" style={{ marginVertical: fx(16) }} />
-          ) : inlineComments.length === 0 ? (
-            <Text style={styles.inlineCommentsEmpty}>No comments yet. Be the first to comment!</Text>
-          ) : (
-            inlineComments.map((c) => {
-              const isHi = Boolean(highlightCommentId && c.id === highlightCommentId);
-              const toggleReplies = () => {
-                if (c.repliesExpanded) {
-                  setInlineComments((prev) => prev.map((x) => (x.id === c.id ? { ...x, repliesExpanded: false } : x)));
-                  return;
-                }
-                if (c.replies && c.replies.length > 0) {
-                  setInlineComments((prev) => prev.map((x) => (x.id === c.id ? { ...x, repliesExpanded: true } : x)));
-                  return;
-                }
-                engagementV2Api
-                  .getComments(item.id, 'newest', c.id)
-                  .then((res: any) => {
-                    const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
-                    const mapped = raw.map((r: any) => ({
-                      id: String(r.id),
-                      authorId: r.author?.id || r.author_id ? String(r.author?.id || r.author_id) : undefined,
-                      author: String(r.author?.username || r.author?.name || 'User'),
-                      avatar: r.author?.avatar || null,
-                      time: fmtTime(r.created_at || r.createdAt),
-                      text: String(r.body || r.text || r.content || ''),
-                      likesCount: Number(r.likes_count ?? r.likesCount ?? 0),
-                      liked: Boolean(r.isLiked ?? r.is_liked ?? false),
-                    }));
-                    setInlineComments((prev) =>
-                      prev.map((x) => (x.id === c.id ? { ...x, replies: mapped, repliesExpanded: true } : x)),
-                    );
-                  })
-                  .catch(() => {});
-              };
-              return (
-                <View key={c.id} style={{ gap: fx(4) }}>
-                  <View style={[styles.inlineCommentRow, isHi && styles.inlineCommentHi]}>
-                    <UserAvatar uri={c.avatar} size={fx(34)} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12.5), color: '#101828' }}>
-                        {c.author}{' '}
-                        <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(11.5), color: '#667085' }}>
-                          {c.time}
-                        </Text>
-                      </Text>
-                      <Text style={[styles.inlineCommentText, { marginTop: fx(2) }]}>{c.text}</Text>
-                      <TouchableOpacity onPress={() => setReplyTo({ id: c.id, author: c.author })} hitSlop={6} style={{ marginTop: fx(4), alignSelf: 'flex-start' }}>
-                        <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(11.5), color: '#667085' }}>
-                          Reply
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() => {
-                        const nextLiked = !c.liked;
-                        setInlineComments((prev) =>
-                          prev.map((x) =>
-                            x.id === c.id
-                              ? { ...x, liked: nextLiked, likesCount: Math.max(0, x.likesCount + (nextLiked ? 1 : -1)) }
-                              : x,
-                          ),
-                        );
-                        const req = nextLiked
-                          ? engagementV2Api.likeComment(c.id)
-                          : engagementV2Api.unlikeComment(c.id);
-                        req.catch(() => {
-                          setInlineComments((prev) =>
-                            prev.map((x) =>
-                              x.id === c.id
-                                ? { ...x, liked: !nextLiked, likesCount: Math.max(0, x.likesCount + (nextLiked ? -1 : 1)) }
-                                : x,
-                            ),
-                          );
-                        });
-                      }}
-                      hitSlop={8}
-                      style={{ alignItems: 'center', paddingHorizontal: fx(6) }}
-                      accessibilityLabel="Like comment"
-                    >
-                      <Image
-                        source={FEED_ICONS.like}
-                        tintColor={c.liked ? '#FF3B5C' : '#667085'}
-                        style={{ width: fx(16), height: fx(16), tintColor: c.liked ? '#FF3B5C' : '#667085' }}
-                        contentFit="contain"
-                      />
-                      {c.likesCount > 0 ? (
-                        <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(11), color: '#667085', marginTop: fx(1) }}>
-                          {c.likesCount}
-                        </Text>
-                      ) : null}
-                    </TouchableOpacity>
-                  </View>
-
-                  {c.repliesExpanded && c.replies && c.replies.length > 0 ? (
-                    <View style={{ paddingLeft: fx(44), gap: fx(8), marginTop: fx(2) }}>
-                      {c.replies.map((r) => (
-                        <View key={r.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: fx(8) }}>
-                          <UserAvatar uri={r.avatar} size={fx(26)} />
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), color: '#101828' }}>
-                              {r.author}{' '}
-                              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(11), color: '#667085' }}>
-                                {r.time}
-                                {r.authorId && r.authorId === item.authorId ? ' · Author' : ''}
-                              </Text>
-                            </Text>
-                            <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(13), color: '#101828', marginTop: fx(1) }}>
-                              {r.text}
-                            </Text>
-                            <TouchableOpacity onPress={() => setReplyTo({ id: c.id, author: r.author })} hitSlop={6} style={{ marginTop: fx(2), alignSelf: 'flex-start' }}>
-                              <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(11), color: '#667085' }}>Reply</Text>
-                            </TouchableOpacity>
-                          </View>
-                          <TouchableOpacity
-                            onPress={() => {
-                              const nextLiked = !r.liked;
-                              setInlineComments((prev) =>
-                                prev.map((x) =>
-                                  x.id === c.id
-                                    ? {
-                                        ...x,
-                                        replies: (x.replies || []).map((rep) =>
-                                          rep.id === r.id
-                                            ? { ...rep, liked: nextLiked, likesCount: Math.max(0, rep.likesCount + (nextLiked ? 1 : -1)) }
-                                            : rep,
-                                        ),
-                                      }
-                                    : x,
-                                ),
-                              );
-                              (nextLiked ? engagementV2Api.likeComment(r.id) : engagementV2Api.unlikeComment(r.id)).catch(() => {});
-                            }}
-                            hitSlop={8}
-                            style={{ alignItems: 'center', paddingHorizontal: fx(6) }}
-                          >
-                            <Image
-                              source={FEED_ICONS.like}
-                              tintColor={r.liked ? '#FF3B5C' : '#667085'}
-                              style={{ width: fx(14), height: fx(14), tintColor: r.liked ? '#FF3B5C' : '#667085' }}
-                              contentFit="contain"
-                            />
-                            {r.likesCount > 0 ? (
-                              <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(10.5), color: '#667085' }}>{r.likesCount}</Text>
-                            ) : null}
-                          </TouchableOpacity>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-
-                  {c.repliesCount > 0 || (c.replies && c.replies.length > 0) ? (
-                    <TouchableOpacity onPress={toggleReplies} style={{ paddingLeft: fx(50), paddingVertical: fx(2) }}>
-                      <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(11.5), color: '#667085' }}>
-                        {c.repliesExpanded
-                          ? 'Hide replies'
-                          : `View ${c.repliesCount || c.replies?.length || 1} more ${(c.repliesCount || c.replies?.length || 1) === 1 ? 'reply' : 'replies'}`}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              );
-            })
-          )}
-
-          {!commentsOff ? (
-            <View style={{ gap: fx(6), marginTop: fx(6), borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#EAECF0', paddingTop: fx(8) }}>
-              {replyTo ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: fx(10), paddingVertical: fx(6), backgroundColor: '#F3F4F6', borderRadius: fx(8) }}>
-                  <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(12), color: '#475467' }}>
-                    Replying to {replyTo.author}
-                  </Text>
-                  <TouchableOpacity onPress={() => setReplyTo(null)} hitSlop={8}>
-                    <X size={15} color="#475467" />
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-              <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: fx(2) }}>
-                {['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'].map((em) => (
-                  <TouchableOpacity key={em} onPress={() => setInlineDraft((d) => `${d}${em}`)} hitSlop={6}>
-                    <Text style={{ fontSize: fx(20) }}>{em}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <View style={styles.inlineCommentInputRow}>
-                <TextInput
-                  value={inlineDraft}
-                  onChangeText={setInlineDraft}
-                  placeholder={replyTo ? 'Add a reply...' : 'Add a comment...'}
-                  placeholderTextColor="#667085"
-                  style={styles.inlineCommentInput}
-                />
-                <TouchableOpacity
-                  onPress={() => {
-                    const text = inlineDraft.trim();
-                    if (!text) return;
-                    const parentId = replyTo?.id;
-                    setInlineDraft('');
-                    setReplyTo(null);
-                    engagementV2Api
-                      .addComment(item.id, text, parentId)
-                      .then((res: any) => {
-                        const created = res?.comment ?? res?.data;
-                        const newEntry = {
-                          id: String(created?.id || `c-${Date.now()}`),
-                          authorId: currentUserId,
-                          author: String(created?.author?.username || 'You'),
-                          avatar: created?.author?.avatar || null,
-                          time: 'now',
-                          text,
-                          likesCount: 0,
-                          liked: false,
-                          repliesCount: 0,
-                        };
-                        if (parentId) {
-                          setInlineComments((prev) =>
-                            prev.map((x) =>
-                              x.id === parentId
-                                ? {
-                                    ...x,
-                                    repliesCount: x.repliesCount + 1,
-                                    replies: [...(x.replies || []), newEntry],
-                                    repliesExpanded: true,
-                                  }
-                                : x,
-                            ),
-                          );
-                        } else {
-                          setInlineComments((prev) => [newEntry, ...prev]);
-                        }
-                      })
-                      .catch(() => setInlineDraft(text));
-                  }}
-                  style={styles.inlineCommentSend}
-                >
-                  <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(13), color: '#5F03FF' }}>Post</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -1081,76 +761,5 @@ const styles = StyleSheet.create({
   },
   captionAuthor: {
     fontFamily: infliqFonts.bold,
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: fx(38),
-    height: fx(4),
-    borderRadius: fx(2),
-    backgroundColor: '#D0D5DD',
-    marginBottom: fx(8),
-  },
-  inlineCommentsBox: {
-    marginTop: fx(10),
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: fx(22),
-    borderTopRightRadius: fx(22),
-    paddingHorizontal: fx(14),
-    paddingTop: fx(10),
-    paddingBottom: fx(16),
-    borderTopWidth: 1,
-    borderTopColor: '#EAECF0',
-    gap: fx(10),
-  },
-  inlineCommentsHeading: {
-    fontFamily: infliqFonts.bold,
-    fontSize: fx(15),
-    color: '#101828',
-    textAlign: 'center',
-    marginBottom: fx(4),
-  },
-  inlineCommentsEmpty: {
-    fontFamily: infliqFonts.regular,
-    fontSize: fx(13),
-    color: '#667085',
-  },
-  inlineCommentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: fx(8),
-    paddingVertical: fx(6),
-    paddingHorizontal: fx(8),
-    borderRadius: fx(10),
-  },
-  inlineCommentHi: {
-    backgroundColor: 'rgba(95, 3, 255, 0.10)',
-  },
-  inlineCommentText: {
-    flex: 1,
-    fontFamily: infliqFonts.regular,
-    fontSize: fx(13.5),
-    color: '#101828',
-  },
-  inlineCommentInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: fx(8),
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#EAECF0',
-    borderRadius: fx(12),
-    paddingHorizontal: fx(12),
-    height: fx(42),
-    marginTop: fx(4),
-  },
-  inlineCommentInput: {
-    flex: 1,
-    fontFamily: infliqFonts.regular,
-    fontSize: fx(13.5),
-    color: '#101828',
-  },
-  inlineCommentSend: {
-    paddingHorizontal: fx(6),
-    paddingVertical: fx(4),
   },
 });

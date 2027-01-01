@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
+import { pollWhileActive } from '../services/poll';
+import { pickVideoUrl } from '../services/media/videoSource';
 import type { StoryItem, StoryUser } from '../data/stories';
 import { useAuth } from './useAuth';
 import { engagementV2Api, postsV2Api } from '../services/infliqApi';
@@ -130,6 +132,7 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
         );
         if (!mediaUrl) continue;
         const isVideo = firstMedia?.kind === 'video' || s.mediaType === 'video' || /\.(mp4|mov|webm|m3u8)$/i.test(mediaUrl);
+        const playUrl = (isVideo && pickVideoUrl(firstMedia, s.playback)) || mediaUrl;
         const viewersRaw: any[] = Array.isArray(s.viewers)
           ? s.viewers
           : Array.isArray(s.viewedBy)
@@ -145,7 +148,7 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
         const item: StoryItem = {
           id: String(s.id),
           type: isVideo ? 'video' : 'image',
-          media: { uri: mediaUrl },
+          media: { uri: playUrl },
           thumbnailUrl: thumbUrl,
           duration: isVideo ? 15000 : 5000,
           timestamp: formatStoryTime(s.createdAt || s.created_at),
@@ -240,10 +243,9 @@ export function StoriesProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshStories();
     if (!isAuthenticated) return;
-    const timer = setInterval(() => {
+    return pollWhileActive(() => {
       refreshStories();
-    }, 60000);
-    return () => clearInterval(timer);
+    }, 60_000);
   }, [refreshStories, isAuthenticated]);
 
   useEffect(() => {

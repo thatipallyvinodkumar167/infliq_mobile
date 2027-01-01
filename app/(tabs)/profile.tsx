@@ -20,6 +20,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Bookmark, BookmarkCheck, Camera, Heart, Link2, Pencil, Play, Plus, PlusCircle, QrCode, Repeat2, Share2, Tag, UserCircle, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts, useTheme } from '../../theme';
+import { usePulseEvents } from '../../hooks/usePulseEvents';
 import { PLACEHOLDER_USER_ID, useAuth } from '../../hooks/useAuth';
 import { useFollowing } from '../../hooks/useFollowing';
 import { isNearEnd, useAuthorPosts } from '../../hooks/useAuthorPosts';
@@ -28,6 +29,7 @@ import { useTabExitToHome } from '../../hooks/useTabExitToHome';
 import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/profile/ProfilePostsFeedModal';
 import { StoryViewer } from '../../components/stories/StoryViewer';
+import { pickVideoUrl } from '../../services/media/videoSource';
 import { Video as ExpoVideo, posterFor } from '../../components/media/ExpoVideo';
 import type { StoryItem, StoryUser } from '../../data/stories';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -99,7 +101,8 @@ export default function ProfileScreen() {
   const { theme } = useTheme();
   const { user, updateUser } = useAuth();
   const { followingCount } = useFollowing();
-  const unreadNotifications = useAppStore((s) => s.unreadNotificationsCount);
+  const { unreadNotes } = usePulseEvents();
+  const unreadNotifications = useAppStore((s) => s.unreadNotificationsCount) + unreadNotes;
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<ProfileTab>('grid');
   const [me, setMe] = useState<{
@@ -1049,7 +1052,7 @@ export default function ProfileScreen() {
                             if (activeTab === 'saved' || activeTab === 'reposts') {
                               router.push({
                                 pathname: '/(tabs)/shorts',
-                                params: { tab: 'shorts', ...(sid ? { shortId: sid } : {}), returnTo: 'profile' },
+                                params: { tab: 'shorts', ...(sid ? { shortId: sid } : {}) },
                               } as never);
                             } else {
                               const uid = user?.id ? String(user.id) : '';
@@ -1059,14 +1062,13 @@ export default function ProfileScreen() {
                                   tab: 'shorts',
                                   ...(uid ? { authorId: uid } : {}),
                                   ...(sid ? { shortId: sid } : {}),
-                                  returnTo: 'profile',
                                 },
                               } as never);
                             }
                           } else if ((isVision || isVideoTile) && item?.id) {
                             router.push({
                               pathname: '/(tabs)/shorts',
-                              params: { tab: 'vision', visionId: String(item.id), returnTo: 'profile' },
+                              params: { tab: 'vision', visionId: String(item.id), openedAt: String(Date.now()) },
                             } as never);
                           } else {
                             setPostsFeedIndex(idx);
@@ -1376,10 +1378,7 @@ export default function ProfileScreen() {
             it?.imageUrl ||
             null;
           const vid =
-            it?.playback?.cdnUrl ||
-            it?.media?.[0]?.cdn_url ||
-            it?.media?.[0]?.url ||
-            null;
+            pickVideoUrl(it?.media?.[0], it?.playback) || null;
           const isVid =
             it?.type === 'vision' ||
             it?.type === 'short' ||

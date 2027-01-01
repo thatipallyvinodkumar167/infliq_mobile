@@ -14,8 +14,10 @@ import {
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bell, CheckCheck, ChevronLeft, Trash2 } from 'lucide-react-native';
+import { openComments } from '../components/comments/CommentsHost';
+import { Bell, CalendarCheck, CheckCheck, ChevronLeft, Trash2 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { EventStack } from '../components/globe/EventStack';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../components/profile/ProfilePostsFeedModal';
 import { StoryViewer } from '../components/stories/StoryViewer';
 import type { StoryUser } from '../data/stories';
@@ -23,13 +25,16 @@ import { UserAvatar } from '../components/ui/UserAvatar';
 import { NotificationsSkeleton } from '../components/ui/Skeleton';
 import { useAuth } from '../hooks/useAuth';
 import { useFollowing } from '../hooks/useFollowing';
+import { usePulseEvents } from '../hooks/usePulseEvents';
 import { useStories } from '../hooks/useStories';
 import { notificationsV2Api, postsV2Api, socialV2Api } from '../services/infliqApi';
+import { friendlyError } from '../services/http';
+import { pollWhileActive } from '../services/poll';
 import { realtime } from '../services/realtimeClient';
 import { appStore } from '../store';
 import { fx, infliqFonts, useTheme } from '../theme';
 
-type NotifType = 'like' | 'comment' | 'reply' | 'comment_like' | 'follow' | 'follow_request' | 'other';
+type NotifType = 'like' | 'comment' | 'reply' | 'comment_like' | 'follow' | 'follow_request' | 'booking' | 'other';
 type TargetKind = 'post' | 'story' | 'short' | 'vision' | 'comment' | 'user' | 'unknown';
 
 interface NotificationItem {
@@ -50,6 +55,8 @@ interface NotificationItem {
   isRead: boolean;
   createdAt: string;
   requestId?: string;
+  /** Set on a booking, which the app keeps itself. */
+  eventId?: string;
 }
 
 function formatNotifTime(raw?: string): string {
@@ -116,6 +123,8 @@ function normalizeNotification(n: any): NotificationItem | null {
     post.thumbnailUrl ||
     null;
 
+  // The server sends the comment's id inside `data`.
+  const commentId = n.data?.commentId || n.commentId || n.comment_id || n.replyId || n.reply_id;
   const resolvedPostId = n.postId || n.post_id || post.id || n.targetId || n.target_id;
   const resolvedStoryId = n.storyId || n.story_id || (targetType === 'story' ? resolvedPostId : null);
   const resolvedShotId = n.shotId || n.shot_id || (targetType === 'short' ? resolvedPostId : null);
@@ -144,7 +153,7 @@ function normalizeNotification(n: any): NotificationItem | null {
     postId: resolvedPostId ? String(resolvedPostId) : null,
     storyId: resolvedStoryId ? String(resolvedStoryId) : null,
     shotId: resolvedShotId ? String(resolvedShotId) : null,
-    commentId: n.commentId || n.comment_id || n.replyId || n.reply_id ? String(n.commentId || n.comment_id || n.replyId || n.reply_id) : null,
+    commentId: commentId ? String(commentId) : null,
     postThumb: postThumb ? String(postThumb) : null,
     postAuthorId: post.author?.id || post.authorId ? String(post.author?.id || post.authorId) : null,
     message: String(n.message || n.body || fallbackMsg),
@@ -160,6 +169,8 @@ export default function NotificationsScreen() {
   const { isAuthenticated, user: authUser } = useAuth();
   const { isFollowing, toggleFollow, refreshFollowing } = useFollowing();
   const { orderedUsers } = useStories();
+  const { events, notes, refresh: refreshEvents, readNote, readAllNotes, removeNote } = usePulseEvents();
+  const [bookedTarget, setBookedTarget] = useState<{ eventId: string } | null>(null);
 
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -175,6 +186,7 @@ export default function NotificationsScreen() {
     commentId: null,
   });
   const postCacheRef = useRef<Map<string, any>>(new Map());
+  const pagedRef = useRef(false);
 
   const textPrimary = theme.isDark ? theme.colors.textPrimary : '#101828';
   const textSecondary = theme.isDark ? theme.colors.textSecondary : '#667085';
@@ -190,8 +202,10 @@ export default function NotificationsScreen() {
         setLoading(false);
         return;
       }
-      if (!silent) setLoading(true);
-      setErrorMsg(null);
+      if (!silent) {
+        setLoading(true);
+        setErrorMsg(null);
+      }
       try {
         const [notifRes, reqRes]: any[] = await Promise.all([
           notificationsV2Api.list(undefined, 30),
@@ -239,8 +253,21 @@ export default function NotificationsScreen() {
         const merged = [...reqItems, ...parsed].sort(
           (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
         );
-        setItems(merged);
-        setNextCursor(notifRes?.nextCursor ?? notifRes?.cursor ?? null);
+        setErrorMsg(null);
+        const cursor = notifRes?.nextCursor ?? notifRes?.cursor ?? null;
+        if (silent && pagedRef.current) {
+          // A background refresh must not throw away the older pages already on screen.
+          const fresh = new Set(merged.map((m) => m.id));
+          const oldest = parsed.length ? Math.min(...parsed.map((p) => new Date(p.createdAt).getTime())) : Infinity;
+          setItems((prev) => [
+            ...merged,
+            ...prev.filter((p) => !fresh.has(p.id) && new Date(p.createdAt).getTime() <= oldest),
+          ]);
+        } else {
+          pagedRef.current = false;
+          setItems(merged);
+          setNextCursor(cursor);
+        }
 
         // Hydrate missing thumbnails & target types for post/story/shot notifications
         const idsToFetch = Array.from(
@@ -304,7 +331,7 @@ export default function NotificationsScreen() {
         );
         appStore.getState().setUnreadNotificationsCount(Number.isFinite(serverUnread) ? serverUnread : 0);
       } catch (err: any) {
-        if (!silent) setErrorMsg(err?.message || 'Unable to load notifications.');
+        if (!silent) setErrorMsg(friendlyError(err, 'Unable to load notifications.'));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -331,6 +358,7 @@ export default function NotificationsScreen() {
           const seen = new Set(prev.map((p) => p.id));
           return [...prev, ...parsed.filter((p) => !seen.has(p.id))];
         });
+        pagedRef.current = true;
         setNextCursor(res?.nextCursor ?? res?.cursor ?? null);
       })
       .catch(() => {})
@@ -341,7 +369,8 @@ export default function NotificationsScreen() {
     useCallback(() => {
       loadNotifications();
       refreshFollowing();
-      const timer = setInterval(() => loadNotifications(true), 8000);
+      // New ones arrive live; this only catches what a dropped connection missed.
+      const stopPolling = pollWhileActive(() => loadNotifications(true), 25_000);
       const offNew = realtime.on('notification:new', (payload: any) => {
         const item = normalizeNotification(payload?.notification ?? payload);
         if (!item) {
@@ -357,19 +386,21 @@ export default function NotificationsScreen() {
         );
       });
       return () => {
-        clearInterval(timer);
+        stopPolling();
         offNew();
       };
     }, [loadNotifications, refreshFollowing]),
   );
 
   const handleMarkAllRead = () => {
+    readAllNotes();
     setItems((prev) => prev.map((it) => ({ ...it, isRead: true })));
     appStore.getState().setUnreadNotificationsCount(0);
     notificationsV2Api.markAllRead().catch(() => loadNotifications(true));
   };
 
   const handlePressNotification = async (item: NotificationItem) => {
+    if (item.eventId) return openBooking(item);
     if (!item.isRead && !item.requestId) {
       setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, isRead: true } : it)));
       appStore.getState().setUnreadNotificationsCount(
@@ -446,29 +477,32 @@ export default function NotificationsScreen() {
       return;
     }
 
+    const isCommentNotif = item.type === 'comment' || item.type === 'reply' || item.type === 'comment_like';
+    /** Opens the Short or video, with its comments over it when the notification is about a comment. */
+    const openVideo = (kind: 'short' | 'vision', id: string) => {
+      const to = encodeURIComponent(id);
+      router.push(`/(tabs)/shorts?tab=${kind === 'short' ? 'shorts' : 'vision'}&${kind}Id=${to}&openedAt=${Date.now()}` as never);
+      if (isCommentNotif) openComments({ postId: id, commentId: item.commentId });
+    };
+
     // 2. Shot like / comment -> open exact Shot in Shorts viewer
     if (item.targetType === 'short' || item.shotId) {
       const targetShotId = item.shotId || item.postId;
       if (targetShotId) {
-        router.push(`/(tabs)/shorts?shortId=${encodeURIComponent(targetShotId)}` as never);
+        openVideo('short', targetShotId);
         return;
       }
     }
 
     // 3. Vision video -> open exact Vision player
     if (item.targetType === 'vision' && item.postId) {
-      router.push(`/vision/${encodeURIComponent(item.postId)}` as never);
+      openVideo('vision', item.postId);
       return;
     }
 
     // 4 & 5. Post like / comment / reply / comment_like -> open exact post in ProfilePostsFeedModal,
     // and for comment notifications also open the comments sheet above the post feed
     if (item.postId) {
-      const isCommentNotif = item.type === 'comment' || item.type === 'reply' || item.type === 'comment_like';
-      const commentQuery = item.commentId
-        ? `/comments?postId=${encodeURIComponent(item.postId)}&commentId=${encodeURIComponent(item.commentId)}`
-        : `/comments?postId=${encodeURIComponent(item.postId)}`;
-
       try {
         let p = postCacheRef.current.get(item.postId);
         if (!p) {
@@ -482,11 +516,11 @@ export default function NotificationsScreen() {
             if (await openStoryWithFallback(String(p.id), p)) return;
           }
           if (pType === 'short') {
-            router.push(`/(tabs)/shorts?shortId=${encodeURIComponent(String(p.id))}` as never);
+            openVideo('short', String(p.id));
             return;
           }
           if (pType === 'vision') {
-            router.push(`/vision/${encodeURIComponent(String(p.id))}` as never);
+            openVideo('vision', String(p.id));
             return;
           }
           const med = Array.isArray(p.media) ? p.media[0] : null;
@@ -512,7 +546,7 @@ export default function NotificationsScreen() {
         Alert.alert('Post Unavailable', 'This post may have been deleted.');
         return;
       }
-      router.push(commentQuery as never);
+      openComments({ postId: item.postId, commentId: item.commentId });
       return;
     }
 
@@ -522,6 +556,7 @@ export default function NotificationsScreen() {
   };
 
   const handleDelete = (item: NotificationItem) => {
+    if (item.eventId) return removeNote(item.id);
     if (item.requestId) return;
     setItems((prev) => prev.filter((it) => it.id !== item.id));
     if (!item.isRead) {
@@ -532,6 +567,51 @@ export default function NotificationsScreen() {
     notificationsV2Api.remove(item.id).catch(() => loadNotifications(true));
   };
 
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const openBooking = async (item: NotificationItem) => {
+    readNote(item.id);
+    const has = () => eventsRef.current.some((e) => e.id === item.eventId);
+    // Real events load with the globe, so they may not be here yet.
+    if (!has()) {
+      await refreshEvents();
+      await new Promise<void>((r) => setTimeout(r, 50));
+    }
+    if (has()) setBookedTarget({ eventId: item.eventId! });
+    else Alert.alert(item.actorUsername, 'This event is over or could not be loaded.');
+  };
+
+  const bookings = useMemo<NotificationItem[]>(
+    () =>
+      notes.map((n) => ({
+        id: n.id,
+        type: 'booking',
+        targetType: 'unknown',
+        actorId: '',
+        actorName: n.title,
+        actorUsername: n.title,
+        actorAvatar: null,
+        postId: null,
+        storyId: null,
+        shotId: null,
+        commentId: null,
+        postThumb: null,
+        postAuthorId: null,
+        message: `is booked. ${n.dateLabel} in ${n.city}.`,
+        isRead: n.read,
+        createdAt: n.createdAt,
+        eventId: n.eventId,
+      })),
+    [notes],
+  );
+  const allItems = useMemo(
+    () =>
+      bookings.length
+        ? [...bookings, ...items].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        : items,
+    [bookings, items],
+  );
+
   const sections = useMemo(() => {
     const order: ('Today' | 'Yesterday' | 'This Week' | 'Earlier')[] = [
       'Today',
@@ -541,15 +621,15 @@ export default function NotificationsScreen() {
     ];
     const map = new Map<string, NotificationItem[]>();
     for (const key of order) map.set(key, []);
-    for (const item of items) {
+    for (const item of allItems) {
       map.get(getTimeBucket(item.createdAt))!.push(item);
     }
     return order
       .map((label) => ({ label, data: map.get(label)! }))
       .filter((sec) => sec.data.length > 0);
-  }, [items]);
+  }, [allItems]);
 
-  const hasUnread = items.some((i) => !i.isRead);
+  const hasUnread = allItems.some((i) => !i.isRead);
 
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.surfaceDefault }]}>
@@ -599,7 +679,7 @@ export default function NotificationsScreen() {
 
       {loading ? (
         <NotificationsSkeleton />
-      ) : errorMsg ? (
+      ) : errorMsg && allItems.length === 0 ? (
         <View style={styles.center}>
           <Text style={[styles.emptyTitle, { color: '#D92D20' }]}>
             {/No refresh token|Token refresh failed/i.test(errorMsg)
@@ -619,7 +699,7 @@ export default function NotificationsScreen() {
             </Text>
           </TouchableOpacity>
         </View>
-      ) : items.length === 0 ? (
+      ) : allItems.length === 0 ? (
         <View style={styles.center}>
           <View style={[styles.emptyIcon, { backgroundColor: circleBg }]}>
             <Bell size={28} color={textSecondary} />
@@ -676,7 +756,13 @@ export default function NotificationsScreen() {
                     ]}
                   >
                     <View style={styles.avatarWrap}>
-                      <UserAvatar uri={item.actorAvatar} size={fx(46)} />
+                      {item.eventId ? (
+                        <View style={styles.bookingIcon}>
+                          <CalendarCheck size={fx(22)} color="#FFFFFF" />
+                        </View>
+                      ) : (
+                        <UserAvatar uri={item.actorAvatar} size={fx(46)} />
+                      )}
                       {!item.isRead ? <View style={styles.unreadDot} /> : null}
                     </View>
 
@@ -765,6 +851,8 @@ export default function NotificationsScreen() {
         </ScrollView>
       )}
 
+      <EventStack target={bookedTarget} onClose={() => setBookedTarget(null)} />
+
       <StoryViewer
         visible={!!openStory}
         initialUserId={openStory?.userId ?? null}
@@ -791,6 +879,14 @@ export default function NotificationsScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  bookingIcon: {
+    width: fx(46),
+    height: fx(46),
+    borderRadius: fx(23),
+    backgroundColor: '#12B76A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topFade: {
     position: 'absolute',
     left: 0,

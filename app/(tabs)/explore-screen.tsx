@@ -15,6 +15,7 @@ import {
 import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { openComments } from '../../components/comments/CommentsHost';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Moon, Sun } from 'lucide-react-native';
 import { PostAudioPlayer } from '../../components/feed/PostAudioPlayer';
@@ -35,6 +36,8 @@ import { useStories } from '../../hooks/useStories';
 import { type FeedPostItem } from '../../data/feedPosts';
 import { useFollowing } from '../../hooks/useFollowing';
 import { usePostAudio } from '../../hooks/usePostAudio';
+import { pollWhileActive } from '../../services/poll';
+import { pickVideoUrl } from '../../services/media/videoSource';
 import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
 import { contentV2Api, engagementV2Api, feedV2Api, POSTS_PAGE_SIZE, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
 import { realtime } from '../../services/realtimeClient';
@@ -161,6 +164,7 @@ function FeedPost({
   const hideLikes = useAppStore((s) => !!s.hiddenLikePostIds[post.id]);
   const hideShares = useAppStore((s) => !!s.hiddenSharePostIds[post.id]);
   const commentsOff = useAppStore((s) => !!s.commentsDisabledPostIds[post.id]);
+  const commentsCount = useAppStore((s) => s.postCommentCounts[post.id]) ?? post.commentsCount;
   const setPostLiked = useAppStore((s) => s.setPostLiked);
   const setPostLikeCount = useAppStore((s) => s.setPostLikeCount);
   const setPostReposted = useAppStore((s) => s.setPostReposted);
@@ -371,7 +375,7 @@ function FeedPost({
           style={styles.cardActionBtn}
         >
           <Image source={F.comment} style={[{ width: fx(22), height: fx(22) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
-          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{commentsOff ? 'Off' : post.commentsCount}</Text>
+          <Text style={[styles.cardActionCount, { color: textPrimary }]}>{commentsOff ? 'Off' : commentsCount}</Text>
         </TouchableOpacity>
 
         <View style={[styles.cardActionDiv, { backgroundColor: borderCol }]} />
@@ -417,7 +421,7 @@ function FeedPost({
         <PostSocialFooter
           postId={post.id}
           likesCount={Number(displayedLikeCount) || 0}
-          commentsCount={Number(post.commentsCount) || 0}
+          commentsCount={Number(commentsCount) || 0}
           onOpenComments={() => {
             if (commentsOff) {
               showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this post.', kind: 'info' });
@@ -541,7 +545,7 @@ function mapFeedRows(rows: any[]): HomePost[] {
       firstMed?.kind === 'video' ||
       /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(String(firstMed?.cdn_url || firstMed?.url || ''));
     const videoUrl = isVideoPost
-      ? String(p?.playback?.hlsUrl || p?.playback?.cdnUrl || firstMed?.cdn_url || firstMed?.url || '')
+      ? pickVideoUrl(firstMed, p?.playback)
       : undefined;
     const rawCaption = String(p.caption || p.title || '').trim();
     return {
@@ -889,12 +893,11 @@ export default function FeedScreen() {
   // Live metrics sync while viewing the home feed so likes from other users appear automatically
   useEffect(() => {
     if (!isFocused || feedPosts.length === 0) return;
-    const timer = setInterval(() => {
+    return pollWhileActive(() => {
       // Only the posts around the one on screen: a long feed would exceed the server's limit.
       const at = Math.max(0, feedPosts.findIndex((p) => p.id === activePostIdRef.current));
       syncMetrics(feedPosts.slice(Math.max(0, at - 10), at + 20).map((p) => p.id));
-    }, 8000);
-    return () => clearInterval(timer);
+    }, 15_000);
   }, [isFocused, feedPosts]);
 
   const insets = useSafeAreaInsets();
@@ -971,8 +974,6 @@ export default function FeedScreen() {
     width: fx(w),
     height: fx(h),
   });
-  const openComments = (postId?: string) =>
-    router.push((postId ? `/comments?postId=${encodeURIComponent(postId)}` : '/comments') as never);
   const openCreatorProfile = (id: string, name: string) =>
     router.push(`/user/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}` as never);
 
@@ -1045,7 +1046,7 @@ export default function FeedScreen() {
                     lastPausedPostIdRef.current = resuming ? null : post.id;
                     setActivePostId(resuming ? post.id : null);
                   }}
-                  onComment={() => openComments(post.id)}
+                  onComment={() => openComments({ postId: post.id })}
                   onShare={() => {
                     engagementV2Api.sharePost(post.id, 'in_app').catch(() => {});
                     setShareItem({
@@ -1104,7 +1105,7 @@ export default function FeedScreen() {
                         onPress={() =>
                           router.push({
                             pathname: '/(tabs)/shorts',
-                            params: { tab: 'shorts', shortId: v.id, returnTo: 'home' },
+                            params: { tab: 'shorts', shortId: v.id },
                           } as never)
                         }
                       >

@@ -1,8 +1,9 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { createVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
 import { claimPlayback, isAppInForeground, onPauseAllPlayback, releasePlayback } from '../../services/media/playbackManager';
+import { isStream, originalOf } from '../../services/media/videoSource';
 
 export const ResizeMode = {
   COVER: 'cover',
@@ -47,6 +48,9 @@ export type VideoHandle = {
 
 const STALL_LIMIT_MS = 20000;
 const STALL_MESSAGE = 'The video stopped loading. Check the connection and try again.';
+const FAILED_MESSAGE = 'This video could not be played. Check your connection and try again.';
+const MAX_RETRIES = 3;
+const RETRY_RESET_MS = 30000;
 let playerSerial = 0;
 
 /** Full-resolution poster written by the upload server next to each video: <name>.cover.jpg */
@@ -158,11 +162,25 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   onVideoSize,
   onTimeUpdate,
 }, ref) {
-  const key = sourceKey(source);
+  const wanted = sourceKey(source);
+  /** The stream that failed here, if any: its original file is played instead. */
+  const [failedStream, setFailedStream] = useState<string | null>(null);
+  const key = wanted !== null && wanted === failedStream ? originalOf(wanted) ?? wanted : wanted;
   const parsed = useMemo<VideoSource | null>(() => {
     if (key == null) return null;
-    return typeof key === 'number' ? key : { uri: key };
+    if (typeof key === 'number') return key;
+    const remote = /^https?:/i.test(key);
+    const stream = isStream(key);
+    return {
+      uri: key,
+      contentType: stream ? 'hls' : 'auto',
+      // Looping or coming back to a video should not download it again. iOS cannot cache streams.
+      useCaching: remote && !(stream && Platform.OS === 'ios'),
+    };
   }, [key]);
+  const resumeAt = useRef(0);
+  const retries = useRef({ count: 0, at: 0 });
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const [player, setPlayer] = useState<VideoPlayer | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
@@ -191,13 +209,29 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     };
   }, []);
 
+  // A new video starts with a clean slate.
+  useEffect(() => {
+    resumeAt.current = 0;
+    retries.current = { count: 0, at: 0 };
+    return () => clearTimeout(retryTimer.current);
+  }, [wanted]);
+
   // Own the VideoPlayer lifecycle explicitly and defer native release() until after Fabric detaches TextureVideoView
   useEffect(() => {
     if (!parsed) {
       setPlayer(null);
       return;
     }
-    const instance = createVideoPlayer(parsed);
+    let instance: VideoPlayer;
+    try {
+      instance = createVideoPlayer(parsed);
+    } catch {
+      // The phone can run out of video decoders. Show the message instead of crashing the screen.
+      setPlayer(null);
+      setPhase('error');
+      setErrorMessage(FAILED_MESSAGE);
+      return;
+    }
     try {
       instance.loop = isLoopingRef.current;
       instance.muted = isMutedRef.current;
@@ -247,7 +281,17 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     } catch {
       // ignore
     }
-    const loadSub = player.addListener('sourceLoad', ({ availableVideoTracks }) => report(availableVideoTracks?.[0]?.size));
+    const loadSub = player.addListener('sourceLoad', ({ availableVideoTracks }) => {
+      report(availableVideoTracks?.[0]?.size);
+      if (resumeAt.current > 1) {
+        try {
+          player.currentTime = resumeAt.current;
+        } catch {
+          // start from the beginning
+        }
+        resumeAt.current = 0;
+      }
+    });
     const trackSub = player.addListener('videoTrackChange', ({ videoTrack }) => report(videoTrack?.size));
     let timeSub: { remove: () => void } | null = null;
     if (timeUpdateRef.current) {
@@ -272,10 +316,12 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
 
   const reload = async () => {
     if (!parsed || !player) return;
+    clearTimeout(retryTimer.current);
     setErrorMessage(null);
     setPhase('loading');
-    setAttempt((value) => value + 1);
     await player.replaceAsync(parsed);
+    if (!mountedRef.current) return;
+    setAttempt((value) => value + 1);
     if (mountedRef.current && shouldPlayRef.current && isAppInForeground()) {
       claimPlayback(playerIdRef.current, () => {
         try {
@@ -287,6 +333,38 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
       player.play();
     }
   };
+
+  /**
+   * Tries to get a failed video going again without bothering the viewer: first the original file,
+   * then the same address a few times. Returns false when it is time to show the message.
+   */
+  const recover = (): boolean => {
+    try {
+      if (player && player.currentTime > 1) resumeAt.current = player.currentTime;
+    } catch {
+      // keep the last known position
+    }
+    if (typeof wanted === 'string' && failedStream !== wanted && originalOf(wanted)) {
+      setFailedStream(wanted);
+      return true;
+    }
+    if (typeof key !== 'string' || !/^https?:/i.test(key)) return false;
+    if (Date.now() - retries.current.at > RETRY_RESET_MS) retries.current.count = 0;
+    if (retries.current.count >= MAX_RETRIES) return false;
+    const delay = 1000 * 2 ** retries.current.count;
+    retries.current = { count: retries.current.count + 1, at: Date.now() };
+    clearTimeout(retryTimer.current);
+    retryTimer.current = setTimeout(() => {
+      reload().catch(() => {
+        if (!mountedRef.current) return;
+        setPhase('error');
+        setErrorMessage(FAILED_MESSAGE);
+      });
+    }, delay);
+    return true;
+  };
+  const recoverRef = useRef(recover);
+  recoverRef.current = recover;
 
   useImperativeHandle(ref, () => ({
     pauseAsync: async () => {
@@ -416,15 +494,12 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     };
     publish();
 
-    const statusSub = player.addListener('statusChange', ({ status, error }) => {
+    const statusSub = player.addListener('statusChange', ({ status }) => {
       if (status === 'readyToPlay') move('ready');
       else if (status === 'loading') move(seenFrame ? 'buffering' : 'loading');
       else if (status === 'error') {
-        const rawMsg = error?.message || '';
-        const friendly = /None of the available extractors|Source error/i.test(rawMsg)
-          ? 'This video file could not be played. Try re-uploading it.'
-          : rawMsg || 'This video could not be played.';
-        move('error', friendly);
+        if (recoverRef.current()) move(seenFrame ? 'buffering' : 'loading');
+        else move('error', FAILED_MESSAGE);
       }
     });
     const playingSub = player.addListener('playingChange', ({ isPlaying }) => {
@@ -455,6 +530,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
       try {
         if (player.status === 'readyToPlay' || player.playing) return;
         if (__DEV__) console.warn('[video] gave up waiting', { name: label(key), phase, at: player.currentTime, buffered: player.bufferedPosition });
+        if (recoverRef.current()) return;
         player.pause();
       } catch {
         // ignore if already released
@@ -464,7 +540,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
       statusRef.current?.({ isLoaded: false, isPlaying: false, isBuffering: false, error: STALL_MESSAGE });
     }, STALL_LIMIT_MS);
     return () => clearTimeout(timer);
-  }, [waiting, shouldPlay, player, phase, key]);
+  }, [waiting, shouldPlay, player, phase, key, attempt]);
 
   if (!parsed) return null;
 

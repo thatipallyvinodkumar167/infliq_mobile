@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   Animated,
   BackHandler,
@@ -19,9 +20,11 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { openComments } from '../../components/comments/CommentsHost';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Heart, Maximize2, MessageCircle, Minimize2, MoreHorizontal, MoreVertical, Pause, Play, PlayCircle, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
 import { Video as ExpoVideo, posterFor, type VideoHandle } from '../../components/media/ExpoVideo';
+import { pickVideoUrl } from '../../services/media/videoSource';
 import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
 import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
@@ -35,6 +38,7 @@ import { useFollowing } from '../../hooks/useFollowing';
 import { trackFailures } from '../../services/http';
 import { LoadError, LoadMoreFooter } from '../../components/ui/LoadError';
 import { engagementV2Api, feedV2Api, POSTS_PAGE_SIZE, postsV2Api, visionV2Api } from '../../services/infliqApi';
+import { postsApi } from '../../services/api/postsApi';
 import { appStore, useAppStore } from '../../store';
 import { authFonts, fx, infliqFonts } from '../../theme';
 
@@ -92,24 +96,25 @@ const TAB_TOP = 832;
 const STATUS_H = 44;
 
 export default function VideosScreen() {
-  const params = useLocalSearchParams<{ tab?: string; visionId?: string; shortId?: string; returnTo?: string }>();
-  const hasVisionParam = params.tab === 'vision' || (typeof params.visionId === 'string' && params.visionId.trim().length > 0);
+  const params = useLocalSearchParams<{ tab?: string; visionId?: string; shortId?: string; openedAt?: string }>();
+  const hasVisionParam =
+    params.tab === 'vision' ||
+    (params.tab !== 'shorts' && typeof params.visionId === 'string' && params.visionId.trim().length > 0);
   const [mode, setMode] = useState<'shorts' | 'vision'>(hasVisionParam ? 'vision' : 'shorts');
   useEffect(() => {
-    if (params.tab === 'vision' || (typeof params.visionId === 'string' && params.visionId.trim().length > 0)) {
+    if (hasVisionParam) {
       setMode('vision');
     } else if (params.tab === 'shorts' || (typeof params.shortId === 'string' && params.shortId.trim().length > 0)) {
       setMode('shorts');
     }
-  }, [params.tab, params.visionId, params.shortId]);
-  const returnTo = typeof params.returnTo === 'string' && params.returnTo.trim() ? params.returnTo.trim() : undefined;
+  }, [hasVisionParam, params.tab, params.visionId, params.shortId, params.openedAt]);
   return mode === 'shorts' ? (
-    <ShortsView onVision={() => setMode('vision')} returnTo={returnTo} />
+    <ShortsView onVision={() => setMode('vision')} />
   ) : (
     <VisionView
       onShorts={() => setMode('shorts')}
       initialVisionId={typeof params.visionId === 'string' && params.visionId.trim() ? params.visionId.trim() : undefined}
-      returnTo={returnTo}
+      openedAt={params.openedAt}
     />
   );
 }
@@ -141,7 +146,7 @@ async function toShorts(raw: any[]): Promise<Short[]> {
     const m = s?.media?.[0];
     const met = metricsMap[s.id] || {};
     const isVideo = m?.kind === 'video' || (m?.mime_type || '').startsWith('video/') || !!m?.hls_url;
-    const uri = m?.cdn_url || m?.url || m?.hls_url;
+    const uri = pickVideoUrl(m, s?.playback);
     const thumb = m?.thumbnail_url || m?.cdn_url || m?.url;
     const firstTag = Array.isArray(s.hashtags) && s.hashtags[0] ? String(s.hashtags[0]) : '#Shorts';
     const rawViewerLiked = met.viewerLiked ?? met.isLiked ?? met.liked ?? s.viewer_liked ?? s.is_liked;
@@ -189,15 +194,17 @@ async function toShorts(raw: any[]): Promise<Short[]> {
   });
 }
 
-function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: string }) {
+function ShortsView({ onVision }: { onVision: () => void }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ authorId?: string; shortId?: string }>();
+  const params = useLocalSearchParams<{ authorId?: string; shortId?: string; openedAt?: string }>();
   const filterAuthorId = typeof params.authorId === 'string' && params.authorId.trim() ? params.authorId.trim() : '';
   const initialShortId = typeof params.shortId === 'string' && params.shortId.trim() ? params.shortId.trim() : '';
   const [pageH, setPageH] = useState(0);
   const [active, setActive] = useState(0);
   const [pausedByNav, setPausedByNav] = useState(false);
+  /** Paused by a tap, as opposed to paused because the screen or app was left. */
+  const userPausedRef = useRef(false);
   const [shorts, setShorts] = useState<Short[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -231,14 +238,12 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
 
   const goHome = useCallback(() => {
     pauseAllPlayback();
-    if (returnTo === 'profile') {
-      router.navigate('/(tabs)/profile' as never);
-    } else if (router.canGoBack()) {
+    if (router.canGoBack()) {
       router.back();
     } else {
       router.navigate('/(tabs)/explore-screen' as never);
     }
-  }, [router, returnTo]);
+  }, [router]);
 
   useFocusEffect(
     useCallback(() => {
@@ -326,6 +331,13 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
       if (loadId !== loadIdRef.current) return;
       if (initialShortId) {
         const idx = mapped.findIndex((s) => s.id === initialShortId);
+        if (idx < 0) {
+          // An older Short is not on the first page, so get it on its own.
+          const res: any = await postsV2Api.getById(initialShortId).catch(() => null);
+          const post = res?.post ?? res?.data;
+          if (post?.id) mapped.unshift(...(await toShorts([post])));
+          if (loadId !== loadIdRef.current) return;
+        }
         if (idx > 0) {
           const [picked] = mapped.splice(idx, 1);
           mapped.unshift(picked);
@@ -373,6 +385,27 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
     }
   }, [fetchPage]);
 
+  // Shorts is a tab, so it may already be open on another Short when one is opened from elsewhere.
+  useEffect(() => {
+    if (!initialShortId || shortsRef.current.length === 0) return;
+    const idx = shortsRef.current.findIndex((s) => s.id === initialShortId);
+    if (idx < 0) {
+      void loadShorts();
+      return;
+    }
+    setActive(idx);
+    listRef.current?.scrollToIndex({ index: idx, animated: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialShortId, params.openedAt]);
+
+  // The screen being left pauses all playback as it goes, so start the opened Short just after that.
+  useEffect(() => {
+    if (!initialShortId) return;
+    userPausedRef.current = false;
+    const timer = setTimeout(() => setPausedByNav(false), 300);
+    return () => clearTimeout(timer);
+  }, [initialShortId, params.openedAt]);
+
   useEffect(() => {
     return onPauseAllPlayback(() => setPausedByNav(true));
   }, []);
@@ -382,7 +415,15 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
       if (shortsLenRef.current === 0) {
         loadShorts();
       }
+      // The screen being left pauses everything as it goes, so start playing just after that.
+      const resume = () => setPausedByNav(userPausedRef.current);
+      const timer = setTimeout(resume, 300);
+      const app = AppState.addEventListener('change', (state) => {
+        if (state === 'active') setTimeout(resume, 300);
+      });
       return () => {
+        clearTimeout(timer);
+        app.remove();
         setPausedByNav(true);
         pauseAllPlayback();
       };
@@ -403,6 +444,7 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
         : eligible[0];
     if (chosen?.index != null && chosen.index !== cur) {
       setActive(chosen.index);
+      userPausedRef.current = false;
       setPausedByNav(false);
     }
   }).current;
@@ -449,7 +491,10 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
                 height={pageH}
                 active={index === active}
                 paused={pausedByNav}
-                onTogglePlay={() => setPausedByNav((p) => !p)}
+                onTogglePlay={() => {
+                  userPausedRef.current = !pausedByNav;
+                  setPausedByNav(!pausedByNav);
+                }}
                 onDeleted={(deletedId) => setShorts((prev) => prev.filter((s) => s.id !== deletedId))}
               />
             )}
@@ -520,6 +565,7 @@ function ShortItem({
   const hideLikes = useAppStore((s) => !!s.hiddenLikePostIds[item.id]);
   const hideShares = useAppStore((s) => !!s.hiddenSharePostIds[item.id]);
   const commentsOff = useAppStore((s) => !!s.commentsDisabledPostIds[item.id]);
+  const commentsCount = useAppStore((s) => s.postCommentCounts[item.id]) ?? item.commentsCount;
   const sharedLikeCount = useAppStore((s) => s.postLikeCounts[item.id]);
   const sharedRepostCount = useAppStore((s) => s.postRepostCounts[item.id]);
   const setPostLiked = useAppStore((s) => s.setPostLiked);
@@ -739,14 +785,14 @@ function ShortItem({
               showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this Short.', kind: 'info' });
               return;
             }
-            router.push(`/comments?postId=${encodeURIComponent(item.id)}` as never);
+            openComments({ postId: item.id });
           }}
           style={p(366.04, 558, 30.7, 30.7)}
           hitSlop={6}
         >
           <Image source={S.comment} style={styles.fill} />
         </Pressable>
-        <Text style={[styles.count, label(363, 588)]}>{commentsOff ? 'Off' : String(item.commentsCount)}</Text>
+        <Text style={[styles.count, label(363, 588)]}>{commentsOff ? 'Off' : String(commentsCount)}</Text>
 
         {/* Repost */}
         <Pressable onPress={toggleRepostShort} style={p(366.75, 618, 29.5, 28.5)} hitSlop={6} accessibilityLabel="Repost Short">
@@ -935,12 +981,13 @@ function formatDurationLabel(sec?: number | null): string | null {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const recordedVisionIds = new Set<string>();
+
 function VisionHeroSection({
   item,
   active,
   muted,
   onToggleMute,
-  onOpen,
   onComment,
   onRemoved,
 }: {
@@ -948,7 +995,6 @@ function VisionHeroSection({
   active: boolean;
   muted: boolean;
   onToggleMute: () => void;
-  onOpen: () => void;
   onComment: () => void;
   onRemoved: (id: string) => void;
 }) {
@@ -963,6 +1009,7 @@ function VisionHeroSection({
   const hideLikes = useAppStore((s) => !!s.hiddenLikePostIds[item.id]);
   const hideShares = useAppStore((s) => !!s.hiddenSharePostIds[item.id]);
   const commentsOff = useAppStore((s) => !!s.commentsDisabledPostIds[item.id]);
+  const commentsCount = useAppStore((s) => s.postCommentCounts[item.id]) ?? item.commentsCount;
   const likeCount = typeof storeCount === 'number' ? storeCount : item.likesCount;
   const repostsCount = typeof storeRepostCount === 'number' ? storeRepostCount : item.repostsCount;
   const [moreOpen, setMoreOpen] = useState(false);
@@ -990,6 +1037,17 @@ function VisionHeroSection({
   }, [item.id]);
 
   const effectivePlay = active && !userPaused && !finished;
+
+  // A video counts as viewed after 3 seconds of playing, once per app session.
+  useEffect(() => {
+    if (!effectivePlay || !item.videoUri || recordedVisionIds.has(item.id)) return;
+    const timer = setTimeout(() => {
+      recordedVisionIds.add(item.id);
+      postsApi.recordView(item.id).catch(() => {});
+      visionV2Api.saveProgress(item.id, { positionSeconds: 5 }).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [effectivePlay, item.id, item.videoUri]);
   const likeScale = useRef(new Animated.Value(1)).current;
   const lastTapRef = useRef(0);
   const likingRef = useRef(false);
@@ -1048,7 +1106,7 @@ function VisionHeroSection({
       setTimeout(() => {
         if (lastTapRef.current === now) {
           lastTapRef.current = 0;
-          onOpen();
+          setUserPaused((p) => !p);
         }
       }, 290);
     }
@@ -1399,7 +1457,7 @@ function VisionHeroSection({
           style={[styles.vBox, { marginTop: fx(10), padding: fx(14) }]}
         >
           <Text style={[styles.vMeta, { color: '#62676E' }]}>
-            Comments {commentsOff ? 'Off' : formatCompactCount(item.commentsCount)}
+            Comments {commentsOff ? 'Off' : formatCompactCount(commentsCount)}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: fx(6), gap: fx(8) }}>
             <Text style={[styles.vSmall, { flex: 1, fontSize: fx(13) }]} numberOfLines={1}>
@@ -1633,7 +1691,90 @@ function VisionHeroSection({
   );
 }
 
-function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => void; initialVisionId?: string; returnTo?: string }) {
+const isPrivateError = (err: any) => err?.code === 'PRIVATE_ACCOUNT' || err?.code === 'PRIVATE_COMMUNITY';
+
+/** A server row as a Vision item. Also puts the viewer's like, save and post settings in the store. */
+function toVisionItem(v: any): VisionItem {
+  const med = Array.isArray(v.media) ? v.media[0] : null;
+  const vUrl = pickVideoUrl(med, v.playback, v.playbackUrl || v.videoUrl);
+  const tUrl = String(
+    v.playback?.thumbnailUrl ||
+      v.thumbnailUrl ||
+      med?.thumbnail_url ||
+      med?.thumbnailUrl ||
+      '',
+  );
+  const mw = Number(med?.width ?? v.width ?? 0);
+  const mh = Number(med?.height ?? v.height ?? 0);
+  const id = String(v.id);
+  const lCnt = Number(v.likes_count ?? v.likesCount ?? 0);
+  appStore.getState().setPostLikeCount(id, lCnt);
+  const rawLiked = v.viewer_liked ?? v.isLiked ?? v.liked;
+  if (typeof rawLiked === 'boolean') appStore.getState().setPostLiked(id, rawLiked);
+  const rawSaved = v.viewer_saved ?? v.isSaved ?? v.saved;
+  if (typeof rawSaved === 'boolean') appStore.getState().setPostSaved(id, rawSaved);
+  const rawHL = v.hideLikeCount ?? v.hide_like_count;
+  if (typeof rawHL === 'boolean') appStore.getState().setPostHideLikes(id, rawHL);
+  const rawHS = v.hideShareCount ?? v.hide_share_count;
+  if (typeof rawHS === 'boolean') appStore.getState().setPostHideShares(id, rawHS);
+  const rawCD = v.commentsDisabled ?? v.comments_disabled;
+  if (typeof rawCD === 'boolean') appStore.getState().setPostCommentsDisabled(id, rawCD);
+  return {
+    id,
+    authorId: String(v.author_id ?? v.authorId ?? v.author?.id ?? ''),
+    title: String(v.title || v.caption || '').trim(),
+    description: String(v.description || v.caption || v.title || '').trim(),
+    channel: String(v.author?.name || v.author?.username || 'Creator'),
+    avatar: v.author?.avatar ? String(v.author.avatar) : null,
+    isVerified: Boolean(
+      v.author?.isVerified ?? v.author?.is_verified ?? v.author?.verified ?? v.author?.membershipTier,
+    ),
+    subscribersCount: Number(
+      v.author?.followersCount ?? v.author?.followers_count ?? v.author?.subscribersCount ?? 0,
+    ),
+    thumbUri: tUrl || vUrl,
+    videoUri: vUrl || undefined,
+    aspectRatio: mw > 0 && mh > 0 ? mw / mh : 16 / 9,
+    likesCount: lCnt,
+    commentsCount: Number(v.comments_count ?? v.commentsCount ?? 0),
+    repostsCount: Number(v.reposts_count ?? v.repostsCount ?? 0),
+    viewerReposted: Boolean(v.viewer_reposted ?? v.isReposted ?? v.reposted ?? false),
+    sharesCount: Number(v.shares_count ?? v.sharesCount ?? 0),
+    viewsCount: String(
+      v.uniqueViewersCount ??
+        v.unique_viewers_count ??
+        v.viewersCount ??
+        v.viewers_count ??
+        v.views_count ??
+        v.viewsCount ??
+        '0',
+    ),
+    timeAgo: formatVisionTimeAgo(v.created_at ?? v.createdAt),
+    topComment: String(
+      v.topComment?.text ?? v.top_comment?.text ?? v.latestComment?.text ?? '',
+    ).trim(),
+    durationSeconds:
+      typeof v.durationSeconds === 'number'
+        ? v.durationSeconds
+        : typeof v.duration_seconds === 'number'
+          ? v.duration_seconds
+          : typeof med?.duration_seconds === 'number'
+            ? med.duration_seconds
+            : null,
+    hashtags: Array.isArray(v.hashtags) ? v.hashtags : [],
+  };
+}
+
+function VisionView({
+  onShorts,
+  initialVisionId,
+  openedAt,
+}: {
+  onShorts: () => void;
+  initialVisionId?: string;
+  /** Changes each time a video is opened from elsewhere, so the same one can be opened twice. */
+  openedAt?: string;
+}) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabBarH = useTabBarHeight();
@@ -1658,15 +1799,21 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const appliedInitialVisionRef = useRef<string | null>(null);
   const [resolvingInitial, setResolvingInitial] = useState(Boolean(initialVisionId));
+  const openedItemRef = useRef<VisionItem | null>(null);
+  const openIdRef = useRef(0);
+  const [openError, setOpenError] = useState<any>(null);
+  const [openTry, setOpenTry] = useState(0);
 
   useEffect(() => {
     appliedInitialVisionRef.current = null;
+    openIdRef.current += 1;
+    setOpenError(null);
     if (initialVisionId) {
       setResolvingInitial(true);
     } else {
       setResolvingInitial(false);
     }
-  }, [initialVisionId]);
+  }, [initialVisionId, openedAt, openTry]);
 
   useEffect(() => {
     if (!initialVisionId || appliedInitialVisionRef.current === initialVisionId) return;
@@ -1679,54 +1826,33 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
     }
     if (!loading && hasLoadedRef.current) {
       appliedInitialVisionRef.current = initialVisionId;
+      const openId = openIdRef.current;
       (async () => {
-        try {
-          const vRes: any = await visionV2Api.getById(initialVisionId).catch(() => null);
-          let v = vRes?.video ?? vRes?.post ?? (vRes?.id ? vRes : null);
-          if (!v?.id) {
-            const pRes: any = await postsV2Api.getById(initialVisionId).catch(() => null);
-            v = pRes?.post ?? pRes?.video ?? (pRes?.id ? pRes : null);
-          }
-          if (!v?.id) return;
-          const med = Array.isArray(v.media) ? v.media[0] : null;
-          const vUrl = String(
-            v.playback?.hlsUrl || v.playback?.cdnUrl || v.playbackUrl || v.videoUrl || med?.hls_url || med?.cdn_url || med?.url || '',
-          );
-          const tUrl = String(v.playback?.thumbnailUrl || v.thumbnailUrl || med?.thumbnail_url || med?.thumbnailUrl || '');
-          const mw = Number(med?.width ?? v.width ?? 0);
-          const mh = Number(med?.height ?? v.height ?? 0);
-          const item: VisionItem = {
-            id: String(v.id),
-            authorId: String(v.author_id ?? v.authorId ?? v.author?.id ?? ''),
-            title: String(v.title || v.caption || '').trim(),
-            description: String(v.description || v.caption || v.title || '').trim(),
-            channel: String(v.author?.name || v.author?.username || 'Creator'),
-            avatar: v.author?.avatar ? String(v.author.avatar) : null,
-            isVerified: Boolean(v.author?.isVerified ?? v.author?.is_verified ?? v.author?.verified ?? v.author?.membershipTier),
-            subscribersCount: Number(v.author?.followersCount ?? v.author?.followers_count ?? v.author?.subscribersCount ?? 0),
-            thumbUri: tUrl || vUrl,
-            videoUri: vUrl || undefined,
-            aspectRatio: mw > 0 && mh > 0 ? mw / mh : 16 / 9,
-            likesCount: Number(v.likes_count ?? v.likesCount ?? 0),
-            commentsCount: Number(v.comments_count ?? v.commentsCount ?? 0),
-            repostsCount: Number(v.reposts_count ?? v.repostsCount ?? 0),
-            viewerReposted: Boolean(v.viewer_reposted ?? v.isReposted ?? v.reposted ?? false),
-            sharesCount: Number(v.shares_count ?? v.sharesCount ?? 0),
-            viewsCount: String(v.uniqueViewersCount ?? v.viewersCount ?? v.views_count ?? v.viewsCount ?? '0'),
-            timeAgo: formatVisionTimeAgo(v.created_at ?? v.createdAt),
-            topComment: String(v.topComment?.text ?? v.top_comment?.text ?? '').trim(),
-            durationSeconds: typeof v.durationSeconds === 'number' ? v.durationSeconds : typeof v.duration_seconds === 'number' ? v.duration_seconds : null,
-            hashtags: Array.isArray(v.hashtags) ? v.hashtags : [],
-          };
+        let failure: any = null;
+        const note = (err: any) => {
+          if (!failure || isPrivateError(err)) failure = err;
+          return null;
+        };
+        const vRes: any = await visionV2Api.getById(initialVisionId).catch(note);
+        let v = vRes?.video ?? vRes?.post ?? (vRes?.id ? vRes : null);
+        if (!v?.id) {
+          const pRes: any = await postsV2Api.getById(initialVisionId).catch(note);
+          v = pRes?.post ?? pRes?.video ?? (pRes?.id ? pRes : null);
+        }
+        if (openId !== openIdRef.current) return;
+        if (v?.id) {
+          const item = toVisionItem(v);
+          openedItemRef.current = item;
           setVideos((prev) => (prev.some((x) => x.id === item.id) ? prev : [item, ...prev]));
           setActiveVideoId(item.id);
           scrollRef.current?.scrollTo({ y: 0, animated: false });
-        } finally {
-          setResolvingInitial(false);
+        } else {
+          setOpenError(failure ?? new Error('This video is not available.'));
         }
+        setResolvingInitial(false);
       })();
     }
-  }, [initialVisionId, videos, loading]);
+  }, [initialVisionId, openedAt, openTry, videos, loading]);
 
   useEffect(() => {
     if (resolvingInitial) return;
@@ -1817,86 +1943,10 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
       }
       throwIfEmpty(deduped.size === 0);
       setLoadError(null);
-      const mapped: VisionItem[] = Array.from(deduped.values()).map((v) => {
-        const med = Array.isArray(v.media) ? v.media[0] : null;
-        const vUrl = String(
-          v.playback?.hlsUrl ||
-            v.playback?.cdnUrl ||
-            v.playbackUrl ||
-            v.videoUrl ||
-            med?.hls_url ||
-            med?.cdn_url ||
-            med?.url ||
-            '',
-        );
-        const tUrl = String(
-          v.playback?.thumbnailUrl ||
-            v.thumbnailUrl ||
-            med?.thumbnail_url ||
-            med?.thumbnailUrl ||
-            '',
-        );
-        const mw = Number(med?.width ?? v.width ?? 0);
-        const mh = Number(med?.height ?? v.height ?? 0);
-        const id = String(v.id);
-        const lCnt = Number(v.likes_count ?? v.likesCount ?? 0);
-        appStore.getState().setPostLikeCount(id, lCnt);
-        const rawLiked = v.viewer_liked ?? v.isLiked ?? v.liked;
-        if (typeof rawLiked === 'boolean') appStore.getState().setPostLiked(id, rawLiked);
-        const rawSaved = v.viewer_saved ?? v.isSaved ?? v.saved;
-        if (typeof rawSaved === 'boolean') appStore.getState().setPostSaved(id, rawSaved);
-        const rawHL = v.hideLikeCount ?? v.hide_like_count;
-        if (typeof rawHL === 'boolean') appStore.getState().setPostHideLikes(id, rawHL);
-        const rawHS = v.hideShareCount ?? v.hide_share_count;
-        if (typeof rawHS === 'boolean') appStore.getState().setPostHideShares(id, rawHS);
-        const rawCD = v.commentsDisabled ?? v.comments_disabled;
-        if (typeof rawCD === 'boolean') appStore.getState().setPostCommentsDisabled(id, rawCD);
-        return {
-          id,
-          authorId: String(v.author_id ?? v.authorId ?? v.author?.id ?? ''),
-          title: String(v.title || v.caption || '').trim(),
-          description: String(v.description || v.caption || v.title || '').trim(),
-          channel: String(v.author?.name || v.author?.username || 'Creator'),
-          avatar: v.author?.avatar ? String(v.author.avatar) : null,
-          isVerified: Boolean(
-            v.author?.isVerified ?? v.author?.is_verified ?? v.author?.verified ?? v.author?.membershipTier,
-          ),
-          subscribersCount: Number(
-            v.author?.followersCount ?? v.author?.followers_count ?? v.author?.subscribersCount ?? 0,
-          ),
-          thumbUri: tUrl || vUrl,
-          videoUri: vUrl || undefined,
-          aspectRatio: mw > 0 && mh > 0 ? mw / mh : 16 / 9,
-          likesCount: lCnt,
-          commentsCount: Number(v.comments_count ?? v.commentsCount ?? 0),
-          repostsCount: Number(v.reposts_count ?? v.repostsCount ?? 0),
-          viewerReposted: Boolean(v.viewer_reposted ?? v.isReposted ?? v.reposted ?? false),
-          sharesCount: Number(v.shares_count ?? v.sharesCount ?? 0),
-          viewsCount: String(
-            v.uniqueViewersCount ??
-              v.unique_viewers_count ??
-              v.viewersCount ??
-              v.viewers_count ??
-              v.views_count ??
-              v.viewsCount ??
-              '0',
-          ),
-          timeAgo: formatVisionTimeAgo(v.created_at ?? v.createdAt),
-          topComment: String(
-            v.topComment?.text ?? v.top_comment?.text ?? v.latestComment?.text ?? '',
-          ).trim(),
-          durationSeconds:
-            typeof v.durationSeconds === 'number'
-              ? v.durationSeconds
-              : typeof v.duration_seconds === 'number'
-                ? v.duration_seconds
-                : typeof med?.duration_seconds === 'number'
-                  ? med.duration_seconds
-                  : null,
-          hashtags: Array.isArray(v.hashtags) ? v.hashtags : [],
-        };
-      });
-      setVideos(mapped);
+      const mapped: VisionItem[] = Array.from(deduped.values()).map(toVisionItem);
+      // A video opened by id may not be in the lists: keep it while it is the one on screen.
+      const opened = openedItemRef.current;
+      setVideos(opened && !mapped.some((m) => m.id === opened.id) ? [opened, ...mapped] : mapped);
       hasLoadedRef.current = true;
 
       // Hydrate unique user view counts via GET /api/posts/{id}/viewers (1 user = 1 view)
@@ -1938,20 +1988,6 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
   );
 
   const topOffset = Math.max(insets.top, fx(STATUS_H));
-  const open = useCallback(
-    (item: VisionItem) =>
-      router.push({
-        pathname: '/vision/[id]',
-        params: {
-          id: item.id,
-          videoUri: item.videoUri || '',
-          thumbUri: item.thumbUri || '',
-          title: item.title || '',
-        },
-      } as never),
-    [router],
-  );
-
   const backLockRef = useRef(false);
   const goHomeFromVision = useCallback(() => {
     if (backLockRef.current) return;
@@ -1960,14 +1996,12 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
       backLockRef.current = false;
     }, 450);
     pauseAllPlayback();
-    if (returnTo === 'profile') {
-      router.navigate('/(tabs)/profile' as never);
-    } else if (router.canGoBack()) {
+    if (router.canGoBack()) {
       router.back();
     } else {
       router.navigate('/(tabs)/explore-screen' as never);
     }
-  }, [router, returnTo]);
+  }, [router]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1978,6 +2012,8 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
       return () => sub.remove();
     }, [goHomeFromVision]),
   );
+
+  const privateAuthorId = String(openError?.author?.id ?? openError?.details?.author?.id ?? '');
 
   const visionPan = useMemo(
     () =>
@@ -2014,10 +2050,28 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
         </View>
       </View>
 
-      {(loading && videos.length === 0) || resolvingInitial ? (
+      {(loading && videos.length === 0) || (resolvingInitial && !loadError) ? (
         <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
           <ActivityIndicator size="small" color="#5F03FF" />
         </View>
+      ) : openError ? (
+        isPrivateError(openError) ? (
+          <View style={{ paddingVertical: fx(80), paddingHorizontal: fx(28), alignItems: 'center', gap: fx(14) }}>
+            <Text style={[styles.vTitle, { textAlign: 'center' }]}>
+              {openError.code === 'PRIVATE_COMMUNITY' ? 'Join this community to see this video' : 'This account is private'}
+            </Text>
+            {privateAuthorId ? (
+              <Pressable
+                onPress={() => router.push(`/user/${encodeURIComponent(privateAuthorId)}` as never)}
+                style={[styles.vSubscribe, { paddingHorizontal: fx(18), height: fx(38), backgroundColor: '#5F03FF' }]}
+              >
+                <Text style={styles.vSubscribeText}>View profile</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : (
+          <LoadError error={openError} onRetry={() => setOpenTry((n) => n + 1)} />
+        )
       ) : !activeVideo && loadError ? (
         <LoadError error={loadError} onRetry={() => loadVisionFeed()} />
       ) : !activeVideo ? (
@@ -2039,9 +2093,11 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
             active={isFocused}
             muted={muted}
             onToggleMute={() => setMuted((m) => !m)}
-            onOpen={() => open(activeVideo)}
-            onComment={() => router.push(`/comments?postId=${encodeURIComponent(activeVideo.id)}` as never)}
-            onRemoved={(removedId) => setVideos((prev) => prev.filter((v) => v.id !== removedId))}
+            onComment={() => openComments({ postId: activeVideo.id })}
+            onRemoved={(removedId) => {
+              if (openedItemRef.current?.id === removedId) openedItemRef.current = null;
+              setVideos((prev) => prev.filter((v) => v.id !== removedId));
+            }}
           />
 
           {moreLikeThis.length > 0 ? (

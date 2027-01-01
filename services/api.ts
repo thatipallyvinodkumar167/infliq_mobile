@@ -46,6 +46,26 @@ export function apiOrigin(): string {
   return SERVER_BASE_URL;
 }
 
+/** Some successful answers have no body at all. */
+async function readBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  return text ? JSON.parse(text) : {};
+}
+
+/** Reading is safe to repeat, so a dropped connection or a gateway hiccup gets a second and third try. */
+async function fetchWithRetry(url: string, init: RequestInit): Promise<Response> {
+  const isRead = !init.method || init.method === 'GET';
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, init);
+      if (!isRead || attempt >= 2 || (response.status !== 502 && response.status !== 504)) return response;
+    } catch (error) {
+      if (!isRead || attempt >= 2 || init.signal?.aborted) throw error;
+    }
+    await new Promise<void>((r) => setTimeout(r, 400 * 2 ** attempt + Math.random() * 300));
+  }
+}
+
 // API client class
 class APIClient {
   private baseURL: string;
@@ -89,7 +109,7 @@ class APIClient {
     };
 
     try {
-      const response = await fetch(url, config);
+      const response = await fetchWithRetry(url, config);
 
       if (!response.ok) {
         // Handle token refresh for 401 errors. A 401 from /auth/* (e.g. wrong password) is final.
@@ -120,7 +140,7 @@ class APIClient {
                   (detail ? ` (${detail})` : ''),
               );
             }
-            return retryResponse.json();
+            return (await readBody(retryResponse)) as T;
           }
           throw httpError(401, 'HTTP 401: Session expired. Please log in again.');
         }
@@ -133,7 +153,7 @@ class APIClient {
           const retryGetHeaders = await this.getAuthHeaders();
           const retryGet = await fetch(url, { ...options, headers: { ...retryGetHeaders, ...options.headers } });
           if (retryGet.ok) {
-            return retryGet.json();
+            return (await readBody(retryGet)) as T;
           }
           activeResponse = retryGet;
         }
@@ -166,7 +186,7 @@ class APIClient {
         throw err;
       }
 
-      return response.json();
+      return (await readBody(response)) as T;
     } catch (error: any) {
       if (isNetworkError(error)) {
         console.warn('API unreachable:', url, error instanceof Error ? error.message : error);
@@ -280,7 +300,7 @@ class APIClient {
       const connectionFailed = /Network request failed|Failed to fetch|Could not connect|offline|timed out/i.test(message);
       if (connectionFailed) {
         console.warn('Upload connection failed', { stage: 'connection', baseURL: this.baseURL, endpoint, message });
-        throw new Error(`Cannot reach the API at ${this.baseURL}. Start the upload server on this computer and keep the phone on the same Wi-Fi.`);
+        throw new Error("Can't reach INFLIQ. Check your internet connection and try again.");
       }
       throw error;
     }
@@ -306,6 +326,12 @@ export const authAPI = {
       password,
       rememberMe,
     });
+
+    // Not signed in yet: the login screen asks for the code, or which account to open.
+    const step = response as any;
+    if ((step?.twoFactorRequired && step?.challengeToken) || (step?.selectionToken && Array.isArray(step?.accounts))) {
+      return response;
+    }
 
     if (!response?.accessToken || !response?.user) {
       throw new Error('Invalid authentication response from server.');

@@ -104,6 +104,7 @@ interface Props {
   publishing: boolean;
   savingDraft?: boolean;
   uploadProgress?: number;
+  uploadWaiting?: boolean;
   onCancelUpload?: () => void;
   onBack: () => void;
   onPickAnother: () => void;
@@ -119,6 +120,7 @@ export function PostEditorModal({
   publishing,
   savingDraft = false,
   uploadProgress = 0,
+  uploadWaiting = false,
   onCancelUpload,
   onBack,
   onPickAnother,
@@ -451,7 +453,7 @@ export function PostEditorModal({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(8) }}>
                   <ActivityIndicator size="small" color="#FFFFFF" />
                   <Text style={styles.publishBtnText}>
-                    {uploadProgress > 0 ? `${Math.round(uploadProgress * 100)}%` : 'Uploading...'}
+                    {uploadWaiting ? 'Waiting...' : uploadProgress > 0 ? `${Math.round(uploadProgress * 100)}%` : 'Uploading...'}
                   </Text>
                 </View>
               ) : (

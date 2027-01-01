@@ -13,6 +13,12 @@ const mockGetStatus = jest.fn();
 
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' },
+  Image: { getSize: (_uri: string, ok: (w: number, h: number) => void) => ok(4000, 3000) },
+}));
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: { getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn() },
 }));
 
 jest.mock('expo-image-picker', () => ({

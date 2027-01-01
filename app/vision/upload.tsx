@@ -12,7 +12,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../theme';
 import { postsApi } from '../../services/api';
-import { pickMediaSafely, uploadMediaAsset, type PickedMediaAsset } from '../../services/media/uploadService';
+import { friendlyError } from '../../services/http';
+import { clearFinishedUploads, pickMediaSafely, uploadMediaAsset, type PickedMediaAsset, type UploadProgress } from '../../services/media/uploadService';
 import { InfliqButton, InfliqInput } from '../../components/ui/InfliqAuthPrimitives';
 
 const CATEGORIES = ['Tech', 'Music', 'Education', 'Vlog', 'Gaming', 'Fitness'];
@@ -26,6 +27,7 @@ export default function VisionUploadScreen() {
   const [category, setCategory] = useState('Tech');
   const [videoAsset, setVideoAsset] = useState<PickedMediaAsset | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
 
   const pickVideo = async () => {
     const res = await pickMediaSafely({
@@ -46,6 +48,10 @@ export default function VisionUploadScreen() {
       Alert.alert('Title Required', 'Please give your Vision video a title.');
       return;
     }
+    if (!videoAsset?.uri) {
+      Alert.alert('Video Required', 'Please choose a video to publish.');
+      return;
+    }
     if (uploading) return;
     setUploading(true);
     try {
@@ -57,6 +63,7 @@ export default function VisionUploadScreen() {
           mimeType: videoAsset.mimeType,
           fileSize: videoAsset.fileSize,
           isVision: true,
+          onProgress: setProgress,
         });
         mediaIds.push(uploaded.mediaId);
       }
@@ -69,12 +76,14 @@ export default function VisionUploadScreen() {
         mediaIds,
       });
 
-      Alert.alert('Published!', 'Your Vision video is queued for HLS processing and will appear in Vision.');
+      clearFinishedUploads();
+      Alert.alert('Published!', 'Your video is being prepared and will appear in Vision shortly.');
       router.back();
     } catch (err) {
-      Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Could not publish video');
+      Alert.alert('Upload Failed', friendlyError(err, 'Could not publish video'));
     } finally {
       setUploading(false);
+      setProgress(null);
     }
   };
 
@@ -105,7 +114,11 @@ export default function VisionUploadScreen() {
             {videoAsset ? 'Video Selected (Tap to Change)' : 'Select 16:9 Video from Library'}
           </Text>
           <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
-            Direct-to-S3 pre-signed upload · FFmpeg HLS transcoding
+            {progress
+              ? progress.waiting
+                ? 'Waiting for connection...'
+                : `Uploading ${Math.round(progress.progress * 100)}%`
+              : 'MP4 or MOV, up to 4 GB'}
           </Text>
         </TouchableOpacity>
 
