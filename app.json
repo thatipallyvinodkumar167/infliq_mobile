@@ -5,7 +5,10 @@
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/brand/icon.png",
-    "scheme": "infliq",
+    "scheme": [
+      "infliq",
+      "app-1-808188218779-ios-0c722e76a8b44c820d653e"
+    ],
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
       "**/*"
@@ -27,7 +30,8 @@
           "voip",
           "remote-notification"
         ]
-      }
+      },
+      "buildNumber": "3"
     },
     "android": {
       "versionCode": 3,
@@ -58,6 +62,7 @@
     },
     "plugins": [
       "@react-native-firebase/app",
+      "@react-native-firebase/auth",
       "expo-router",
       "expo-secure-store",
       "expo-font",

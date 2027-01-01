@@ -12,10 +12,18 @@
     },
     "preview": {
       "distribution": "internal",
-      "android": { "buildType": "apk" }
+      "android": { "buildType": "apk" },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://16.112.220.169.sslip.io/api",
+        "EXPO_PUBLIC_ENABLE_MOCK_MODE": "false"
+      }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://16.112.220.169.sslip.io/api",
+        "EXPO_PUBLIC_ENABLE_MOCK_MODE": "false"
+      }
     }
   },
   "submit": {

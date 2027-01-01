@@ -1,18 +1,27 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { authAPI } from './api';
 
-// Safely load @react-native-firebase/auth when native Firebase (google-services.json) is configured.
-function getFirebaseAuth() {
+// Safely load @react-native-firebase/auth when native Firebase is configured.
+function getFirebaseAuth(): { auth: any; error: string | null } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const fbAuth = require('@react-native-firebase/auth').default;
+    const authMod = require('@react-native-firebase/auth');
+    const fbAuth = authMod?.default;
     if (typeof fbAuth === 'function') {
-      return fbAuth();
+      return { auth: fbAuth(), error: null };
     }
-  } catch {
-    // Native RNFBAppModule not initialized in this build
+    if (typeof authMod?.getAuth === 'function') {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const appMod = require('@react-native-firebase/app');
+      const app = typeof appMod?.getApp === 'function' ? appMod.getApp() : undefined;
+      return { auth: app ? authMod.getAuth(app) : authMod.getAuth(), error: null };
+    }
+    return { auth: null, error: 'Firebase Auth module is unavailable in this build.' };
+  } catch (err: any) {
+    const msg = err?.message ? String(err.message) : 'Native Firebase module not initialized in this build.';
+    return { auth: null, error: msg };
   }
-  return null;
 }
 
 export interface FirebaseOTPResponse {
@@ -119,11 +128,14 @@ export class FirebaseOTPService {
       }
 
       const formattedPhone = this.formatPhoneNumber(phoneNumber);
-      const fbAuth = getFirebaseAuth();
+      const { auth: fbAuth, error: authInitError } = getFirebaseAuth();
       if (!fbAuth) {
         return {
           success: false,
-          error: 'Firebase Phone Auth requires google-services.json in the native Android build.',
+          error:
+            Platform.OS === 'ios'
+              ? authInitError || 'Firebase Phone Auth is not configured in this iOS build (GoogleService-Info.plist).'
+              : authInitError || 'Firebase Phone Auth requires google-services.json in the native Android build.',
         };
       }
 
@@ -391,7 +403,7 @@ export class FirebaseOTPService {
    */
   async signOut(): Promise<void> {
     try {
-      const fbAuth = getFirebaseAuth();
+      const { auth: fbAuth } = getFirebaseAuth();
       if (fbAuth && typeof fbAuth.signOut === 'function') {
         await fbAuth.signOut();
       }

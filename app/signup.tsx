@@ -271,6 +271,8 @@ export default function SignupScreen() {
           fontSize: 14,
           color: theme.isDark ? theme.colors.textSecondary : '#667085',
           marginBottom: 8,
+          marginTop: 4,
+          paddingHorizontal: 40,
         }}
       >
         Create your INFLIQ account in seconds
