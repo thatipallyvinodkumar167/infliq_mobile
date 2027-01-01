@@ -25,6 +25,8 @@ export default function SignupScreen() {
   const { theme } = useTheme();
   const { login } = useAuth();
   const [fullName, setFullName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [acceptedPolicies, setAcceptedPolicies] = useState(false);
   const [phone, setPhone] = useState(params.phone ? String(params.phone) : '');
   const [firebaseIdToken, setFirebaseIdToken] = useState<string | undefined>(
     params.firebaseIdToken ? String(params.firebaseIdToken) : undefined
@@ -140,6 +142,38 @@ export default function SignupScreen() {
       setErrorMsg('Full Name is required.');
       return;
     }
+    const dobMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth.trim());
+    if (!dobMatch) {
+      setErrorMsg('Enter your Date of Birth in YYYY-MM-DD format (e.g. 2005-08-15).');
+      return;
+    }
+    const dobYear = Number(dobMatch[1]);
+    const dobMonth = Number(dobMatch[2]);
+    const dobDay = Number(dobMatch[3]);
+    const dobDate = new Date(dobYear, dobMonth - 1, dobDay);
+    if (
+      dobDate.getFullYear() !== dobYear ||
+      dobDate.getMonth() !== dobMonth - 1 ||
+      dobDate.getDate() !== dobDay ||
+      dobDate > new Date()
+    ) {
+      setErrorMsg('Please enter a valid Date of Birth.');
+      return;
+    }
+    const today = new Date();
+    let age = today.getFullYear() - dobYear;
+    const monthDiff = today.getMonth() + 1 - dobMonth;
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dobDay)) {
+      age -= 1;
+    }
+    if (age < 13) {
+      setErrorMsg('You must be at least 13 years old to create an INFLIQ account.');
+      return;
+    }
+    if (!acceptedPolicies) {
+      setErrorMsg('Please agree to the Terms & Conditions, Privacy Policy, and Child Safety Standards.');
+      return;
+    }
     const phoneCheck = validatePhone(phone);
     if (!phoneCheck.valid) {
       setErrorMsg(phoneCheck.error!);
@@ -249,6 +283,14 @@ export default function SignupScreen() {
         autoCapitalize="words"
       />
       <AuthInput
+        icon={authIcons.user}
+        value={dateOfBirth}
+        onChangeText={setDateOfBirth}
+        placeholder="Date of Birth (YYYY-MM-DD, 13+)"
+        keyboardType="numbers-and-punctuation"
+        maxLength={10}
+      />
+      <AuthInput
         icon={authIcons.mobile}
         value={phone}
         onChangeText={setPhone}
@@ -350,6 +392,50 @@ export default function SignupScreen() {
           </TouchableOpacity>
         }
       />
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 2 }}>
+        <TouchableOpacity
+          onPress={() => setAcceptedPolicies((v) => !v)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: acceptedPolicies }}
+          style={{
+            width: 20,
+            height: 20,
+            borderRadius: 6,
+            borderWidth: 1.5,
+            borderColor: acceptedPolicies ? '#5F03FF' : '#98A2B3',
+            backgroundColor: acceptedPolicies ? '#5F03FF' : 'transparent',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginTop: 2,
+          }}
+        >
+          {acceptedPolicies ? <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>✓</Text> : null}
+        </TouchableOpacity>
+        <Text style={{ flex: 1, fontFamily: authFonts.regular, fontSize: 12.5, lineHeight: 18, color: '#667085' }}>
+          I confirm I am at least 13 years old and agree to INFLIQ{' '}
+          <Text
+            onPress={() => router.push('/settings/terms' as never)}
+            style={{ color: '#5F03FF', fontFamily: authFonts.semiBold, textDecorationLine: 'underline' }}
+          >
+            Terms & Conditions
+          </Text>
+          ,{' '}
+          <Text
+            onPress={() => router.push('/settings/privacy' as never)}
+            style={{ color: '#5F03FF', fontFamily: authFonts.semiBold, textDecorationLine: 'underline' }}
+          >
+            Privacy Policy
+          </Text>
+          , and{' '}
+          <Text
+            onPress={() => router.push('/settings/child-safety' as never)}
+            style={{ color: '#5F03FF', fontFamily: authFonts.semiBold, textDecorationLine: 'underline' }}
+          >
+            Child Safety Standards
+          </Text>
+          .
+        </Text>
+      </View>
       <AuthMessage text={errorMsg} kind="error" />
       <AuthMessage text={errorMsg ? null : info} kind="info" />
       <AuthButton label="Register" onPress={handleRegister} loading={loading} />

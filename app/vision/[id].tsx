@@ -20,6 +20,7 @@ import { Video as ExpoVideo } from '../../components/media/ExpoVideo';
 import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
+import { ShareToFriendsModal, type ShareTargetItem } from '../../components/ui/ShareToFriendsModal';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../theme';
@@ -48,6 +49,11 @@ export default function VisionPlayerScreen() {
 
   const [loading, setLoading] = useState(true);
   const [video, setVideo] = useState<Record<string, unknown> | null>(null);
+  const [accessBlock, setAccessBlock] = useState<{
+    code: 'PRIVATE_ACCOUNT' | 'PRIVATE_COMMUNITY';
+    author: { id: string; username?: string; name?: string; avatar?: string | null } | null;
+  } | null>(null);
+  const [followRequested, setFollowRequested] = useState(false);
   const [upNext, setUpNext] = useState<Array<Record<string, unknown>>>([]);
   const storeLiked = useAppStore((s) => !!(postId && s.likedPostIds[postId]));
   const storeLikeCount = useAppStore((s) => (postId ? s.postLikeCounts[postId] : undefined));
@@ -57,6 +63,7 @@ export default function VisionPlayerScreen() {
   const hideLikes = useAppStore((s) => !!(postId && s.hiddenLikePostIds[postId]));
   const commentsOff = useAppStore((s) => !!(postId && s.commentsDisabledPostIds[postId]));
   const [moreOpen, setMoreOpen] = useState(false);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
   const [liked, setLiked] = useState(storeLiked);
   const [likesCount, setLikesCount] = useState(0);
   const [uniqueViews, setUniqueViews] = useState<number | null>(null);
@@ -86,12 +93,21 @@ export default function VisionPlayerScreen() {
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
+    setAccessBlock(null);
     try {
+      let capturedErr: any = null;
       const [postRes, visionRes]: [any, any] = await Promise.all([
-        postId ? postsApi.getPost(postId).catch(() => null) : Promise.resolve(null),
-        postId ? visionV2Api.getById(postId).catch(() => null) : Promise.resolve(null),
+        postId ? postsApi.getPost(postId).catch((e) => { capturedErr = e; return null; }) : Promise.resolve(null),
+        postId ? visionV2Api.getById(postId).catch((e) => { if (!capturedErr) capturedErr = e; return null; }) : Promise.resolve(null),
       ]);
       const vObj = postRes?.post ?? visionRes?.video ?? visionRes?.post ?? visionRes ?? null;
+      if (!vObj && capturedErr && (capturedErr?.code === 'PRIVATE_ACCOUNT' || capturedErr?.code === 'PRIVATE_COMMUNITY')) {
+        const errAuthor = capturedErr?.author ?? capturedErr?.details?.author ?? null;
+        setAccessBlock({
+          code: capturedErr.code,
+          author: errAuthor && typeof errAuthor === 'object' ? errAuthor : null,
+        });
+      }
       if (vObj && typeof vObj === 'object') {
         setVideo(vObj);
         hasLoadedRef.current = true;
@@ -286,13 +302,14 @@ export default function VisionPlayerScreen() {
     }
   };
 
-  const handleShare = async () => {
-    try {
-      await Share.share({ message: `Watch "${String(video?.title || video?.caption || 'INFLIQ Vision')}" on INFLIQ!` });
-      if (postId) engagementApi.sharePost(postId, 'external').catch(() => {});
-    } catch {
-      Alert.alert('Shared', 'Link copied');
-    }
+  const handleShare = () => {
+    setShareItem({
+      id: postId,
+      title: String(video?.title || video?.caption || ''),
+      author: String(author.name ?? author.username ?? 'INFLIQ Creator'),
+      thumbnail: thumb ? { uri: thumb } : undefined,
+      contentType: 'vision',
+    });
   };
 
   const author = (video?.author as Record<string, unknown> | undefined) || {};
@@ -345,6 +362,51 @@ export default function VisionPlayerScreen() {
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
+      ) : accessBlock ? (
+        <View style={[styles.center, { paddingHorizontal: 28, gap: 14 }]}>
+          <Ionicons name="lock-closed-outline" size={44} color={theme.colors.textSecondary} />
+          <Text style={{ fontSize: 17, fontWeight: '700', color: theme.colors.textPrimary, textAlign: 'center' }}>
+            {accessBlock.code === 'PRIVATE_COMMUNITY'
+              ? 'Join this community to see this post'
+              : 'This account is private'}
+          </Text>
+          {accessBlock.code === 'PRIVATE_ACCOUNT' && accessBlock.author ? (
+            <View style={{ alignItems: 'center', gap: 10 }}>
+              <UserAvatar uri={accessBlock.author.avatar || null} size={56} />
+              <Text style={{ fontSize: 14, fontWeight: '600', color: theme.colors.textPrimary }}>
+                {accessBlock.author.name || accessBlock.author.username || 'User'}
+              </Text>
+              <TouchableOpacity
+                onPress={async () => {
+                  if (!currentUser?.id) {
+                    router.replace('/login' as never);
+                    return;
+                  }
+                  try {
+                    const res: any = await socialApi.follow(accessBlock.author!.id);
+                    if (res?.requested) {
+                      setFollowRequested(true);
+                    } else {
+                      load(false);
+                    }
+                  } catch (e: any) {
+                    showInfliqToast({ title: 'Follow', message: e?.message || 'Unable to follow.', kind: 'error' });
+                  }
+                }}
+                style={{
+                  backgroundColor: followRequested ? '#E5E7EB' : '#5F03FF',
+                  paddingHorizontal: 22,
+                  paddingVertical: 10,
+                  borderRadius: 20,
+                }}
+              >
+                <Text style={{ color: followRequested ? '#101828' : '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                  {followRequested ? 'Requested' : 'Follow'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 36 }}>
@@ -543,6 +605,7 @@ export default function VisionPlayerScreen() {
         </ScrollView>
       )}
 
+      <ShareToFriendsModal visible={!!shareItem} item={shareItem} onClose={() => setShareItem(null)} />
       {postId ? (
         <PostOptionsSheet
           visible={moreOpen}

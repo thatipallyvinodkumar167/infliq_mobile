@@ -244,6 +244,14 @@ const SECTIONS: SettingSection[] = [
         tint: '#475569',
         bg: '#F8FAFC',
       },
+      {
+        label: 'Child Safety Standards',
+        subtitle: 'CSAE prevention & safety reporting',
+        route: '/settings/child-safety',
+        Icon: ShieldCheck,
+        tint: '#DC2626',
+        bg: '#FEF2F2',
+      },
     ],
   },
 ];
@@ -266,6 +274,7 @@ const SECTION_ROUTES: Record<string, string> = {
   accessibility: '/settings/accessibility',
   terms: '/settings/terms',
   privacy: '/settings/privacy',
+  'child-safety': '/settings/child-safety',
 };
 
 export default function ProfileSettings() {
@@ -425,10 +434,16 @@ export default function ProfileSettings() {
               onPress={() => router.push('/settings/personal' as never)}
               style={({ pressed }) => [
                 styles.accountCard,
-                { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.85 : 1 },
+                {
+                  backgroundColor: colors.card,
+                  borderColor: isDark ? '#3B2D66' : '#E9D7FE',
+                  opacity: pressed ? 0.88 : 1,
+                },
               ]}
             >
-              <UserAvatar uri={user?.avatar} size={fx(52)} />
+              <View style={{ padding: fx(2), borderRadius: fx(30), borderWidth: 2, borderColor: '#5F03FF' }}>
+                <UserAvatar uri={user?.avatar} size={fx(50)} />
+              </View>
               <View style={{ flex: 1, marginLeft: fx(12) }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }}>
                   <Text style={[styles.accountName, { color: colors.text }]} numberOfLines={1}>
@@ -437,11 +452,11 @@ export default function ProfileSettings() {
                   {user?.isVerified ? <BadgeCheck size={fx(16)} color="#5F03FF" /> : null}
                 </View>
                 <Text style={[styles.accountSub, { color: colors.muted }]} numberOfLines={1}>
-                  {user?.username ? `@${user.username}` : 'Manage personal information'}
+                  {user?.username ? `@${user.username} · Accounts Center` : 'Manage personal information'}
                 </Text>
               </View>
-              <View style={[styles.managePill, { backgroundColor: isDark ? '#251D3D' : '#F3EEFF' }]}>
-                <Text style={styles.managePillText}>Manage</Text>
+              <View style={[styles.managePill, { backgroundColor: '#5F03FF' }]}>
+                <Text style={[styles.managePillText, { color: '#FFFFFF' }]}>Manage</Text>
               </View>
             </Pressable>
           ) : null}

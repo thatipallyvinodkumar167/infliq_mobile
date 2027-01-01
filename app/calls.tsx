@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   FlatList,
   Modal,
+  PermissionsAndroid,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -12,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import FigmaVideoCall from '../components/FigmaVideoCall';
 import { useWebRTCCall } from '../hooks/useWebRTCCall';
+import { socialV2Api } from '../services/infliqApi';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
 
@@ -39,6 +43,25 @@ export default function CallsScreen() {
 
   const [filter, setFilter] = useState<'all' | 'missed'>('all');
   const [history, setHistory] = useState<CallRecord[]>(INITIAL_CALLS);
+  const [blockedPeers, setBlockedPeers] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    socialV2Api
+      .getBlocked()
+      .then((res: any) => {
+        const arr = res?.users || res?.blocked || (Array.isArray(res) ? res : []);
+        if (Array.isArray(arr)) {
+          const set = new Set<string>();
+          for (const u of arr) {
+            if (u?.id) set.add(String(u.id).toLowerCase());
+            if (u?.username) set.add(String(u.username).toLowerCase());
+            if (u?.name) set.add(String(u.name).toLowerCase());
+          }
+          setBlockedPeers(set);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Active call state + WebRTC
   const [activeCall, setActiveCall] = useState<{ peer: string; type: 'voice' | 'video' } | null>(
@@ -73,7 +96,30 @@ export default function CallsScreen() {
     return () => clearInterval(timer);
   }, [activeCall]);
 
-  const startCall = (peer: string, type: 'voice' | 'video') => {
+  const startCall = async (peer: string, type: 'voice' | 'video') => {
+    if (blockedPeers.has(peer.trim().toLowerCase())) {
+      Alert.alert('User Blocked', `You have blocked ${peer}. Unblock them in Friends & Social settings to place a call.`);
+      return;
+    }
+    if (Platform.OS === 'android') {
+      try {
+        const perms =
+          type === 'video'
+            ? [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, PermissionsAndroid.PERMISSIONS.CAMERA]
+            : [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+        const results = await PermissionsAndroid.requestMultiple(perms);
+        const denied = perms.some((p) => results[p] !== PermissionsAndroid.RESULTS.GRANTED);
+        if (denied) {
+          Alert.alert(
+            'Permission Required',
+            `${type === 'video' ? 'Camera and microphone' : 'Microphone'} access was denied. You can continue using INFLIQ without placing calls.`,
+          );
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
     setSeconds(0);
     setActiveCall({ peer, type });
     startWebRTCCall(peer, type);

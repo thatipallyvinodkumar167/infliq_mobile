@@ -77,15 +77,45 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
   }
 
+  // Handle 503 SERVICE_UNAVAILABLE with Retry-After for idempotent GET requests
+  if (res.status === 503 && method === 'GET') {
+    const rawRetry = Number(res.headers.get('Retry-After') || '2');
+    const waitMs = Math.min(15_000, Math.max(1_000, Number.isFinite(rawRetry) ? rawRetry * 1000 : 2_000));
+    await new Promise<void>((r) => setTimeout(r, waitMs));
+    res = await fetch(url, {
+      method,
+      headers: await buildHeaders(),
+    });
+  }
+
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const p = payload as { error?: string; code?: string; details?: unknown; accounts?: unknown };
-    throw new ApiError(
+    const p = payload as { error?: string; code?: string; details?: unknown; accounts?: unknown; author?: unknown };
+    if (res.status === 504) {
+      throw new ApiError(
+        504,
+        p.error || 'Request timed out (504). Please check before retrying.',
+        p.code || 'GATEWAY_TIMEOUT',
+        p.details
+      );
+    }
+    if (res.status === 503) {
+      const retryAfter = res.headers.get('Retry-After');
+      throw new ApiError(
+        503,
+        p.error || `Service temporarily unavailable${retryAfter ? ` (retry after ${retryAfter}s)` : ''}.`,
+        p.code || 'SERVICE_UNAVAILABLE',
+        p.details
+      );
+    }
+    const err = new ApiError(
       res.status,
       p.error || `Request failed (${res.status})`,
       p.code || 'API_ERROR',
-      p.details ?? (p.accounts ? { accounts: p.accounts } : undefined)
+      p.details ?? (p.accounts || p.author ? { accounts: p.accounts, author: p.author } : undefined)
     );
+    if (p.author !== undefined) (err as any).author = p.author;
+    throw err;
   }
   return payload as T;
 }

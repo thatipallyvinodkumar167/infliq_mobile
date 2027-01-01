@@ -433,8 +433,15 @@ export default function CreatePostScreen() {
         ...(typeof editorOpts?.allowSharing === 'boolean' ? { allowSharing: editorOpts.allowSharing } : {}),
         ...(typeof editorOpts?.allowRemix === 'boolean' ? { allowRemix: editorOpts.allowRemix } : {}),
         ...(editorOpts?.audioLabel ? { audioTrack: { title: editorOpts.audioLabel } } : {}),
-        ...(editorOpts?.filterId && editorOpts.filterId !== 'normal'
-          ? { filterMetadata: { filter: editorOpts.filterId, ratio: editorOpts.ratio, sticker: editorOpts.sticker } }
+        ...(editorOpts?.filterId && editorOpts.filterId !== 'normal' || editorOpts?.textOverlays?.length
+          ? {
+              filterMetadata: {
+                filter: editorOpts?.filterId || 'normal',
+                ratio: editorOpts?.ratio,
+                sticker: editorOpts?.sticker,
+                ...(editorOpts?.textOverlays?.length ? { textOverlays: editorOpts.textOverlays } : {}),
+              },
+            }
           : {}),
       };
 

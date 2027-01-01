@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Modal,
   Pressable,
@@ -13,14 +14,17 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Video as ExpoVideo } from '../media/ExpoVideo';
+import { pauseAllPlayback } from '../../services/media/playbackManager';
 import {
   Bookmark,
   BookmarkCheck,
   ChevronLeft,
   Heart,
   MoreHorizontal,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react-native';
 
@@ -51,6 +55,9 @@ export interface ProfileFeedPost {
   imageUrl: string | null;
   videoUrl?: string;
   isVideo?: boolean;
+  type?: string;
+  isVision?: boolean;
+  isShort?: boolean;
   caption: string;
   likesCount: number;
   commentsCount: number;
@@ -92,7 +99,81 @@ export function ProfilePostsFeedModal({
   const listRef = useRef<FlatList<ProfileFeedPost>>(null);
   const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
   const [moreItem, setMoreItem] = useState<PostOptionsTarget | null>(null);
+  const [activePostId, setActivePostId] = useState<string | null>(null);
+  const activePostIdRef = useRef<string | null>(null);
+  activePostIdRef.current = activePostId;
+  const [muted, setMuted] = useState(false);
+  const [isFocused, setIsFocused] = useState(true);
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [metricsMap, setMetricsMap] = useState<Record<string, { likesCount?: number; commentsCount?: number; sharesCount?: number }>>({});
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => {
+        setIsFocused(false);
+        pauseAllPlayback();
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const nextActive = state === 'active';
+      setAppActive(nextActive);
+      if (!nextActive) pauseAllPlayback();
+    });
+    return () => sub.remove();
+  }, []);
+
+  const isOverlayOpen = Boolean(shareItem || moreItem);
+  useEffect(() => {
+    if (!visible || isOverlayOpen || !isFocused || !appActive) {
+      pauseAllPlayback();
+    }
+  }, [visible, isOverlayOpen, isFocused, appActive]);
+
+  useEffect(() => {
+    if (!visible) {
+      setActivePostId(null);
+      return;
+    }
+    const target = posts[initialIndex];
+    if (target && (target.videoUrl || target.isVideo)) {
+      setActivePostId(target.id);
+    } else {
+      setActivePostId(null);
+    }
+  }, [visible, initialIndex, posts]);
+
+  const viewabilityConfig = useRef({
+    itemVisiblePercentThreshold: 75,
+    minimumViewTime: 100,
+  }).current;
+
+  const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
+    if (!Array.isArray(viewableItems) || viewableItems.length === 0) {
+      setActivePostId(null);
+      return;
+    }
+    const eligible = viewableItems.filter(
+      (v: any) => v?.isViewable && v?.item?.id && (v.item.videoUrl || v.item.isVideo),
+    );
+    if (eligible.length === 0) {
+      setActivePostId(null);
+      return;
+    }
+    const currentId = activePostIdRef.current;
+    const stillVisible = eligible.some((v: any) => v.item.id === currentId);
+    if (!stillVisible) {
+      setActivePostId(eligible[0].item.id);
+      return;
+    }
+    if (eligible.length > 1) {
+      const next = eligible.find((v: any) => v.item.id !== currentId);
+      if (next?.item?.id) setActivePostId(next.item.id);
+    }
+  }).current;
 
   useEffect(() => {
     if (!visible || posts.length === 0) return;
@@ -149,6 +230,9 @@ export function ProfilePostsFeedModal({
           keyExtractor={(item) => item.id}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, fx(20)) + fx(24) }}
+          viewabilityConfig={viewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
+          removeClippedSubviews
           onScrollToIndexFailed={() => {}}
           renderItem={({ item }) => {
             const m = metricsMap[item.id];
@@ -160,11 +244,32 @@ export function ProfilePostsFeedModal({
                   sharesCount: typeof m.sharesCount === 'number' ? m.sharesCount : item.sharesCount,
                 }
               : item;
+            const isVideoActive = visible && isFocused && appActive && !isOverlayOpen && activePostId === hydrated.id;
             return (
             <PostCardRow
               item={hydrated}
               width={screenW}
+              currentUserId={currentUserId}
+              isActive={isVideoActive}
+              muted={muted}
+              onToggleMute={() => setMuted((prev) => !prev)}
+              onOpenVideo={() => {
+                pauseAllPlayback();
+                onClose();
+                if (hydrated.isShort || String(hydrated.type || '').toLowerCase() === 'short') {
+                  router.push({
+                    pathname: '/(tabs)/shorts',
+                    params: { tab: 'shorts', shortId: hydrated.id, returnTo: 'profile' },
+                  } as never);
+                } else {
+                  router.push({
+                    pathname: '/(tabs)/shorts',
+                    params: { tab: 'vision', visionId: hydrated.id, returnTo: 'profile' },
+                  } as never);
+                }
+              }}
               onComment={() => {
+                pauseAllPlayback();
                 onClose();
                 router.push(`/comments?postId=${encodeURIComponent(hydrated.id)}` as never);
               }}
@@ -219,6 +324,11 @@ export function ProfilePostsFeedModal({
 function PostCardRow({
   item,
   width,
+  currentUserId,
+  isActive,
+  muted,
+  onToggleMute,
+  onOpenVideo,
   onComment,
   onShare,
   onMore,
@@ -230,6 +340,11 @@ function PostCardRow({
 }: {
   item: ProfileFeedPost;
   width: number;
+  currentUserId?: string;
+  isActive: boolean;
+  muted: boolean;
+  onToggleMute: () => void;
+  onOpenVideo?: () => void;
   onComment: () => void;
   onShare: () => void;
   onMore: () => void;
@@ -370,6 +485,14 @@ function PostCardRow({
       }
     } else {
       lastTapRef.current = now;
+      if (item.videoUrl || item.isVideo) {
+        setTimeout(() => {
+          if (lastTapRef.current === now) {
+            lastTapRef.current = 0;
+            onOpenVideo?.();
+          }
+        }, 290);
+      }
     }
   };
 
@@ -390,9 +513,9 @@ function PostCardRow({
 
   return (
     <View style={styles.card}>
-      {/* Author Row */}
+      {/* Author Row (Home PostCard style) */}
       <View style={styles.authorRow}>
-        <UserAvatar uri={item.authorAvatar} size={fx(36)} />
+        <UserAvatar uri={item.authorAvatar} size={fx(40)} />
         <View style={{ flex: 1 }}>
           <Text style={styles.authorName} numberOfLines={1}>
             {item.authorUsername || item.authorName}
@@ -403,49 +526,93 @@ function PostCardRow({
             </Text>
           ) : null}
         </View>
-        <TouchableOpacity onPress={onMore} hitSlop={10} accessibilityLabel="Post options">
-          <MoreHorizontal size={22} color="#101828" />
-        </TouchableOpacity>
       </View>
 
-      {/* Media */}
-      {item.videoUrl || item.isVideo ? (
-        <Pressable onPress={handleMediaTap} style={{ width, height: width, backgroundColor: '#000000' }}>
-          <ExpoVideo
-            source={{ uri: item.videoUrl || item.imageUrl || '' }}
-            poster={item.imageUrl || undefined}
-            style={StyleSheet.absoluteFill}
-            resizeMode="contain"
-            shouldPlay
-            isLooping
-            isMuted={false}
-          />
-          <FingerHeartBurst triggerKey={burstKey} size={84} width={width} height={width} />
-        </Pressable>
-      ) : item.imageUrl ? (
-        <Pressable onPress={handleMediaTap} style={{ width, height: width, backgroundColor: '#F3F4F6' }}>
-          <Image
-            source={{ uri: item.imageUrl }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-          />
-          <FingerHeartBurst triggerKey={burstKey} size={84} width={width} height={width} />
-        </Pressable>
-      ) : (
-        <View style={[styles.textPostBox, { width }]}>
-          <Text style={styles.textPostBody}>{item.caption || 'Post'}</Text>
-        </View>
-      )}
+      {/* Rounded Media (Home PostCard style) */}
+      {(() => {
+        const cardInnerW = width - fx(56);
+        const mediaH = Math.round(cardInnerW * 1.15);
+        if (item.videoUrl || item.isVideo) {
+          return (
+            <Pressable onPress={handleMediaTap} style={[styles.mediaWrap, { width: cardInnerW, height: mediaH, backgroundColor: '#000000' }]}>
+              {isActive ? (
+                <ExpoVideo
+                  source={{ uri: item.videoUrl || item.imageUrl || '' }}
+                  poster={item.imageUrl || undefined}
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="contain"
+                  shouldPlay={isActive}
+                  isLooping
+                  isMuted={muted}
+                />
+              ) : item.imageUrl ? (
+                <Image
+                  source={{ uri: item.imageUrl }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                />
+              ) : null}
+              <TouchableOpacity
+                onPress={onToggleMute}
+                hitSlop={10}
+                accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
+                style={{
+                  position: 'absolute',
+                  right: fx(10),
+                  bottom: fx(10),
+                  width: fx(32),
+                  height: fx(32),
+                  borderRadius: fx(16),
+                  backgroundColor: 'rgba(0,0,0,0.58)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {muted ? <VolumeX size={16} color="#FFFFFF" /> : <Volume2 size={16} color="#FFFFFF" />}
+              </TouchableOpacity>
+              <FingerHeartBurst triggerKey={burstKey} size={84} width={cardInnerW} height={mediaH} />
+            </Pressable>
+          );
+        }
+        if (item.imageUrl) {
+          return (
+            <Pressable onPress={handleMediaTap} style={[styles.mediaWrap, { width: cardInnerW, height: mediaH, backgroundColor: '#F3F4F6' }]}>
+              <Image
+                source={{ uri: item.imageUrl }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+              />
+              <FingerHeartBurst triggerKey={burstKey} size={84} width={cardInnerW} height={mediaH} />
+            </Pressable>
+          );
+        }
+        return (
+          <View style={[styles.textPostBox, { width: cardInnerW }]}>
+            <Text style={styles.textPostBody}>{item.caption || 'Post'}</Text>
+          </View>
+        );
+      })()}
 
-      {/* Actions Row: Finger-heart Like, Comment, Repost, Share + Save */}
+      {/* Caption (Home PostCard style: above action bar) */}
+      {item.caption && !/^shared (via infliq|a new (post|story|short|video) on infliq)\.?$/i.test(item.caption.trim()) ? (
+        <View style={styles.captionWrap}>
+          <Text style={styles.captionLine}>
+            <Text style={styles.captionAuthor}>{item.authorUsername || item.authorName} </Text>
+            {item.caption}
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Action Bar (Home PostCard style: Like, Comment, Repost, Share + 3-dots on right) */}
       <View style={styles.actionsRow}>
         <View style={styles.actionsLeft}>
           <TouchableOpacity onPress={handleLike} hitSlop={8} style={styles.actionBtn} accessibilityLabel="Like">
             <Image
               source={FEED_ICONS.like}
               tintColor={liked ? '#FF3B5C' : '#101828'}
-              style={{ width: fx(20), height: fx(22), tintColor: liked ? '#FF3B5C' : '#101828' }}
+              style={{ width: fx(22), height: fx(22), tintColor: liked ? '#FF3B5C' : '#101828' }}
               contentFit="contain"
             />
             <Text style={[styles.actionCount, liked && { color: '#FF3B5C' }]}>{hideLikes ? '' : likeTotal}</Text>
@@ -467,7 +634,7 @@ function PostCardRow({
           >
             <Image
               source={FEED_ICONS.comment}
-              style={{ width: fx(20), height: fx(20), tintColor: '#101828' }}
+              style={{ width: fx(21), height: fx(21), tintColor: '#101828' }}
               contentFit="contain"
             />
             <Text style={styles.actionCount}>{commentsOff ? 'Off' : item.commentsCount}</Text>
@@ -507,7 +674,7 @@ function PostCardRow({
           >
             <Image
               source={FEED_ICONS.repost}
-              style={{ width: fx(20), height: fx(20), tintColor: reposted ? '#5F03FF' : '#101828' }}
+              style={{ width: fx(22), height: fx(22), tintColor: reposted ? '#5F03FF' : '#101828' }}
               contentFit="contain"
             />
             <Text style={[styles.actionCount, reposted && { color: '#5F03FF' }]}>
@@ -520,39 +687,30 @@ function PostCardRow({
           <TouchableOpacity onPress={onShare} hitSlop={8} style={styles.actionBtn} accessibilityLabel="Share">
             <Image
               source={FEED_ICONS.share}
-              style={{ width: fx(20), height: fx(18), tintColor: '#101828' }}
+              style={{ width: fx(22), height: fx(22), tintColor: '#101828' }}
               contentFit="contain"
             />
             <Text style={styles.actionCount}>{hideShares ? '' : item.sharesCount}</Text>
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity onPress={handleSave} hitSlop={8} accessibilityLabel={saved ? 'Saved' : 'Save post'}>
-          {saved ? (
-            <BookmarkCheck size={22} color="#5F03FF" strokeWidth={2.5} />
-          ) : (
-            <Bookmark size={22} color="#667085" strokeWidth={1.6} />
-          )}
+        <TouchableOpacity
+          onPress={onMore}
+          hitSlop={10}
+          accessibilityLabel="More options"
+          style={{ width: fx(32), height: fx(32), alignItems: 'center', justifyContent: 'center' }}
+        >
+          <MoreHorizontal size={20} color="#101828" style={{ transform: [{ rotate: '90deg' }] }} />
         </TouchableOpacity>
       </View>
 
-      <View style={{ paddingHorizontal: fx(14) }}>
+      {!hideLikes ? (
         <PostSocialFooter
           postId={item.id}
           likesCount={likeTotal}
           commentsCount={item.commentsCount}
           onOpenComments={onComment}
         />
-      </View>
-
-      {/* Caption */}
-      {item.caption && !/^shared (via infliq|a new (post|story|short|video) on infliq)\.?$/i.test(item.caption.trim()) ? (
-        <View style={styles.captionWrap}>
-          <Text style={styles.captionLine}>
-            <Text style={styles.captionAuthor}>{item.authorUsername || item.authorName} </Text>
-            {item.caption}
-          </Text>
-        </View>
       ) : null}
 
       {/* Instagram-Style Comments Sheet (when opened from a comment notification) */}
@@ -830,21 +988,32 @@ const styles = StyleSheet.create({
     color: '#101828',
   },
   card: {
-    marginBottom: fx(18),
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
-    paddingBottom: fx(12),
+    marginHorizontal: fx(14),
+    marginTop: fx(14),
+    borderRadius: fx(24),
+    padding: fx(14),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFEFEF',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 3,
   },
   authorRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: fx(10),
-    paddingHorizontal: fx(14),
-    paddingVertical: fx(10),
+    marginBottom: fx(12),
+  },
+  mediaWrap: {
+    borderRadius: fx(20),
+    overflow: 'hidden',
   },
   authorName: {
     fontFamily: infliqFonts.bold,
-    fontSize: fx(14),
+    fontSize: fx(15),
     color: '#101828',
   },
   authorSub: {
@@ -853,8 +1022,9 @@ const styles = StyleSheet.create({
     color: '#667085',
   },
   textPostBox: {
-    paddingHorizontal: fx(20),
-    paddingVertical: fx(36),
+    paddingHorizontal: fx(18),
+    paddingVertical: fx(32),
+    borderRadius: fx(20),
     backgroundColor: '#F9FAFB',
   },
   textPostBody: {
@@ -867,8 +1037,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: fx(14),
-    paddingTop: fx(10),
+    marginTop: fx(12),
   },
   actionsLeft: {
     flexDirection: 'row',
@@ -878,7 +1047,7 @@ const styles = StyleSheet.create({
   actionDivider: {
     width: 1,
     height: fx(16),
-    backgroundColor: '#E5E7EB',
+    backgroundColor: '#EFEFEF',
   },
   actionBtn: {
     flexDirection: 'row',
@@ -891,8 +1060,7 @@ const styles = StyleSheet.create({
     color: '#101828',
   },
   captionWrap: {
-    paddingHorizontal: fx(14),
-    paddingTop: fx(8),
+    marginTop: fx(12),
   },
   captionLine: {
     fontFamily: infliqFonts.regular,

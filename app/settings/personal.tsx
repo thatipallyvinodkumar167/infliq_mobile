@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../hooks/useAuth';
 import { authV2Api, type OtpChannel, usersV2Api } from '../../services/infliqApi';
@@ -9,6 +10,7 @@ import { C, Field, Intro, PrimaryButton, SettingsPage } from '../../components/u
 import { UserAvatar } from '../../components/ui/UserAvatar';
 
 export default function PersonalInformation() {
+  const router = useRouter();
   const { user, updateUser } = useAuth();
   const [fullName, setFullName] = useState(user?.name || '');
   const [username, setUsername] = useState(user?.username || '');
@@ -75,7 +77,18 @@ export default function PersonalInformation() {
         avatar: updated.avatar ?? photo ?? user.avatar ?? '',
       });
     }
-    Alert.alert('Saved', 'Your account details were updated.');
+    Alert.alert('Saved', 'Your account details were updated.', [
+      {
+        text: 'OK',
+        onPress: () => {
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace('/account-settings' as never);
+          }
+        },
+      },
+    ]);
   };
 
   const initiateContactOtp = async (channel: OtpChannel, target: string, payload: Record<string, string>) => {

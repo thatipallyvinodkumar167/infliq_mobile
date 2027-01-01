@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   getPlanByTier,
   MEMBERSHIP_PLANS,
@@ -14,7 +15,7 @@ import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { C, Group, InfoCard, Intro, PrimaryButton, Row, SectionDivider, SettingsPage, settingsIcons, useToggles } from '../../components/ui/SettingsKit';
 import { useAuth } from '../../hooks/useAuth';
 import { paymentsV2Api, usersV2Api } from '../../services/infliqApi';
-import { fx, infliqFonts } from '../../theme';
+import { fx, infliqFonts, useTheme } from '../../theme';
 
 // Figma: Verified 4:24495
 const I = {
@@ -26,6 +27,8 @@ const I = {
 
 export default function Verified() {
   const { user, updateUser } = useAuth();
+  const { theme } = useTheme();
+  const isDark = theme.isDark;
   const t = useToggles({ badge: true });
   const [status, setStatus] = useState<'verified' | 'pending' | 'eligible'>('verified');
   const [activeTier, setActiveTier] = useState<MembershipTier | null>(() => resolveMembershipTier(user as any, null));
@@ -189,30 +192,47 @@ export default function Verified() {
   const selectedPlan = getPlanByTier(selectedTier) || MEMBERSHIP_PLANS[0];
 
   return (
-    <SettingsPage title="Verified" section="More info & Support" note="Membership badges are assigned only after server-side payment verification.">
-      {/* Identity block: 18 vertical padding, 12 gap, centred */}
-      <View style={{ alignItems: 'center', gap: fx(12), paddingVertical: fx(18) }}>
-        <Image source={((user as any)?.avatarUrl || user?.avatar) ? { uri: (user as any)?.avatarUrl || user?.avatar } : I.avatar64} style={{ width: fx(64), height: fx(64), borderRadius: fx(32) }} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(6) }}>
-          <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(18), lineHeight: fx(24), color: C.primary }}>{displayName}</Text>
-          {activeTier ? <MembershipBadge tier={activeTier} size={fx(18)} /> : null}
+    <SettingsPage title="Verified" section="INFLIQ Verified" note="Membership badges are assigned only after server-side payment verification.">
+      {/* Compact Horizontal Identity Card */}
+      <View
+        style={[
+          styles.heroCard,
+          {
+            backgroundColor: isDark ? '#131926' : '#FFFFFF',
+            borderColor: isDark ? '#3B2D66' : '#E9D7FE',
+          },
+        ]}
+      >
+        <View style={[styles.avatarRing, { borderColor: activePlan?.color || '#5F03FF' }]}>
+          <Image
+            source={((user as any)?.avatarUrl || user?.avatar) ? { uri: (user as any)?.avatarUrl || user?.avatar } : I.avatar64}
+            style={{ width: fx(52), height: fx(52), borderRadius: fx(26) }}
+          />
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(8) }}>
-          {activePlan ? (
-            <>
-              <MembershipBadge tier={activePlan.tier} size={fx(16)} />
-              <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(12), lineHeight: fx(24), color: activePlan.color }}>
-                {activePlan.name} Active
-              </Text>
-            </>
-          ) : (
-            <>
-              <View style={{ width: fx(16), height: fx(16) }}>
-                <Image source={I.badge} style={{ position: 'absolute', left: fx(-0.39), top: fx(-0.65), width: fx(16.77), height: fx(17.31) }} />
-              </View>
-              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), lineHeight: fx(24), color: C.primary }}>Verified</Text>
-            </>
-          )}
+        <View style={{ flex: 1, gap: fx(3) }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(6) }}>
+            <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(16), color: isDark ? '#F9FAFB' : '#101828' }} numberOfLines={1}>
+              {displayName}
+            </Text>
+            {activeTier ? (
+              <MembershipBadge tier={activeTier} size={fx(17)} />
+            ) : (
+              <Image source={I.badge} style={{ width: fx(16), height: fx(16) }} />
+            )}
+          </View>
+          <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12.5), color: isDark ? '#98A2B3' : '#667085' }} numberOfLines={1}>
+            {user?.username ? `@${user.username}` : 'INFLIQ Creator'} · {activePlan ? activePlan.name : 'Verified Member'}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.statusBadge,
+            { backgroundColor: isDark ? '#251D3D' : '#F4EBFF', borderColor: isDark ? '#3B2D66' : '#E9D7FE' },
+          ]}
+        >
+          <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(11), color: activePlan?.color || '#5F03FF' }}>
+            {activePlan ? 'ACTIVE' : 'VERIFIED'}
+          </Text>
         </View>
       </View>
 
@@ -220,14 +240,15 @@ export default function Verified() {
 
       {/* Three Payment-Based Membership Badges */}
       <View style={styles.sectionHeaderRow}>
-        <Text style={styles.sectionTitle}>Membership Badges</Text>
-        {loadingOrders ? <ActivityIndicator size="small" color="#7D3CF8" /> : null}
+        <Text style={[styles.sectionTitle, { color: isDark ? '#F9FAFB' : '#101828' }]}>Membership Badges</Text>
+        {loadingOrders ? <ActivityIndicator size="small" color="#5F03FF" /> : null}
       </View>
 
       <View style={styles.plansList}>
         {MEMBERSHIP_PLANS.map((plan) => {
           const isSelected = selectedTier === plan.tier;
           const isActive = activeTier === plan.tier;
+          const isPopular = plan.tier === 'purple';
           return (
             <Pressable
               key={plan.tier}
@@ -235,37 +256,43 @@ export default function Verified() {
               style={[
                 styles.planCard,
                 {
-                  borderColor: isSelected ? plan.color : '#E2E8F0',
-                  backgroundColor: isSelected ? plan.bgSoft : '#FFFFFF',
+                  borderColor: isSelected ? plan.color : isDark ? '#1F2937' : '#EAECF0',
+                  backgroundColor: isSelected ? (isDark ? '#1A162D' : plan.bgSoft) : isDark ? '#131926' : '#FFFFFF',
                 },
               ]}
             >
               <View style={styles.planTopRow}>
                 <View style={styles.planTitleRow}>
-                  <MembershipBadge tier={plan.tier} size={fx(22)} />
+                  <View style={[styles.badgeIconWrap, { backgroundColor: isDark ? '#1F2937' : plan.bgSoft }]}>
+                    <MembershipBadge tier={plan.tier} size={fx(22)} />
+                  </View>
                   <View style={{ flex: 1 }}>
                     <View style={styles.planNameLine}>
-                      <Text style={[styles.planName, { color: C.primary }]}>{plan.name}</Text>
+                      <Text style={[styles.planName, { color: isDark ? '#F9FAFB' : '#101828' }]}>{plan.name}</Text>
                       {isActive ? (
                         <View style={[styles.activePill, { backgroundColor: plan.color }]}>
-                          <Text style={styles.activePillText}>Active</Text>
+                          <Text style={styles.activePillText}>ACTIVE</Text>
+                        </View>
+                      ) : isPopular ? (
+                        <View style={[styles.activePill, { backgroundColor: '#5F03FF' }]}>
+                          <Text style={styles.activePillText}>POPULAR</Text>
                         </View>
                       ) : null}
                     </View>
-                    <Text style={styles.planSubtitle}>{plan.subtitle}</Text>
+                    <Text style={[styles.planSubtitle, { color: isDark ? '#98A2B3' : '#667085' }]}>{plan.subtitle}</Text>
                   </View>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <Text style={[styles.planPrice, { color: plan.color }]}>{plan.priceDisplay}</Text>
-                  <Text style={styles.planPeriod}>{plan.billingPeriod}</Text>
+                  <Text style={[styles.planPeriod, { color: isDark ? '#98A2B3' : '#667085' }]}>{plan.billingPeriod}</Text>
                 </View>
               </View>
 
-              <View style={styles.benefitsList}>
+              <View style={[styles.benefitsList, { borderTopColor: isDark ? '#1F2937' : '#F2F4F7' }]}>
                 {plan.benefits.map((b) => (
                   <View key={b} style={styles.benefitRow}>
-                    <Ionicons name="checkmark" size={fx(14)} color={plan.color} />
-                    <Text style={styles.benefitText}>{b}</Text>
+                    <Ionicons name="checkmark-circle" size={fx(15)} color={plan.color} />
+                    <Text style={[styles.benefitText, { color: isDark ? '#D0D5DD' : '#344054' }]}>{b}</Text>
                   </View>
                 ))}
               </View>
@@ -333,12 +360,34 @@ export default function Verified() {
 }
 
 const styles = StyleSheet.create({
+  heroCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(12),
+    paddingVertical: fx(14),
+    paddingHorizontal: fx(14),
+    borderRadius: fx(18),
+    borderWidth: 1,
+  },
+  avatarRing: {
+    padding: fx(3),
+    borderRadius: fx(40),
+    borderWidth: 2,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(6),
+    paddingHorizontal: fx(12),
+    paddingVertical: fx(5),
+    borderRadius: fx(999),
+    borderWidth: 1,
+  },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: fx(8),
-    marginBottom: fx(10),
+    marginTop: fx(4),
   },
   sectionTitle: {
     fontFamily: infliqFonts.bold,
@@ -347,13 +396,19 @@ const styles = StyleSheet.create({
   },
   plansList: {
     gap: fx(12),
-    marginBottom: fx(14),
   },
   planCard: {
     borderWidth: 1.5,
-    borderRadius: fx(16),
-    padding: fx(14),
-    gap: fx(10),
+    borderRadius: fx(18),
+    padding: fx(16),
+    gap: fx(12),
+  },
+  badgeIconWrap: {
+    width: fx(40),
+    height: fx(40),
+    borderRadius: fx(12),
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   planTopRow: {
     flexDirection: 'row',
@@ -374,7 +429,7 @@ const styles = StyleSheet.create({
   },
   planName: {
     fontFamily: infliqFonts.bold,
-    fontSize: fx(15),
+    fontSize: fx(15.5),
   },
   planSubtitle: {
     fontFamily: infliqFonts.regular,
@@ -384,7 +439,7 @@ const styles = StyleSheet.create({
   },
   planPrice: {
     fontFamily: infliqFonts.bold,
-    fontSize: fx(15),
+    fontSize: fx(15.5),
   },
   planPeriod: {
     fontFamily: infliqFonts.regular,
@@ -397,13 +452,15 @@ const styles = StyleSheet.create({
     borderRadius: fx(999),
   },
   activePillText: {
-    fontFamily: infliqFonts.semiBold,
+    fontFamily: infliqFonts.bold,
     fontSize: fx(10),
     color: '#FFFFFF',
+    letterSpacing: 0.4,
   },
   benefitsList: {
-    gap: fx(6),
-    paddingLeft: fx(4),
+    gap: fx(8),
+    paddingTop: fx(10),
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   benefitRow: {
     flexDirection: 'row',
@@ -412,7 +469,7 @@ const styles = StyleSheet.create({
   },
   benefitText: {
     fontFamily: infliqFonts.regular,
-    fontSize: fx(12),
+    fontSize: fx(12.5),
     color: '#334155',
     flex: 1,
   },

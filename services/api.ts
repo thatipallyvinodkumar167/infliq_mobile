@@ -119,16 +119,45 @@ class APIClient {
           throw new Error('HTTP 401: Session expired. Please log in again.');
         }
 
-        const errorData = await response.json().catch(() => ({}));
+        // Handle 503 SERVICE_UNAVAILABLE with Retry-After on idempotent GET requests
+        let activeResponse = response;
+        if (activeResponse.status === 503 && (!options.method || options.method === 'GET')) {
+          const rawRetry = Number(activeResponse.headers.get('Retry-After') || '2');
+          const waitMs = Math.min(15_000, Math.max(1_000, Number.isFinite(rawRetry) ? rawRetry * 1000 : 2_000));
+          await new Promise<void>((r) => setTimeout(r, waitMs));
+          const retryGetHeaders = await this.getAuthHeaders();
+          const retryGet = await fetch(url, { ...options, headers: { ...retryGetHeaders, ...options.headers } });
+          if (retryGet.ok) {
+            return retryGet.json();
+          }
+          activeResponse = retryGet;
+        }
+
+        const errorData = await activeResponse.json().catch(() => ({}));
+        if (activeResponse.status === 504) {
+          throw new Error(errorData.message || errorData.error || 'HTTP 504: Request timed out. Please check before retrying.');
+        }
+        if (activeResponse.status === 503) {
+          const retryAfter = activeResponse.headers.get('Retry-After');
+          throw new Error(
+            errorData.message ||
+              errorData.error ||
+              `HTTP 503: Service temporarily unavailable${retryAfter ? ` (retry after ${retryAfter}s)` : ''}.`,
+          );
+        }
         const detail = Array.isArray(errorData.details)
           ? errorData.details.map((d: any) => d?.message || JSON.stringify(d)).join(', ')
           : errorData.details && typeof errorData.details === 'object'
             ? JSON.stringify(errorData.details)
             : '';
-        throw new Error(
-          (errorData.message || errorData.error || `HTTP ${response.status}: ${response.statusText}`) +
+        const err = new Error(
+          (errorData.message || errorData.error || `HTTP ${activeResponse.status}: ${activeResponse.statusText}`) +
             (detail ? ` (${detail})` : ''),
-        );
+        ) as Error & { status?: number; code?: string; author?: unknown };
+        err.status = activeResponse.status;
+        if (errorData?.code) err.code = String(errorData.code);
+        if (errorData?.author !== undefined) err.author = errorData.author;
+        throw err;
       }
 
       return response.json();

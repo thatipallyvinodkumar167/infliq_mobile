@@ -1,38 +1,107 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, LayoutAnimation, Pressable, Text, View } from 'react-native';
-import { Image } from 'expo-image';
-import { fx, infliqFonts } from '../../theme';
-import { C, Group, Intro, SearchBox, SectionDivider, SettingsPage } from '../../components/ui/SettingsKit';
+import { ActivityIndicator, LayoutAnimation, Pressable, ScrollView, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { ChevronDown, ChevronUp, HelpCircle, LifeBuoy } from 'lucide-react-native';
+import { fx, infliqFonts, useTheme } from '../../theme';
+import { Group, Intro, PrimaryButton, SearchBox, SettingsPage } from '../../components/ui/SettingsKit';
 import { contentV2Api } from '../../services/infliqApi';
 import { getCachedSettingsBundle, loadSettingsBundle } from '../../services/content/settingsContentCache';
 
-// Figma: FAQ 4:24717
-const chevronRight = require('../../assets/figma/settings/chevron.svg');
-const chevronUp = require('../../assets/figma/settings/chevron-up.svg');
-
 type QA = { id: string; q: string; a: string; category: string };
 
-function FaqItem({ item, open, onToggle }: { item: QA; open: boolean; onToggle: () => void }) {
-  if (open) {
-    return (
-      <Pressable onPress={onToggle} style={{ paddingVertical: fx(14), gap: fx(10) }}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: fx(12) }}>
-          <Text style={{ flex: 1, fontFamily: infliqFonts.bold, fontSize: fx(14), lineHeight: fx(24), color: C.primary }}>{item.q}</Text>
-          <Image source={chevronUp} style={{ width: fx(18), height: fx(18) }} />
-        </View>
-        <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), lineHeight: fx(24), color: C.secondary }}>{item.a}</Text>
-      </Pressable>
-    );
-  }
+function FaqItem({
+  item,
+  open,
+  onToggle,
+}: {
+  item: QA;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { theme } = useTheme();
+  const isDark = theme.isDark;
+  const textColor = isDark ? '#F9FAFB' : '#101828';
+  const mutedColor = isDark ? '#98A2B3' : '#667085';
+  const answerBg = isDark ? '#1A2232' : '#F9F5FF';
+  const iconBg = open ? '#5F03FF' : isDark ? '#251D3D' : '#F4EBFF';
+  const iconColor = open ? '#FFFFFF' : '#5F03FF';
+
   return (
-    <Pressable onPress={onToggle} style={{ minHeight: fx(64), paddingVertical: fx(10), flexDirection: 'row', alignItems: 'center', gap: fx(12) }}>
-      <Text style={{ flex: 1, fontFamily: infliqFonts.regular, fontSize: fx(14), lineHeight: fx(24), color: C.primary }}>{item.q}</Text>
-      <Image source={chevronRight} style={{ width: fx(18), height: fx(18) }} />
+    <Pressable
+      onPress={onToggle}
+      style={({ pressed }) => ({
+        paddingHorizontal: fx(16),
+        paddingVertical: fx(14),
+        backgroundColor: pressed ? (isDark ? '#1E2634' : '#F9FAFB') : 'transparent',
+        gap: fx(10),
+      })}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(12) }}>
+        <View
+          style={{
+            width: fx(32),
+            height: fx(32),
+            borderRadius: fx(10),
+            backgroundColor: iconBg,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <HelpCircle size={fx(17)} color={iconColor} />
+        </View>
+        <View style={{ flex: 1, gap: fx(2) }}>
+          <Text
+            style={{
+              fontFamily: open ? infliqFonts.bold : infliqFonts.semiBold,
+              fontSize: fx(14.5),
+              lineHeight: fx(20),
+              color: textColor,
+            }}
+          >
+            {item.q}
+          </Text>
+          <Text
+            style={{
+              fontFamily: infliqFonts.medium,
+              fontSize: fx(11),
+              color: '#5F03FF',
+            }}
+          >
+            {item.category}
+          </Text>
+        </View>
+        {open ? <ChevronUp size={fx(18)} color="#5F03FF" /> : <ChevronDown size={fx(18)} color={mutedColor} />}
+      </View>
+
+      {open ? (
+        <View
+          style={{
+            marginLeft: fx(44),
+            padding: fx(12),
+            borderRadius: fx(12),
+            backgroundColor: answerBg,
+          }}
+        >
+          <Text
+            style={{
+              fontFamily: infliqFonts.regular,
+              fontSize: fx(13.5),
+              lineHeight: fx(20),
+              color: isDark ? '#D0D5DD' : '#344054',
+            }}
+          >
+            {item.a}
+          </Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
 export default function Faq() {
+  const router = useRouter();
+  const { theme } = useTheme();
+  const isDark = theme.isDark;
   const cached = getCachedSettingsBundle();
   const initialFaqs: QA[] = (cached?.faqs ?? []).map((r: any) => ({
     id: String(r.id || r.question),
@@ -43,6 +112,7 @@ export default function Faq() {
   const [faqs, setFaqs] = useState<QA[]>(initialFaqs);
   const [loading, setLoading] = useState(initialFaqs.length === 0);
   const [openQ, setOpenQ] = useState<string | null>(initialFaqs[0]?.q ?? null);
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -78,15 +148,15 @@ export default function Faq() {
     };
   }, [query]);
 
-  const sections = useMemo(() => {
-    const map = new Map<string, QA[]>();
-    faqs.forEach((f) => {
-      const list = map.get(f.category) || [];
-      list.push(f);
-      map.set(f.category, list);
-    });
-    return Array.from(map.entries()).map(([heading, items]) => ({ heading, items }));
+  const categories = useMemo(() => {
+    const uniq = Array.from(new Set(faqs.map((f) => f.category).filter(Boolean)));
+    return ['All', ...uniq];
   }, [faqs]);
+
+  const visibleFaqs = useMemo(() => {
+    if (selectedCategory === 'All') return faqs;
+    return faqs.filter((f) => f.category === selectedCategory);
+  }, [faqs, selectedCategory]);
 
   const toggle = (q: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -94,24 +164,99 @@ export default function Faq() {
   };
 
   return (
-    <SettingsPage title="FAQ" section="Other" note="Can't find an answer? Visit Help for personal support.">
-      <Intro heading="A little clarity" text="Quick answers to the questions we hear most." />
-      <SearchBox placeholder="Search frequently asked questions" value={query} onChangeText={setQuery} />
-      {loading && faqs.length === 0 ? (
-        <View style={{ paddingVertical: fx(24), alignItems: 'center' }}>
-          <ActivityIndicator size="small" color="#7D3CF8" />
-        </View>
+    <SettingsPage
+      title="FAQ"
+      section="Support & Help"
+      note="Can't find what you need? Reach out via Help Center anytime."
+    >
+      <Intro
+        heading="Frequently asked questions"
+        text="Tap any question to view the full answer or filter by topic."
+      />
+
+      <SearchBox
+        placeholder="Search frequently asked questions..."
+        value={query}
+        onChangeText={setQuery}
+      />
+
+      {categories.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: fx(8), paddingVertical: fx(2) }}
+        >
+          {categories.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <Pressable
+                key={cat}
+                onPress={() => setSelectedCategory(cat)}
+                style={{
+                  paddingHorizontal: fx(14),
+                  paddingVertical: fx(8),
+                  borderRadius: fx(999),
+                  backgroundColor: active ? '#5F03FF' : isDark ? '#131926' : '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: active ? '#5F03FF' : isDark ? '#1F2937' : '#EAECF0',
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: infliqFonts.semiBold,
+                    fontSize: fx(12.5),
+                    color: active ? '#FFFFFF' : isDark ? '#D0D5DD' : '#344054',
+                  }}
+                >
+                  {cat}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       ) : null}
-      {sections.map((s, i) => (
-        <React.Fragment key={s.heading}>
-          {i > 0 ? <SectionDivider /> : null}
-          <Group heading={s.heading}>
-            {s.items.map((it) => (
-              <FaqItem key={it.id} item={it} open={openQ === it.q} onToggle={() => toggle(it.q)} />
-            ))}
-          </Group>
-        </React.Fragment>
-      ))}
+
+      {loading && faqs.length === 0 ? (
+        <View style={{ paddingVertical: fx(28), alignItems: 'center' }}>
+          <ActivityIndicator size="small" color="#5F03FF" />
+        </View>
+      ) : visibleFaqs.length === 0 ? (
+        <View
+          style={{
+            padding: fx(24),
+            borderRadius: fx(18),
+            backgroundColor: isDark ? '#131926' : '#FFFFFF',
+            borderWidth: 1,
+            borderColor: isDark ? '#1F2937' : '#EAECF0',
+            alignItems: 'center',
+            gap: fx(6),
+          }}
+        >
+          <LifeBuoy size={fx(24)} color="#5F03FF" />
+          <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14), color: isDark ? '#F9FAFB' : '#101828' }}>
+            No matching questions found
+          </Text>
+          <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12.5), color: '#667085', textAlign: 'center' }}>
+            Try another keyword or open Help Center to message our support team.
+          </Text>
+        </View>
+      ) : (
+        <Group heading={`Questions (${visibleFaqs.length})`}>
+          {visibleFaqs.map((it) => (
+            <FaqItem
+              key={it.id}
+              item={it}
+              open={openQ === it.q}
+              onToggle={() => toggle(it.q)}
+            />
+          ))}
+        </Group>
+      )}
+
+      <PrimaryButton
+        label="Open Help Center"
+        onPress={() => router.push('/settings/help' as never)}
+      />
     </SettingsPage>
   );
 }

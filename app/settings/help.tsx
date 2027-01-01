@@ -130,6 +130,13 @@ export default function Help() {
         onSubmitEditing={() => router.push('/settings/faq' as never)}
       />
       <Group heading="How can we help?">
+        <Row
+          icon={I.shield}
+          label="Child safety & CSAE reporting"
+          detail="Report child safety concerns or view standards"
+          chevron
+          onPress={() => router.push('/settings/child-safety' as never)}
+        />
         {loading && topics.length === 0 ? (
           <View style={{ paddingVertical: fx(16), alignItems: 'center' }}>
             <ActivityIndicator size="small" color="#7D3CF8" />

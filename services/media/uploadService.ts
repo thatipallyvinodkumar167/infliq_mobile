@@ -241,7 +241,10 @@ async function resolveUploadFileUri(
   tempFiles: string[],
 ): Promise<{ uploadUri: string; sizeBytes: number }> {
   let uploadUri = sourceUri;
-  if (uploadUri.startsWith('content://') && FileSystem.cacheDirectory) {
+  if (
+    (uploadUri.startsWith('content://') || uploadUri.startsWith('ph://') || uploadUri.startsWith('assets-library://')) &&
+    FileSystem.cacheDirectory
+  ) {
     const extMatch = uploadUri.match(/\.([a-z0-9]+)(?:\?|$)/i);
     const ext = extMatch ? extMatch[1].toLowerCase() : kind === 'video' ? 'mp4' : 'jpg';
     const tmpPath = `${FileSystem.cacheDirectory}infliq_up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
@@ -295,19 +298,25 @@ async function uploadSingleFileStreaming(
     },
   );
 
+  const timedCtrl = new AbortController();
+  const timeoutTimer = setTimeout(() => timedCtrl.abort(), 180_000);
   const onAbort = () => {
+    timedCtrl.abort();
     task.cancelAsync().catch(() => {});
   };
   signal?.addEventListener('abort', onAbort, { once: true });
+  timedCtrl.signal.addEventListener('abort', () => task.cancelAsync().catch(() => {}), { once: true });
 
   try {
     const res = await task.uploadAsync();
     if (signal?.aborted) throw new Error('Upload cancelled');
+    if (timedCtrl.signal.aborted) throw new HttpStatusError(408, 'Upload timed out. Check your connection and try again.');
     if (!res || res.status < 200 || res.status >= 300) {
       throw new HttpStatusError(res?.status ?? 0, `Media upload failed (HTTP ${res?.status ?? 'network'})`);
     }
     onProgress?.({ progress: 1, loadedBytes: totalBytes, totalBytes });
   } finally {
+    clearTimeout(timeoutTimer);
     signal?.removeEventListener('abort', onAbort);
   }
 }
@@ -320,16 +329,29 @@ async function uploadPartWithFileSlice(
   signal?: AbortSignal,
 ): Promise<string> {
   if (signal?.aborted) throw new Error('Upload cancelled');
-  const slice = file.slice(start, end);
-  const res = await fetch(partUrl, {
-    method: 'PUT',
-    body: slice as any,
-    signal,
-  });
-  if (!res.ok) {
-    throw new HttpStatusError(res.status, `Part upload failed (HTTP ${res.status})`);
+  const partCtrl = new AbortController();
+  const timer = setTimeout(() => partCtrl.abort(), 90_000);
+  const onAbort = () => partCtrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const slice = file.slice(start, end);
+    const res = await fetch(partUrl, {
+      method: 'PUT',
+      body: slice as any,
+      signal: partCtrl.signal,
+    });
+    if (!res.ok) {
+      throw new HttpStatusError(res.status, `Part upload failed (HTTP ${res.status})`);
+    }
+    return res.headers.get('etag') || res.headers.get('ETag') || `"part-${start}"`;
+  } catch (err) {
+    if (signal?.aborted) throw new Error('Upload cancelled');
+    if (partCtrl.signal.aborted) throw new HttpStatusError(408, 'Video part upload timed out.');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
-  return res.headers.get('etag') || res.headers.get('ETag') || `"part-${start}"`;
 }
 
 /**
@@ -358,11 +380,11 @@ export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<Upload
       throw new Error('Selected video file is empty or could not be read from device storage.');
     }
 
-    if (kind === 'video' && opts.isVision && sizeBytes > MULTIPART_THRESHOLD_BYTES) {
+    if (kind === 'video' && sizeBytes > MULTIPART_THRESHOLD_BYTES) {
       const partSize = MULTIPART_PART_SIZE_BYTES;
-      const initRes: any = await mediaV2Api.initMultipart({ mimeType, sizeBytes, partSizeBytes: partSize });
+      const initRes: any = await mediaV2Api.initMultipart({ mimeType, sizeBytes, partSizeBytes: partSize }).catch(() => null);
       const mpMediaId = initRes?.mediaId;
-      if (!mpMediaId) throw new Error('Multipart upload initialization failed');
+      if (mpMediaId) {
 
       try {
         const file = new File(resolved.uploadUri);
@@ -399,6 +421,7 @@ export async function uploadMediaAsset(opts: UploadMediaOptions): Promise<Upload
       } catch (mpErr) {
         await mediaV2Api.abortMultipart(mpMediaId).catch(() => {});
         throw mpErr;
+      }
       }
     }
 

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react-native';
 import { engagementApi } from '../../services/api';
 import { useTheme } from '../../theme';
+import { ShareToFriendsModal } from './ShareToFriendsModal';
 
 export interface FeedPostItem {
   id: string;
@@ -68,6 +69,7 @@ export function FigmaPostCard({ post, metrics }: FigmaPostCardProps) {
   const [liked, setLiked] = useState(Boolean(metrics?.isLiked));
   const [likesCount, setLikesCount] = useState(metrics?.likesCount ?? 0);
   const [saved, setSaved] = useState(Boolean(metrics?.isSaved));
+  const [shareOpen, setShareOpen] = useState(false);
   const [commentsCount, setCommentsCount] = useState(metrics?.commentsCount ?? 0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<Array<Record<string, unknown>>>([]);
@@ -102,13 +104,8 @@ export function FigmaPostCard({ post, metrics }: FigmaPostCardProps) {
     }
   };
 
-  const handleShare = async () => {
-    try {
-      await engagementApi.sharePost(post.id, 'external').catch(() => {});
-      await Share.share({ message: post.caption || post.title || 'Check out this post on INFLIQ!' });
-    } catch {
-      // Cancelled
-    }
+  const handleShare = () => {
+    setShareOpen(true);
   };
 
   const handleReport = () => {
@@ -256,6 +253,17 @@ export function FigmaPostCard({ post, metrics }: FigmaPostCardProps) {
       </View>
 
       {/* Comments Modal */}
+      <ShareToFriendsModal
+        visible={shareOpen}
+        item={{
+          id: post.id,
+          title: post.caption || post.title || '',
+          author: authorName,
+          thumbnail: mediaUrl ? { uri: mediaUrl } : undefined,
+          contentType: post.type === 'reel' ? 'reel' : 'post',
+        }}
+        onClose={() => setShareOpen(false)}
+      />
       <Modal visible={commentsOpen} animationType="slide" transparent onRequestClose={() => setCommentsOpen(false)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { backgroundColor: theme.colors.surfaceCard }]}>

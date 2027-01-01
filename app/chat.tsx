@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommunitiesView } from '../components/chat/CommunitiesView';
+import { ReportModal } from '../components/safety/ReportModal';
+import { showInfliqToast } from '../components/ui/InfliqToast';
+import { socialV2Api } from '../services/infliqApi';
 import SocketService, { ConnectionState, SocketEvent } from '../services/socketService';
 import { authFonts, fx, infliqFonts } from '../theme';
 
@@ -61,6 +64,25 @@ export default function ChatInboxScreen() {
   const [activeTab, setActiveTab] = useState<'messages' | 'communities'>('messages');
   const [query, setQuery] = useState('');
   const [latestByChat, setLatestByChat] = useState<Record<string, string>>({});
+  const [blockedIds, setBlockedIds] = useState<Record<string, boolean>>({});
+  const [reportChat, setReportChat] = useState<{ id: string; name: string } | null>(null);
+
+  useEffect(() => {
+    socialV2Api
+      .getBlocked()
+      .then((res: any) => {
+        const arr = res?.users || res?.blocked || (Array.isArray(res) ? res : []);
+        if (Array.isArray(arr)) {
+          const map: Record<string, boolean> = {};
+          for (const u of arr) {
+            const uid = String(u?.id || u?.userId || u?.blockedUserId || '');
+            if (uid) map[uid] = true;
+          }
+          setBlockedIds(map);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const socket = SocketService.getInstance();
@@ -78,9 +100,26 @@ export default function ChatInboxScreen() {
   const y = (fy: number) => shift + fx(fy);
 
   const filtered = useMemo(() => {
+    const visible = CHATS.filter((c) => !blockedIds[c.id]);
     const q = query.trim().toLowerCase();
-    return q ? CHATS.filter((c) => c.name.toLowerCase().includes(q) || PREVIEW.toLowerCase().includes(q)) : CHATS;
-  }, [query]);
+    return q ? visible.filter((c) => c.name.toLowerCase().includes(q) || PREVIEW.toLowerCase().includes(q)) : visible;
+  }, [query, blockedIds]);
+
+  const handleChatOptions = (c: { id: string; name: string }) => {
+    Alert.alert(c.name, 'Safety options for this conversation', [
+      { text: 'Report Chat', onPress: () => setReportChat(c) },
+      {
+        text: 'Block User',
+        style: 'destructive',
+        onPress: () => {
+          setBlockedIds((prev) => ({ ...prev, [c.id]: true }));
+          socialV2Api.blockUser(c.id).catch(() => {});
+          showInfliqToast({ title: 'User Blocked', message: `${c.name} has been blocked from messaging and calling you.`, kind: 'info' });
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
 
   const openRoom = (id: string, name: string) =>
     router.push(`/chat/${id}?name=${encodeURIComponent(name)}&username=${name.toLowerCase()}&online=1` as never);
@@ -177,7 +216,12 @@ export default function ChatInboxScreen() {
             showsVerticalScrollIndicator={false}
           >
             {filtered.map((c, i) => (
-              <Pressable key={c.id} onPress={() => openRoom(c.id, c.name)} style={{ position: 'absolute', left: 0, right: 0, top: fx(75 * i), height: fx(55) }}>
+              <Pressable
+                key={c.id}
+                onPress={() => openRoom(c.id, c.name)}
+                onLongPress={() => handleChatOptions(c)}
+                style={{ position: 'absolute', left: 0, right: 0, top: fx(75 * i), height: fx(55) }}
+              >
                 <Image source={c.avatar} style={styles.rowAvatar} contentFit="cover" />
                 <Image source={A.dotRow} style={{ position: 'absolute', left: fx(40.81), top: fx(39.03), width: fx(14.19), height: fx(14.19) }} />
                 <Text style={styles.rowName}>{c.name}</Text>
@@ -191,6 +235,13 @@ export default function ChatInboxScreen() {
           <CommunitiesView />
         </View>
       )}
+      <ReportModal
+        visible={!!reportChat}
+        targetType="chat"
+        targetId={reportChat?.id || ''}
+        targetLabel={reportChat ? `chat with ${reportChat.name}` : 'chat'}
+        onClose={() => setReportChat(null)}
+      />
     </View>
   );
 }

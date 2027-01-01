@@ -433,6 +433,7 @@ export default function ProfileScreen() {
             const d = st?.stats ?? st;
             const rawPosts: any[] = Array.isArray(pr?.posts) ? pr.posts : Array.isArray(pr?.data) ? pr.data : Array.isArray(pr) ? pr : [];
             const rawVision: any[] = Array.isArray(vr?.posts) ? vr.posts : Array.isArray(vr?.data) ? vr.data : Array.isArray(vr) ? vr : [];
+            const visionIdSet = new Set(rawVision.map((p) => String(p?.id || '')).filter(Boolean));
             const postMap = new Map<string, any>();
             const seenMedia = new Set<string>();
             for (const p of [...rawPosts, ...rawVision]) {
@@ -442,9 +443,12 @@ export default function ProfileScreen() {
               if (p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100)) continue;
               const mKey = String(p?.playback?.mediaId || med?.id || med?.cdn_url || '');
               if (mKey && seenMedia.has(mKey)) continue;
+              const tagged = visionIdSet.has(String(p.id)) ? { ...p, isVision: true, type: p.type || 'vision' } : p;
               if (!postMap.has(String(p.id))) {
-                postMap.set(String(p.id), p);
+                postMap.set(String(p.id), tagged);
                 if (mKey) seenMedia.add(mKey);
+              } else if (visionIdSet.has(String(p.id))) {
+                postMap.set(String(p.id), { ...postMap.get(String(p.id)), isVision: true });
               }
             }
             const postsOnly: any[] = Array.from(postMap.values());
@@ -1008,8 +1012,11 @@ export default function ProfileScreen() {
                       item?.thumbnailUrl ||
                       item?.imageUrl ||
                       null;
-                    const isShort = activeTab === 'shorts' || item?.type === 'short';
-                    const isVision = item?.type === 'vision';
+                    const isShort = activeTab === 'shorts' || String(item?.type || '').toLowerCase() === 'short';
+                    const isVision =
+                      activeTab === 'vision' ||
+                      Boolean(item?.isVision) ||
+                      String(item?.type || item?.postType || '').toLowerCase() === 'vision';
                     const isVideoTile =
                       isShort ||
                       isVision ||
@@ -1030,17 +1037,27 @@ export default function ProfileScreen() {
                           if (isShort) {
                             const sid = item?.id ? String(item.id) : '';
                             if (activeTab === 'saved' || activeTab === 'reposts') {
-                              router.push((sid ? `/(tabs)/shorts?shortId=${encodeURIComponent(sid)}` : '/(tabs)/shorts') as never);
+                              router.push({
+                                pathname: '/(tabs)/shorts',
+                                params: { tab: 'shorts', ...(sid ? { shortId: sid } : {}), returnTo: 'profile' },
+                              } as never);
                             } else {
                               const uid = user?.id ? String(user.id) : '';
-                              router.push(
-                                (uid
-                                  ? `/(tabs)/shorts?authorId=${encodeURIComponent(uid)}&shortId=${encodeURIComponent(sid)}`
-                                  : '/(tabs)/shorts') as never,
-                              );
+                              router.push({
+                                pathname: '/(tabs)/shorts',
+                                params: {
+                                  tab: 'shorts',
+                                  ...(uid ? { authorId: uid } : {}),
+                                  ...(sid ? { shortId: sid } : {}),
+                                  returnTo: 'profile',
+                                },
+                              } as never);
                             }
-                          } else if (isVision && item?.id) {
-                            router.push(`/vision/${encodeURIComponent(String(item.id))}` as never);
+                          } else if ((isVision || isVideoTile) && item?.id) {
+                            router.push({
+                              pathname: '/(tabs)/shorts',
+                              params: { tab: 'vision', visionId: String(item.id), returnTo: 'profile' },
+                            } as never);
                           } else {
                             setPostsFeedIndex(idx);
                           }
@@ -1819,7 +1836,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: infliqFonts.medium,
     fontSize: fx(11.5),
-    textAlign: 'center',
   },
   highlightModalTitle: {
     fontFamily: infliqFonts.bold,

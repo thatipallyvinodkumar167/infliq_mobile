@@ -145,6 +145,12 @@ function FeedPost({
 }) {
   const { width: screenWidth } = useWindowDimensions();
   const { theme, toggleTheme } = useTheme();
+  const { user: currentUser } = useAuth();
+  const { isFollowing, toggleFollow } = useFollowing();
+  const authorIdVal = String((post as any).userId || (post as any).authorId || '');
+  const authorKey = String(authorIdVal || post.username || '');
+  const isOwnPost = Boolean(currentUser?.id && authorIdVal && String(currentUser.id) === authorIdVal);
+  const following = Boolean(authorKey && isFollowing(authorKey));
   const liked = useAppStore((s) => !!s.likedPostIds[post.id]);
   const sharedLikeCount = useAppStore((s) => s.postLikeCounts[post.id]);
   const reposted = useAppStore((s) => !!s.repostedPostIds[post.id]);
@@ -256,7 +262,7 @@ function FeedPost({
             <UserAvatar uri={null} size={fx(34)} />
           )}
           <Text style={[styles.cardAuthorName, { color: textPrimary }]}>{post.username}</Text>
-          {post.verified !== false ? (
+          {post.verified ? (
             <View style={styles.cardVerifiedWrap}>
               <Image source={F.verified} style={StyleSheet.absoluteFill} />
               <Image source={F.verifiedCheck} style={styles.cardVerifiedCheck} />
@@ -264,19 +270,39 @@ function FeedPost({
           ) : null}
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.cardMoreBtn, { backgroundColor: circleBg }]}
-          onPress={onMore}
-        >
-          <Image
-            source={F.dots}
-            style={[
-              { width: fx(16), height: fx(16), transform: [{ rotate: '90deg' }] },
-              theme.isDark && { tintColor: '#FFFFFF' },
-            ]}
-            contentFit="contain"
-          />
-        </TouchableOpacity>
+        {!isOwnPost && authorKey && !following ? (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() =>
+              toggleFollow({
+                id: authorKey,
+                name: post.username,
+                handle: post.username,
+                about: 'Creator',
+                avatar:
+                  typeof post.avatar === 'object' && post.avatar && 'uri' in post.avatar
+                    ? String(post.avatar.uri || '')
+                    : null,
+              })
+            }
+            style={{
+              backgroundColor: '#5F03FF',
+              paddingHorizontal: fx(14),
+              paddingVertical: fx(7),
+              borderRadius: fx(18),
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: infliqFonts.semiBold,
+                fontSize: fx(12.5),
+                color: '#FFFFFF',
+              }}
+            >
+              + Follow
+            </Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {/* Rounded Media Carousel */}
@@ -321,7 +347,7 @@ function FeedPost({
           <Image
             source={F.like}
             tintColor={liked ? '#FF3B5C' : theme.isDark ? '#FFFFFF' : '#101828'}
-            style={[{ width: fx(21), height: fx(21) }, liked && { tintColor: '#FF3B5C' }]}
+            style={[{ width: fx(23), height: fx(23) }, liked && { tintColor: '#FF3B5C' }]}
             contentFit="contain"
           />
           <Text style={[styles.cardActionCount, { color: liked ? '#FF3B5C' : textPrimary }]}>
@@ -341,7 +367,7 @@ function FeedPost({
           }}
           style={styles.cardActionBtn}
         >
-          <Image source={F.comment} style={[{ width: fx(20), height: fx(20) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
+          <Image source={F.comment} style={[{ width: fx(22), height: fx(22) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
           <Text style={[styles.cardActionCount, { color: textPrimary }]}>{commentsOff ? 'Off' : post.commentsCount}</Text>
         </TouchableOpacity>
 
@@ -352,7 +378,7 @@ function FeedPost({
             source={F.repost}
             tintColor={reposted ? '#5F03FF' : theme.isDark ? '#FFFFFF' : '#101828'}
             style={[
-              { width: fx(21), height: fx(21) },
+              { width: fx(23), height: fx(23) },
               { tintColor: reposted ? '#5F03FF' : theme.isDark ? '#FFFFFF' : '#101828' },
             ]}
             contentFit="contain"
@@ -363,8 +389,24 @@ function FeedPost({
         <View style={[styles.cardActionDiv, { backgroundColor: borderCol }]} />
 
         <TouchableOpacity onPress={onShare} style={styles.cardActionBtn}>
-          <Image source={F.share} style={[{ width: fx(21), height: fx(21) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
+          <Image source={F.share} style={[{ width: fx(23), height: fx(23) }, theme.isDark && { tintColor: '#FFFFFF' }]} contentFit="contain" />
           <Text style={[styles.cardActionCount, { color: textPrimary }]}>{hideShares ? '' : post.sharesCount}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={onMore}
+          hitSlop={10}
+          accessibilityLabel="More options"
+          style={{ width: fx(32), height: fx(32), alignItems: 'center', justifyContent: 'center', marginLeft: 'auto' }}
+        >
+          <Image
+            source={F.dots}
+            style={[
+              { width: fx(16), height: fx(16), transform: [{ rotate: '90deg' }] },
+              theme.isDark && { tintColor: '#FFFFFF' },
+            ]}
+            contentFit="contain"
+          />
         </TouchableOpacity>
       </View>
 
@@ -687,9 +729,12 @@ export default function FeedScreen() {
             userId: String(p.author?.id || p.author_id || ''),
             username: String(p.author?.name || p.author?.username || 'INFLIQ User'),
             avatar: p.author?.avatar ? { uri: String(p.author.avatar) } : (null as any),
-            verified: Boolean(p.author?.isVerified),
+            verified: Boolean(
+              p.author?.isVerified ?? p.author?.is_verified ?? p.author?.verified ?? p.author?.membershipTier,
+            ),
             images,
             ...(videoUrl ? { videoUrl } : {}),
+            postType: String(p.type || p.postType || (isVideoPost ? 'vision' : 'post')).toLowerCase(),
             music: null,
             caption: cleanCaption,
             hashtags:
@@ -729,6 +774,8 @@ export default function FeedScreen() {
   useFocusEffect(
     useCallback(() => {
       setIsFocused(true);
+      pausedByNavRef.current = false;
+      lastPausedPostIdRef.current = null;
       refreshStories().catch(() => {});
       loadLiveFeed();
       const offLike = realtime.on('post:like', (data: any) => {
@@ -774,6 +821,21 @@ export default function FeedScreen() {
   const activePostIdRef = useRef<string | null>(activePostId);
   const lastPausedPostIdRef = useRef<string | null>(null);
   activePostIdRef.current = activePostId;
+
+  useEffect(() => {
+    if (!activePostId || feedPosts.length === 0) return;
+    const idx = feedPosts.findIndex((p) => p.id === activePostId);
+    if (idx < 0) return;
+    const nextPosters: string[] = [];
+    for (const candidate of [feedPosts[idx + 1], feedPosts[idx + 2]]) {
+      const firstImg = candidate?.images?.[0];
+      const uri = typeof firstImg === 'object' && firstImg && 'uri' in firstImg ? String((firstImg as any).uri || '') : '';
+      if (uri) nextPosters.push(uri);
+    }
+    if (nextPosters.length > 0) {
+      Image.prefetch(nextPosters).catch(() => {});
+    }
+  }, [activePostId, feedPosts]);
 
   useEffect(() => {
     if (feedPosts.length > 0 && !activePostId && !pausedByNavRef.current) {
@@ -954,7 +1016,12 @@ export default function FeedScreen() {
                       <TouchableOpacity
                         key={v.id}
                         activeOpacity={0.9}
-                        onPress={() => router.push(`/(tabs)/shorts?shortId=${encodeURIComponent(v.id)}` as never)}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/(tabs)/shorts',
+                            params: { tab: 'shorts', shortId: v.id, returnTo: 'home' },
+                          } as never)
+                        }
                       >
                         <View style={[styles.videoTile, { width: fx(184) }]}>
                           <Image source={{ uri: v.uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
@@ -1276,9 +1343,11 @@ const styles = StyleSheet.create({
     marginBottom: fx(12),
   },
   cardAuthorLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: fx(10),
+    marginRight: fx(8),
   },
   cardAvatar: {
     width: fx(40),
@@ -1331,18 +1400,18 @@ const styles = StyleSheet.create({
   cardActionBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     marginTop: fx(14),
     paddingTop: fx(6),
-    paddingHorizontal: fx(4),
+    paddingHorizontal: 0,
   },
   cardActionBtn: {
-    flex: 1,
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: fx(6),
+    gap: fx(5),
     paddingVertical: fx(4),
+    paddingHorizontal: fx(16),
   },
   cardActionCount: {
     fontFamily: infliqFonts.semiBold,
@@ -1350,7 +1419,7 @@ const styles = StyleSheet.create({
   },
   cardActionDiv: {
     width: 1,
-    height: fx(18),
+    height: fx(28),
   },
   themeToggleBtn: {
     borderRadius: fx(24),

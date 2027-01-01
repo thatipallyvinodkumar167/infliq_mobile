@@ -181,16 +181,6 @@ export default function FollowingListScreen() {
               />
             </View>
 
-            <Pressable onPress={() => setSort((s) => (s === 'Default' ? 'Name' : 'Default'))} style={styles.setting}>
-              <Text style={[styles.body, { flex: 1 }]}>Sort by</Text>
-              <View style={styles.value}>
-                <Text style={styles.small2}>{sort}</Text>
-                <Image source={A.chevron} style={{ width: fx(18), height: fx(18) }} />
-              </View>
-            </Pressable>
-
-            <Divider />
-
             <View style={{ gap: fx(8) }}>
               {loading && shown.length === 0 ? (
                 <PeopleListSkeleton />

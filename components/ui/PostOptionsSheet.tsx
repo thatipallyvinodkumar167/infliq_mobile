@@ -19,6 +19,7 @@ import { showInfliqToast } from './InfliqToast';
 import { useAppStore } from '../../store';
 import {
   Archive,
+  Ban,
   BarChart2,
   Bookmark,
   BookmarkCheck,
@@ -37,7 +38,8 @@ import {
   X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { engagementV2Api, postsV2Api } from '../../services/infliqApi';
+import { ReportModal } from '../safety/ReportModal';
+import { engagementV2Api, postsV2Api, socialV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts } from '../../theme';
 
 export interface PostOptionsTarget {
@@ -91,6 +93,7 @@ export function PostOptionsSheet({
   const [qrOpen, setQrOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsLoading, setInsightsLoading] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [insightsData, setInsightsData] = useState<{
     views: number;
     likes: number;
@@ -223,17 +226,46 @@ export function PostOptionsSheet({
   };
 
   const handleReport = () => {
-    engagementV2Api
-      .report({ targetType: 'post', targetId: item.id, reason: 'Inappropriate content' })
-      .then(() => {
-        onClose();
-        showInfliqToast({ title: 'Reported', message: 'Thank you. Your report has been submitted.', kind: 'info' });
-      })
-      .catch((e: any) => showInfliqToast({ title: 'Report Failed', message: e?.message || 'Unable to submit report.', kind: 'error' }));
+    setReportOpen(true);
+  };
+
+  const handleBlockAuthor = () => {
+    if (!item.authorId) return;
+    Alert.alert(
+      `Block @${item.authorName}?`,
+      'They will no longer be able to message, call, or interact with you.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: () => {
+            socialV2Api
+              .blockUser(item.authorId)
+              .then(() => {
+                onClose();
+                onDeleted?.(item.id);
+                showInfliqToast({ title: 'User Blocked', message: `@${item.authorName} has been blocked.`, kind: 'info' });
+              })
+              .catch((e: any) =>
+                showInfliqToast({ title: 'Block Failed', message: e?.message || 'Unable to block user.', kind: 'error' }),
+              );
+          },
+        },
+      ],
+    );
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <ReportModal
+        visible={reportOpen}
+        targetType={variant === 'short' ? 'short' : 'post'}
+        targetId={item.id}
+        targetLabel={variant}
+        onClose={() => setReportOpen(false)}
+        onSubmitted={() => onClose()}
+      />
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable
           style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, fx(16)) + fx(10) }]}
@@ -338,12 +370,22 @@ export function PostOptionsSheet({
             ) : null}
 
             {!isOwner ? (
-              <Row
-                icon={<Flag size={20} color="#D92D20" />}
-                label="Report"
-                labelColor="#D92D20"
-                onPress={handleReport}
-              />
+              <>
+                <Row
+                  icon={<Flag size={20} color="#D92D20" />}
+                  label="Report"
+                  labelColor="#D92D20"
+                  onPress={handleReport}
+                />
+                {item.authorId ? (
+                  <Row
+                    icon={<Ban size={20} color="#D92D20" />}
+                    label={`Block @${item.authorName}`}
+                    labelColor="#D92D20"
+                    onPress={handleBlockAuthor}
+                  />
+                ) : null}
+              </>
             ) : (
               <Row
                 icon={<Trash2 size={20} color="#D92D20" />}

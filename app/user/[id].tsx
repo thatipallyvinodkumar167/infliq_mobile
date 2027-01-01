@@ -15,8 +15,10 @@ import {
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { BadgeCheck, ChevronLeft, Eye, Image as ImageIcon, Link2, Play, QrCode, Share2, X } from 'lucide-react-native';
+import { BadgeCheck, ChevronLeft, Eye, Image as ImageIcon, Link2, MoreVertical, Play, QrCode, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ReportModal } from '../../components/safety/ReportModal';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { StoryViewer } from '../../components/stories/StoryViewer';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/profile/ProfilePostsFeedModal';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -73,6 +75,37 @@ export default function CreatorProfileScreen() {
   const [postsFeedIndex, setPostsFeedIndex] = useState<number | null>(null);
   const [showStoryViewer, setShowStoryViewer] = useState(false);
   const [showLiveStoryModal, setShowLiveStoryModal] = useState(false);
+  const [reportUserOpen, setReportUserOpen] = useState(false);
+  const [isBlockedUser, setIsBlockedUser] = useState(false);
+
+  const handleSafetyMenu = () => {
+    Alert.alert(creator.name || 'User Options', undefined, [
+      {
+        text: 'Report User',
+        onPress: () => setReportUserOpen(true),
+      },
+      {
+        text: isBlockedUser ? 'Unblock User' : 'Block User',
+        style: isBlockedUser ? 'default' : 'destructive',
+        onPress: async () => {
+          try {
+            if (isBlockedUser) {
+              await socialV2Api.unblockUser(creator.id);
+              setIsBlockedUser(false);
+              showInfliqToast({ title: 'Unblocked', message: `@${creator.handle || creator.name} has been unblocked.`, kind: 'info' });
+            } else {
+              await socialV2Api.blockUser(creator.id);
+              setIsBlockedUser(true);
+              showInfliqToast({ title: 'Blocked', message: `@${creator.handle || creator.name} can no longer message or call you.`, kind: 'info' });
+            }
+          } catch (err: any) {
+            showInfliqToast({ title: 'Action Failed', message: err?.message || 'Unable to update block status.', kind: 'error' });
+          }
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
 
   useEffect(() => {
     const id = String(params.id || '');
@@ -360,8 +393,26 @@ export default function CreatorProfileScreen() {
           {creator.verified && <BadgeCheck size={17} color="#5F03FF" />}
         </View>
 
-        <View style={{ width: fx(44) }} />
+        {authUser?.id && String(authUser.id) !== String(creator.id) ? (
+          <Pressable
+            onPress={handleSafetyMenu}
+            accessibilityLabel="User safety options"
+            style={[styles.circleBtn, { backgroundColor: circleBg }]}
+          >
+            <MoreVertical size={20} color={textPrimary} />
+          </Pressable>
+        ) : (
+          <View style={{ width: fx(44) }} />
+        )}
       </View>
+
+      <ReportModal
+        visible={reportUserOpen}
+        targetType="user"
+        targetId={creator.id}
+        targetLabel={creator.name || 'profile'}
+        onClose={() => setReportUserOpen(false)}
+      />
 
       <ScrollView
         ref={scrollRef}
@@ -577,15 +628,46 @@ export default function CreatorProfileScreen() {
                   post?.media?.[0]?.cdn_url ||
                   post?.media?.[0]?.thumbnailUrl ||
                   post?.media?.[0]?.url ||
+                  post?.playback?.thumbnailUrl ||
+                  post?.playback?.cdnUrl ||
                   post?.imageUrl ||
                   null;
+                const rawKind = String(post?.type || post?.postType || '').toLowerCase();
+                const isShortItem = rawKind === 'short';
+                const isVisionItem = rawKind === 'vision' || Boolean(post?.isVision);
+                const rawVideoUrl = String(
+                  post?.playback?.hlsUrl ||
+                    post?.playback?.cdnUrl ||
+                    post?.playbackUrl ||
+                    post?.videoUrl ||
+                    (post?.media?.[0]?.kind === 'video' ? post?.media?.[0]?.cdn_url || post?.media?.[0]?.url : '') ||
+                    '',
+                );
+                const isVideoItem =
+                  isShortItem ||
+                  isVisionItem ||
+                  post?.media?.[0]?.kind === 'video' ||
+                  /\.(mp4|mov|m4v|webm|mkv|m3u8)(\?|$)/i.test(String(rawVideoUrl || mediaUrl || ''));
                 return (
                   <TouchableOpacity
                     key={post?.id || `${tab}-${i}`}
                     activeOpacity={0.9}
                     onPress={() => {
-                      if (tab === 'grid') setPostsFeedIndex(i);
-                      else if (mediaUrl) setSelectedGalleryImg({ uri: mediaUrl });
+                      if (isShortItem && post?.id) {
+                        router.push({
+                          pathname: '/(tabs)/shorts',
+                          params: { tab: 'shorts', shortId: String(post.id) },
+                        } as never);
+                      } else if ((isVisionItem || isVideoItem) && post?.id) {
+                        router.push({
+                          pathname: '/(tabs)/shorts',
+                          params: { tab: 'vision', visionId: String(post.id) },
+                        } as never);
+                      } else if (tab === 'grid') {
+                        setPostsFeedIndex(i);
+                      } else if (mediaUrl) {
+                        setSelectedGalleryImg({ uri: mediaUrl });
+                      }
                     }}
                     style={[styles.gridTile, { width: tileWidth, height: postHeight }]}
                   >
@@ -803,20 +885,43 @@ export default function CreatorProfileScreen() {
         visible={postsFeedIndex !== null}
         title="Posts"
         posts={livePosts.map((post): ProfileFeedPost => {
-          const img =
-            post?.media?.[0]?.cdn_url ||
-            post?.media?.[0]?.url ||
-            post?.media?.[0]?.thumbnail_url ||
-            post?.media?.[0]?.thumbnailUrl ||
+          const med = post?.media?.[0];
+          const thumb =
+            med?.thumbnail_url ||
+            med?.thumbnailUrl ||
+            post?.playback?.thumbnailUrl ||
+            med?.cdn_url ||
+            med?.url ||
             post?.imageUrl ||
             null;
+          const vUrl =
+            post?.playback?.hlsUrl ||
+            post?.playback?.cdnUrl ||
+            post?.playbackUrl ||
+            post?.videoUrl ||
+            (med?.kind === 'video' ? med?.hls_url || med?.cdn_url || med?.url : null) ||
+            null;
+          const rawKind = String(post?.type || post?.postType || '').toLowerCase();
+          const isShortItem = rawKind === 'short';
+          const isVisionItem = rawKind === 'vision' || Boolean(post?.isVision);
+          const isVid =
+            Boolean(vUrl) ||
+            isShortItem ||
+            isVisionItem ||
+            med?.kind === 'video' ||
+            /\.(mp4|mov|m4v|webm|mkv|m3u8)(\?|$)/i.test(String(thumb || ''));
           return {
             id: String(post?.id || ''),
             authorId: String(post?.author_id || post?.author?.id || creator.id),
             authorName: String(post?.author?.name || creator.name),
             authorUsername: String(post?.author?.username || creator.handle),
             authorAvatar: post?.author?.avatar ? String(post.author.avatar) : liveUser?.avatar || null,
-            imageUrl: img ? String(img) : null,
+            imageUrl: thumb ? String(thumb) : null,
+            videoUrl: vUrl ? String(vUrl) : undefined,
+            isVideo: isVid,
+            type: rawKind || undefined,
+            isVision: isVisionItem,
+            isShort: isShortItem,
             caption: String(post?.caption || post?.content || ''),
             likesCount: Number(post?.likes_count ?? post?.likesCount ?? 0),
             commentsCount: Number(post?.comments_count ?? post?.commentsCount ?? 0),

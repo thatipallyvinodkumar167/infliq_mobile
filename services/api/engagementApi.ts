@@ -43,7 +43,12 @@ export const engagementApi = {
   myActivity() {
     return apiRequest<{ success: boolean; activity: Record<string, unknown[]> }>('/engagement/activity');
   },
-  report(input: { targetType: 'post' | 'comment' | 'user'; targetId: string; reason: string; details?: string }) {
+  report(input: {
+    targetType: 'post' | 'comment' | 'user' | 'short' | 'story' | 'live' | 'chat';
+    targetId: string;
+    reason: string;
+    details?: string;
+  }) {
     return apiRequest<{ success: boolean }>('/engagement/reports', { method: 'POST', body: input });
   },
 };

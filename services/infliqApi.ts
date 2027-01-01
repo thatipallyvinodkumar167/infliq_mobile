@@ -92,8 +92,12 @@ export const usersV2Api = {
 
   getSecurity: () => apiClient.get('/users/me/security'),
   getSecurityEmails: () => apiClient.get('/users/me/security/emails'),
-  updateSecurity: (payload: { twoFactorEnabled?: boolean; loginAlertsEnabled?: boolean }) =>
-    apiClient.patch('/users/me/security', payload),
+  updateSecurity: (payload: {
+    twoFactorEnabled?: boolean;
+    loginAlertsEnabled?: boolean;
+    recoveryEmail?: string;
+    recoveryPhone?: string;
+  }) => apiClient.patch('/users/me/security', payload),
 
   getTimeSpent: () => apiClient.get('/users/me/time-spent'),
   logTimeSpent: (seconds: number) => apiClient.post('/users/me/time-spent', { seconds }),
@@ -121,7 +125,7 @@ export const usersV2Api = {
         'increaseContrast' | 'reduceMotion' | 'autoplayVideos' | 'showCaptions' | 'imageDescriptions',
         boolean
       >
-    >,
+    > & { textSize?: 'small' | 'medium' | 'large' | 'xlarge' },
   ) => apiClient.patch('/users/me/preferences/accessibility', payload),
   updateDataSaver: (dataSaver: boolean) =>
     apiClient.patch('/users/me/preferences/data-saver', { dataSaver }),
@@ -178,8 +182,14 @@ export const socialV2Api = {
   restrictUser: (targetUserId: string) => apiClient.post(`/social/restrict/${targetUserId}`, {}),
   unrestrictUser: (targetUserId: string) => apiClient.delete(`/social/restrict/${targetUserId}`),
 
-  createCommunity: (payload: { name: string; description?: string; isPrivate?: boolean }) =>
-    apiClient.post('/social/communities', payload),
+  createCommunity: (payload: {
+    name: string;
+    description?: string;
+    category?: string;
+    iconUrl?: string;
+    coverUrl?: string;
+    isPrivate?: boolean;
+  }) => apiClient.post('/social/communities', payload),
   listCommunities: () => apiClient.get('/social/communities'),
   listMyCommunities: () => apiClient.get('/social/communities/mine'),
   listBookmarkedCommunities: () => apiClient.get('/social/communities/bookmarked'),
@@ -311,8 +321,12 @@ export const engagementV2Api = {
   unlikeComment: (commentId: string) => apiClient.delete(`/engagement/comments/${commentId}/like`),
   batchMetrics: (postIds: string[]) => apiClient.post('/engagement/posts/metrics', { postIds }),
   getActivity: () => apiClient.get('/engagement/activity'),
-  report: (payload: { targetType: 'post' | 'comment' | 'user'; targetId: string; reason: string }) =>
-    apiClient.post('/engagement/reports', payload),
+  report: (payload: {
+    targetType: 'post' | 'comment' | 'user' | 'short' | 'story' | 'live' | 'chat';
+    targetId: string;
+    reason: string;
+    details?: string;
+  }) => apiClient.post('/engagement/reports', payload),
 };
 
 export const paymentsV2Api = {

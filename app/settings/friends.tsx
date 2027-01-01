@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Share } from 'react-native';
 import { useRouter } from 'expo-router';
 import { socialV2Api } from '../../services/infliqApi';
+import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { Group, Intro, PrimaryButton, Row, SectionDivider, SettingsPage, useToggles } from '../../components/ui/SettingsKit';
 
 // Figma: Friends & Social 4:24858
@@ -41,7 +42,14 @@ export default function FriendsSocial() {
       value: base.value,
       onChange: (next: boolean) => {
         base.onChange(next);
-        socialV2Api.updatePrivacy({ [field]: next }).catch(() => {});
+        socialV2Api.updatePrivacy({ [field]: next }).catch((err: any) => {
+          base.onChange(!next);
+          showInfliqToast({
+            title: 'Privacy Update Failed',
+            message: err?.status === 503 || err?.code === 'PRIVACY_UPDATE_FAILED' ? 'Please try again.' : (err?.message || 'Unable to update privacy setting.'),
+            kind: 'error',
+          });
+        });
       },
     };
   };

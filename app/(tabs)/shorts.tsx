@@ -5,8 +5,10 @@ import {
   BackHandler,
   FlatList,
   LayoutChangeEvent,
+  Modal,
   PanResponder,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StatusBar,
@@ -18,7 +20,7 @@ import {
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bookmark, BookmarkCheck, ChevronLeft, Maximize2, MessageCircle, MoreVertical, Pause, Play, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
+import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Heart, Maximize2, MessageCircle, Minimize2, MoreHorizontal, MoreVertical, Pause, Play, PlayCircle, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
 import { Video as ExpoVideo, posterFor, type VideoHandle } from '../../components/media/ExpoVideo';
 import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
 import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
@@ -88,22 +90,31 @@ const TAB_TOP = 832;
 const STATUS_H = 44;
 
 export default function VideosScreen() {
-  const params = useLocalSearchParams<{ tab?: string }>();
-  const [mode, setMode] = useState<'shorts' | 'vision'>(params.tab === 'vision' ? 'vision' : 'shorts');
+  const params = useLocalSearchParams<{ tab?: string; visionId?: string; shortId?: string; returnTo?: string }>();
+  const hasVisionParam = params.tab === 'vision' || (typeof params.visionId === 'string' && params.visionId.trim().length > 0);
+  const [mode, setMode] = useState<'shorts' | 'vision'>(hasVisionParam ? 'vision' : 'shorts');
   useEffect(() => {
-    if (params.tab === 'vision') setMode('vision');
-    else if (params.tab === 'shorts') setMode('shorts');
-  }, [params.tab]);
+    if (params.tab === 'vision' || (typeof params.visionId === 'string' && params.visionId.trim().length > 0)) {
+      setMode('vision');
+    } else if (params.tab === 'shorts' || (typeof params.shortId === 'string' && params.shortId.trim().length > 0)) {
+      setMode('shorts');
+    }
+  }, [params.tab, params.visionId, params.shortId]);
+  const returnTo = typeof params.returnTo === 'string' && params.returnTo.trim() ? params.returnTo.trim() : undefined;
   return mode === 'shorts' ? (
-    <ShortsView onVision={() => setMode('vision')} />
+    <ShortsView onVision={() => setMode('vision')} returnTo={returnTo} />
   ) : (
-    <VisionView onShorts={() => setMode('shorts')} />
+    <VisionView
+      onShorts={() => setMode('shorts')}
+      initialVisionId={typeof params.visionId === 'string' && params.visionId.trim() ? params.visionId.trim() : undefined}
+      returnTo={returnTo}
+    />
   );
 }
 
 /* ─────────────────────────────── Shorts ─────────────────────────────── */
 
-function ShortsView({ onVision }: { onVision: () => void }) {
+function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: string }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ authorId?: string; shortId?: string }>();
@@ -129,19 +140,22 @@ function ShortsView({ onVision }: { onVision: () => void }) {
   }, [shorts.length]);
 
   useEffect(() => {
-    const next = shorts[active + 1];
-    if (next?.posterUri) {
-      Image.prefetch([next.posterUri]).catch(() => {});
+    const urls = [shorts[active + 1]?.posterUri, shorts[active + 2]?.posterUri].filter(Boolean) as string[];
+    if (urls.length > 0) {
+      Image.prefetch(urls).catch(() => {});
     }
   }, [active, shorts]);
 
   const goHome = useCallback(() => {
-    if ((filterAuthorId || initialShortId) && router.canGoBack()) {
+    pauseAllPlayback();
+    if (returnTo === 'profile') {
+      router.navigate('/(tabs)/profile' as never);
+    } else if (router.canGoBack()) {
       router.back();
     } else {
       router.navigate('/(tabs)/explore-screen' as never);
     }
-  }, [router, filterAuthorId, initialShortId]);
+  }, [router, returnTo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -259,7 +273,9 @@ function ShortsView({ onVision }: { onVision: () => void }) {
           authorName: String(s.author?.name || s.author?.username || 'Creator'),
           authorUsername: String(s.author?.username || 'creator'),
           authorAvatar: s.author?.avatar ? String(s.author.avatar) : null,
-          isVerified: Boolean(s.author?.isVerified),
+          isVerified: Boolean(
+            s.author?.isVerified ?? s.author?.is_verified ?? s.author?.verified ?? s.author?.membershipTier,
+          ),
           videoUri: isVideo && uri ? String(uri) : undefined,
           posterUri: thumb ? String(thumb) : undefined,
           caption: String(s.caption || s.title || ''),
@@ -306,10 +322,19 @@ function ShortsView({ onVision }: { onVision: () => void }) {
   );
 
   const onLayout = (e: LayoutChangeEvent) => setPageH(e.nativeEvent.layout.height);
-  const viewCfg = useRef({ itemVisiblePercentThreshold: 60 }).current;
+  const viewCfg = useRef({ itemVisiblePercentThreshold: 75, minimumViewTime: 80 }).current;
   const onViewable = useRef(({ viewableItems }: { viewableItems: { index?: number | null; isViewable: boolean }[] }) => {
-    if (viewableItems[0]?.index != null) {
-      setActive(viewableItems[0].index);
+    const eligible = viewableItems.filter((v) => v.isViewable && v.index != null);
+    if (eligible.length === 0) return;
+    const cur = activeRef.current;
+    const stillVisible = eligible.some((v) => v.index === cur);
+    const chosen = !stillVisible
+      ? eligible[0]
+      : eligible.length > 1
+        ? eligible.find((v) => v.index !== cur) ?? eligible[0]
+        : eligible[0];
+    if (chosen?.index != null && chosen.index !== cur) {
+      setActive(chosen.index);
       setPausedByNav(false);
     }
   }).current;
@@ -345,6 +370,7 @@ function ShortsView({ onVision }: { onVision: () => void }) {
             initialNumToRender={1}
             maxToRenderPerBatch={2}
             windowSize={3}
+            removeClippedSubviews
             getItemLayout={(_, i) => ({ length: pageH, offset: pageH * i, index: i })}
             onScrollToIndexFailed={() => {}}
             onViewableItemsChanged={onViewable}
@@ -727,8 +753,8 @@ function ShortItem({
           ) : null}
         </Pressable>
 
-        {/* Follow 73×27 — hidden when viewing own short */}
-        {!isOwnShort ? (
+        {/* Follow 73×27 — hidden when viewing own short or already following */}
+        {!isOwnShort && !following ? (
           <Pressable
             onPress={() =>
               toggleFollow({
@@ -740,16 +766,8 @@ function ShortItem({
             }
             style={[p(176, 757, 73, 27), styles.follow]}
           >
-            {following ? (
-              <Text style={[styles.followText, { position: 'relative', left: 0, top: 0, textAlign: 'center', lineHeight: fx(25) }]}>
-                Following
-              </Text>
-            ) : (
-              <>
-                <Image source={S.plus} style={{ position: 'absolute', left: fx(5), top: fx(3), width: fx(20), height: fx(20) }} />
-                <Text style={styles.followText}>Follow</Text>
-              </>
-            )}
+            <Image source={S.plus} style={{ position: 'absolute', left: fx(5), top: fx(3), width: fx(20), height: fx(20) }} />
+            <Text style={styles.followText}>Follow</Text>
           </Pressable>
         ) : null}
 
@@ -791,9 +809,11 @@ type VisionItem = {
   id: string;
   authorId: string;
   title: string;
+  description: string;
   channel: string;
   avatar: string | null;
   isVerified: boolean;
+  subscribersCount: number;
   thumbUri: string;
   videoUri?: string;
   aspectRatio: number;
@@ -803,9 +823,39 @@ type VisionItem = {
   viewerReposted?: boolean;
   sharesCount: number;
   viewsCount: string;
+  timeAgo: string;
+  topComment?: string;
   durationSeconds?: number | null;
   hashtags: string[];
 };
+
+function formatCompactCount(raw: number | string): string {
+  const n = typeof raw === 'string' ? Number(raw.replace(/,/g, '')) : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.round(n));
+}
+
+function formatVisionTimeAgo(iso?: unknown): string {
+  if (!iso || typeof iso !== 'string') return '';
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks < 5) return `${weeks} week${weeks === 1 ? '' : 's'} ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
+  const years = Math.floor(days / 365);
+  return `${years} year${years === 1 ? '' : 's'} ago`;
+}
 
 function formatDurationLabel(sec?: number | null): string | null {
   if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return null;
@@ -817,7 +867,7 @@ function formatDurationLabel(sec?: number | null): string | null {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function VisionPostCard({
+function VisionHeroSection({
   item,
   active,
   muted,
@@ -834,6 +884,8 @@ function VisionPostCard({
   onComment: () => void;
   onRemoved: (id: string) => void;
 }) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user: currentUser } = useAuth();
   const liked = useAppStore((s) => !!s.likedPostIds[item.id]);
   const storeCount = useAppStore((s) => s.postLikeCounts[item.id]);
@@ -846,17 +898,28 @@ function VisionPostCard({
   const likeCount = typeof storeCount === 'number' ? storeCount : item.likesCount;
   const repostsCount = typeof storeRepostCount === 'number' ? storeRepostCount : item.repostsCount;
   const [moreOpen, setMoreOpen] = useState(false);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
   const [userPaused, setUserPaused] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [fsCurrentTime, setFsCurrentTime] = useState(0);
+  const [fsDuration, setFsDuration] = useState(0);
+  const [fsBarWidth, setFsBarWidth] = useState(1);
   const videoRef = useRef<VideoHandle>(null);
+  const fsVideoRef = useRef<VideoHandle>(null);
+  const { isFollowing, toggleFollow } = useFollowing();
+  const visionAuthorId = String(item.authorId || item.channel || '');
+  const isOwnVision = Boolean(currentUser?.id && item.authorId && String(currentUser.id) === String(item.authorId));
+  const visionFollowing = Boolean(visionAuthorId && isFollowing(visionAuthorId));
 
   useEffect(() => {
-    if (!active) {
-      setUserPaused(false);
-      setFinished(false);
-    }
-  }, [active]);
+    setUserPaused(false);
+    setFinished(false);
+    setDescExpanded(false);
+    setFullscreen(false);
+  }, [item.id]);
 
   const effectivePlay = active && !userPaused && !finished;
   const likeScale = useRef(new Animated.Value(1)).current;
@@ -978,45 +1041,33 @@ function VisionPostCard({
       });
   };
 
-  return (
-    <View style={{ backgroundColor: '#FFFFFF', marginBottom: fx(14), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E7EB', paddingBottom: fx(12) }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: fx(14), paddingVertical: fx(10), gap: fx(10) }}>
-        <UserAvatar uri={item.avatar} size={fx(36)} />
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }}>
-            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14), color: '#101828' }} numberOfLines={1}>
-              {item.channel}
-            </Text>
-            {item.isVerified ? <Image source={V.verified} style={{ width: fx(14), height: fx(14) }} /> : null}
-          </View>
-          <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(11.5), color: '#667085' }}>
-            {item.viewsCount} views · Vision
-          </Text>
-        </View>
-        <Pressable onPress={() => setMoreOpen(true)} hitSlop={10} accessibilityLabel="More options" style={{ padding: fx(4) }}>
-          <MoreVertical size={fx(20)} color="#667085" />
-        </Pressable>
-      </View>
+  const metaLine = `${formatCompactCount(item.viewsCount)} views${item.timeAgo ? ` · ${item.timeAgo}` : ''}`;
+  const formattedTags = item.hashtags
+    .map((t) => (String(t).startsWith('#') ? String(t) : `#${String(t)}`))
+    .slice(0, 3);
 
+  return (
+    <View style={{ backgroundColor: '#FFFFFF' }}>
+      {/* Edge-to-edge 16:9 Hero Video Player */}
       <Pressable
         onPress={handleVideoTap}
         style={{
           width: '100%',
-          aspectRatio: Math.max(0.75, Math.min(1.9, item.aspectRatio || 16 / 9)),
+          aspectRatio: 16 / 9,
           backgroundColor: '#0D1117',
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        {active && item.videoUri ? (
+        {active && !fullscreen && item.videoUri ? (
           <ExpoVideo
             key={item.videoUri}
             ref={videoRef}
             source={{ uri: item.videoUri }}
             poster={item.thumbUri || posterFor(item.videoUri)}
             style={styles.fill}
-            resizeMode="contain"
-            shouldPlay={effectivePlay}
+            resizeMode="cover"
+            shouldPlay={effectivePlay && !fullscreen}
             isLooping={false}
             isMuted={muted}
             onPlaybackStatusUpdate={(st) => {
@@ -1031,7 +1082,7 @@ function VisionPostCard({
             recyclingKey={item.id}
             cachePolicy="memory-disk"
             style={styles.fill}
-            contentFit="contain"
+            contentFit="cover"
           />
         ) : null}
 
@@ -1059,147 +1110,436 @@ function VisionPostCard({
             <RotateCcw size={fx(18)} color="#FFFFFF" />
             <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(13.5), color: '#FFFFFF' }}>Replay</Text>
           </Pressable>
-        ) : (!effectivePlay && item.videoUri && active && userPaused) ? (
-          <Pressable
-            onPress={() => setUserPaused(false)}
-            accessibilityLabel="Resume video"
+        ) : !effectivePlay && item.videoUri && active && userPaused ? (
+          <View
+            pointerEvents="none"
             style={{
               position: 'absolute',
-              width: fx(56),
-              height: fx(56),
-              borderRadius: fx(28),
-              backgroundColor: 'rgba(0,0,0,0.58)',
+              width: fx(52),
+              height: fx(52),
+              borderRadius: fx(26),
+              backgroundColor: 'rgba(0,0,0,0.55)',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Play size={fx(24)} color="#FFFFFF" fill="#FFFFFF" />
-          </Pressable>
-        ) : null}
-
-        {/* Views count badge (bottom-left, like Shorts) */}
-        <View style={{ position: 'absolute', left: fx(10), bottom: fx(10), flexDirection: 'row', alignItems: 'center', gap: fx(4), backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: fx(8), paddingVertical: fx(4), borderRadius: fx(12) }}>
-          <Play size={fx(11)} color="#FFFFFF" fill="#FFFFFF" />
-          <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(11.5), color: '#FFFFFF' }}>{item.viewsCount} views</Text>
-        </View>
-
-        {/* Duration badge (top-right, when durationSeconds is non-null) */}
-        {formatDurationLabel(item.durationSeconds) ? (
-          <View style={{ position: 'absolute', right: fx(10), top: fx(10), backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: fx(7), paddingVertical: fx(3), borderRadius: fx(8) }}>
-            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(11), color: '#FFFFFF' }}>
-              {formatDurationLabel(item.durationSeconds)}
-            </Text>
+            <Play size={fx(22)} color="#FFFFFF" fill="#FFFFFF" />
           </View>
         ) : null}
 
-        {/* Bottom-right controls: Play/Pause, Mute/Unmute & Fullscreen */}
+        {/* Bottom-right overlay controls: Mute & Fullscreen */}
         <View style={{ position: 'absolute', right: fx(10), bottom: fx(10), flexDirection: 'row', alignItems: 'center', gap: fx(8) }}>
-          {item.videoUri ? (
-            <Pressable
-              onPress={() => {
-                if (finished) {
-                  setFinished(false);
-                  setUserPaused(false);
-                  videoRef.current?.replayAsync().catch(() => {});
-                  return;
-                }
-                setUserPaused((p) => !p);
-              }}
-              hitSlop={8}
-              accessibilityLabel={effectivePlay ? 'Pause video' : 'Play video'}
-              style={{ width: fx(32), height: fx(32), borderRadius: fx(16), backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' }}
-            >
-              {effectivePlay ? <Pause size={fx(15)} color="#FFFFFF" /> : <Play size={fx(15)} color="#FFFFFF" fill="#FFFFFF" />}
-            </Pressable>
-          ) : null}
-
           <Pressable
             onPress={onToggleMute}
             hitSlop={8}
             accessibilityLabel={muted ? 'Unmute video' : 'Mute video'}
-            style={{ width: fx(32), height: fx(32), borderRadius: fx(16), backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: fx(32), height: fx(32), borderRadius: fx(16), backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}
           >
-            {muted ? <VolumeX size={fx(16)} color="#FFFFFF" /> : <Volume2 size={fx(16)} color="#FFFFFF" />}
+            {muted ? <VolumeX size={fx(15)} color="#FFFFFF" /> : <Volume2 size={fx(15)} color="#FFFFFF" />}
           </Pressable>
-
           <Pressable
-            onPress={onOpen}
+            onPress={() => setFullscreen(true)}
             hitSlop={8}
             accessibilityLabel="Fullscreen video"
-            style={{ width: fx(32), height: fx(32), borderRadius: fx(16), backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: fx(32), height: fx(32), borderRadius: fx(16), backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}
           >
-            <Maximize2 size={fx(15)} color="#FFFFFF" />
+            <Maximize2 size={fx(14)} color="#FFFFFF" />
           </Pressable>
         </View>
       </Pressable>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: fx(14), paddingTop: fx(10) }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(16) }}>
-          <Pressable onPress={toggleLike} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }} accessibilityLabel="Like">
-            <Animated.View style={{ transform: [{ scale: likeScale }] }}>
-              <Image
-                source={S.like}
-                tintColor={liked ? '#FF3B5C' : '#101828'}
-                style={{ width: fx(22), height: fx(22), tintColor: liked ? '#FF3B5C' : '#101828' }}
-                contentFit="contain"
-              />
-            </Animated.View>
-            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: liked ? '#FF3B5C' : '#101828' }}>
-              {hideLikes ? '' : likeCount}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              if (commentsOff) {
-                showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this video.', kind: 'info' });
-                return;
-              }
-              onComment();
-            }}
-            hitSlop={8}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }}
-            accessibilityLabel="Comments"
-          >
-            <MessageCircle size={fx(21)} color="#101828" />
-            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: '#101828' }}>
-              {commentsOff ? 'Off' : item.commentsCount}
-            </Text>
-          </Pressable>
-          <Pressable onPress={toggleRepost} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }} accessibilityLabel="Repost">
-            <Image
-              source={require('../../assets/figma/feed/repost.svg')}
-              tintColor={reposted ? '#5F03FF' : '#101828'}
-              style={{ width: fx(21), height: fx(21), tintColor: reposted ? '#5F03FF' : '#101828' }}
-              contentFit="contain"
-            />
-            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: reposted ? '#5F03FF' : '#101828' }}>{repostsCount}</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              engagementV2Api.sharePost(item.id, 'in_app').catch(() => {});
-              Share.share({ message: `${item.title} — on INFLIQ Vision` });
-            }}
-            hitSlop={8}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }}
-          >
-            <Share2 size={fx(20)} color="#101828" />
-            {!hideShares && item.sharesCount > 0 ? (
-              <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(13), color: '#101828' }}>{item.sharesCount}</Text>
-            ) : null}
-          </Pressable>
-        </View>
-        <Pressable onPress={toggleSave} hitSlop={8}>
-          {saved ? <BookmarkCheck size={fx(22)} color="#5F03FF" strokeWidth={2.4} /> : <Bookmark size={fx(22)} color="#667085" strokeWidth={1.6} />}
-        </Pressable>
-      </View>
-
+      <View style={{ paddingHorizontal: fx(16), paddingTop: fx(14) }}>
+      {/* Video Title (only when present; no "INFLIQ Vision" fallback) */}
       {item.title ? (
-        <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(13.5), color: '#101828', paddingHorizontal: fx(14), paddingTop: fx(6) }} numberOfLines={2}>
-          <Text style={{ fontFamily: infliqFonts.semiBold }}>{item.channel} </Text>
+        <Text style={styles.vTitle} numberOfLines={2}>
           {item.title}
         </Text>
       ) : null}
 
+      {/* Views, time ago & hashtags */}
+      <Text style={[styles.vMeta, { marginTop: item.title ? fx(6) : 0 }]}>
+        {metaLine}
+        {formattedTags.length > 0 ? (
+          <Text style={styles.vLink}>{'  ' + formattedTags.join('  ')}</Text>
+        ) : null}
+      </Text>
+
+      {/* Action Pills: Like, Share, Save, More */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: fx(8), marginTop: fx(14), paddingRight: fx(8) }}
+      >
+        <Pressable
+          onPress={toggleLike}
+          style={[
+            styles.vPill,
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: fx(7),
+              paddingHorizontal: fx(16),
+              height: fx(38),
+              backgroundColor: '#F1F2F4',
+            },
+          ]}
+          accessibilityLabel="Like"
+        >
+          <Animated.View style={{ transform: [{ scale: likeScale }] }}>
+            <Image
+              source={S.like}
+              tintColor={liked ? '#FF3B5C' : '#101318'}
+              style={{ width: fx(18), height: fx(18), tintColor: liked ? '#FF3B5C' : '#101318' }}
+              contentFit="contain"
+            />
+          </Animated.View>
+          <Text style={[styles.vPillText, liked && { color: '#FF3B5C' }]}>
+            {!hideLikes && likeCount > 0 ? formatCompactCount(likeCount) : 'Like'}
+          </Text>
+        </Pressable>
+
+          <Pressable
+            onPress={() => {
+              setShareItem({
+                id: item.id,
+                title: item.title,
+                author: item.channel,
+                thumbnail: item.thumbUri ? { uri: item.thumbUri } : undefined,
+                contentType: 'vision',
+              });
+            }}
+            style={[styles.vPill, { flexDirection: 'row', alignItems: 'center', gap: fx(7), paddingHorizontal: fx(16), height: fx(38) }]}
+            accessibilityLabel="Share"
+          >
+            <Share2 size={fx(16)} color="#101318" strokeWidth={2} />
+            <Text style={styles.vPillText}>Share</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={toggleSave}
+            style={[
+              styles.vPill,
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: fx(7),
+                paddingHorizontal: fx(16),
+                height: fx(38),
+                backgroundColor: saved ? '#F3EEFF' : '#F1F2F4',
+              },
+            ]}
+            accessibilityLabel="Save"
+          >
+            {saved ? (
+              <BookmarkCheck size={fx(16)} color="#5F03FF" strokeWidth={2.2} />
+            ) : (
+              <Image
+                source={V.download}
+                tintColor="#101318"
+                style={{ width: fx(16), height: fx(16), tintColor: '#101318' }}
+                contentFit="contain"
+              />
+            )}
+            <Text style={[styles.vPillText, saved && { color: '#5F03FF' }]}>{saved ? 'Saved' : 'Save'}</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setMoreOpen(true)}
+            style={[styles.vPill, { width: fx(38), height: fx(38), alignItems: 'center', justifyContent: 'center' }]}
+            accessibilityLabel="More options"
+          >
+            <MoreHorizontal size={fx(18)} color="#101318" />
+          </Pressable>
+        </ScrollView>
+
+        {/* Creator Row */}
+        <View style={[styles.vChannel, { flexDirection: 'row', alignItems: 'center', marginTop: fx(14), paddingTop: fx(14), gap: fx(10) }]}>
+          <Pressable
+            onPress={() => {
+              if (visionAuthorId) router.push(`/user/${encodeURIComponent(visionAuthorId)}` as never);
+            }}
+            style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: fx(10) }}
+          >
+            <UserAvatar uri={item.avatar} size={fx(40)} />
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(5) }}>
+                <Text style={styles.vName} numberOfLines={1}>
+                  {item.channel}
+                </Text>
+                {item.isVerified ? <Image source={V.verified} style={{ width: fx(15), height: fx(15) }} /> : null}
+              </View>
+              <Text style={styles.vSubs}>
+                {item.subscribersCount > 0 ? `${formatCompactCount(item.subscribersCount)} subscribers` : 'Vision creator'}
+              </Text>
+            </View>
+          </Pressable>
+
+          {!isOwnVision && visionAuthorId ? (
+            <Pressable
+              onPress={() =>
+                toggleFollow({
+                  id: visionAuthorId,
+                  name: item.channel,
+                  handle: item.channel,
+                  about: 'Vision creator',
+                  avatar: item.avatar || null,
+                })
+              }
+              style={[
+                styles.vSubscribe,
+                {
+                  paddingHorizontal: fx(18),
+                  height: fx(38),
+                  backgroundColor: visionFollowing ? '#E5E7EB' : '#5F03FF',
+                },
+              ]}
+            >
+              <Text style={[styles.vSubscribeText, visionFollowing && { color: '#101828' }]}>
+                {visionFollowing ? 'Subscribed' : 'Subscribe'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {/* Description Card */}
+        <Pressable
+          onPress={() => setDescExpanded((prev) => !prev)}
+          style={[styles.vBox, { marginTop: fx(14), padding: fx(14) }]}
+        >
+          <Text style={styles.vDescHead}>{metaLine}</Text>
+          {(item.description || item.title) ? (
+            <>
+              <Text style={[styles.vDesc, { marginTop: fx(4) }]} numberOfLines={descExpanded ? undefined : 2}>
+                {item.description || item.title}
+              </Text>
+              <Text style={[styles.vDescHead, { marginTop: fx(4) }]}>
+                {descExpanded ? 'Show less' : 'more'}
+              </Text>
+            </>
+          ) : null}
+        </Pressable>
+
+        {/* Comments Preview Card */}
+        <Pressable
+          onPress={() => {
+            if (commentsOff) {
+              showInfliqToast({ title: 'Comments Off', message: 'Commenting is turned off for this video.', kind: 'info' });
+              return;
+            }
+            onComment();
+          }}
+          style={[styles.vBox, { marginTop: fx(10), padding: fx(14) }]}
+        >
+          <Text style={[styles.vMeta, { color: '#62676E' }]}>
+            Comments {commentsOff ? 'Off' : formatCompactCount(item.commentsCount)}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: fx(6), gap: fx(8) }}>
+            <Text style={[styles.vSmall, { flex: 1, fontSize: fx(13) }]} numberOfLines={1}>
+              {commentsOff
+                ? 'Comments are turned off'
+                : item.topComment
+                  ? `"${item.topComment}"`
+                  : 'Tap to view or add a comment'}
+            </Text>
+            <ChevronRight size={fx(16)} color="#62676E" />
+          </View>
+        </Pressable>
+      </View>
+
+      <Modal
+        visible={fullscreen}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setFullscreen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: '#000000' }}>
+          <Pressable
+            onPress={handleVideoTap}
+            style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
+          >
+            {item.videoUri ? (
+              <ExpoVideo
+                key={`fs-${item.videoUri}`}
+                ref={fsVideoRef}
+                source={{ uri: item.videoUri }}
+                poster={item.thumbUri || posterFor(item.videoUri)}
+                style={StyleSheet.absoluteFill}
+                resizeMode="contain"
+                shouldPlay={fullscreen && effectivePlay}
+                isLooping={false}
+                isMuted={muted}
+                onTimeUpdate={({ currentTime, duration }) => {
+                  setFsCurrentTime(currentTime);
+                  if (duration > 0) setFsDuration(duration);
+                }}
+                onPlaybackStatusUpdate={(st) => {
+                  if (st.didJustFinish) setFinished(true);
+                }}
+              />
+            ) : (item.thumbUri || posterFor(item.videoUri)) ? (
+              <Image
+                source={{ uri: item.thumbUri || posterFor(item.videoUri) }}
+                style={StyleSheet.absoluteFill}
+                contentFit="contain"
+              />
+            ) : null}
+
+            <FingerHeartBurst triggerKey={burstKey} size={fx(90)} />
+
+            {finished && item.videoUri ? (
+              <Pressable
+                onPress={() => {
+                  setFinished(false);
+                  setUserPaused(false);
+                  fsVideoRef.current?.replayAsync().catch(() => {});
+                }}
+                style={{
+                  position: 'absolute',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: fx(6),
+                  backgroundColor: 'rgba(0,0,0,0.72)',
+                  paddingHorizontal: fx(18),
+                  paddingVertical: fx(10),
+                  borderRadius: fx(24),
+                }}
+              >
+                <RotateCcw size={fx(18)} color="#FFFFFF" />
+                <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14), color: '#FFFFFF' }}>Replay</Text>
+              </Pressable>
+            ) : !effectivePlay && item.videoUri && userPaused ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  width: fx(60),
+                  height: fx(60),
+                  borderRadius: fx(30),
+                  backgroundColor: 'rgba(0,0,0,0.55)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Play size={fx(26)} color="#FFFFFF" fill="#FFFFFF" />
+              </View>
+            ) : null}
+          </Pressable>
+
+          {/* Bottom Clean Player Controls (Progress Scrubber + Play/Pause, Volume, Minimize) */}
+          <View
+            style={{
+              position: 'absolute',
+              left: fx(16),
+              right: fx(16),
+              bottom: Math.max(insets.bottom, fx(16)) + fx(10),
+            }}
+          >
+            {/* Red Progress Scrubber */}
+            <Pressable
+              onLayout={(e) => setFsBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+              onPress={(e) => {
+                const dur = fsDuration || item.durationSeconds || 0;
+                if (dur > 0 && fsBarWidth > 0) {
+                  const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / fsBarWidth));
+                  const target = ratio * dur;
+                  setFsCurrentTime(target);
+                  fsVideoRef.current?.seekAsync(target).catch(() => {});
+                }
+              }}
+              hitSlop={{ top: 12, bottom: 12 }}
+              style={{ height: fx(20), justifyContent: 'center' }}
+            >
+              <View style={{ height: fx(3), borderRadius: fx(2), backgroundColor: 'rgba(255,255,255,0.28)', overflow: 'visible', justifyContent: 'center' }}>
+                {(() => {
+                  const dur = fsDuration || item.durationSeconds || 0;
+                  const pct = dur > 0 ? Math.max(0, Math.min(100, (fsCurrentTime / dur) * 100)) : 0;
+                  return (
+                    <>
+                      <View style={{ width: `${pct}%`, height: fx(3), borderRadius: fx(2), backgroundColor: '#FF0033' }} />
+                      <View
+                        style={{
+                          position: 'absolute',
+                          left: `${pct}%`,
+                          marginLeft: -fx(6),
+                          width: fx(12),
+                          height: fx(12),
+                          borderRadius: fx(6),
+                          backgroundColor: '#FF0033',
+                        }}
+                      />
+                    </>
+                  );
+                })()}
+              </View>
+            </Pressable>
+
+            {/* Controls Row */}
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginTop: fx(10),
+                paddingHorizontal: fx(4),
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(18) }}>
+                <Pressable
+                  onPress={() => {
+                    if (finished) {
+                      setFinished(false);
+                      setUserPaused(false);
+                      fsVideoRef.current?.replayAsync().catch(() => {});
+                    } else {
+                      setUserPaused((p) => !p);
+                    }
+                  }}
+                  hitSlop={10}
+                  accessibilityLabel={effectivePlay ? 'Pause' : 'Play'}
+                >
+                  {effectivePlay ? (
+                    <Pause size={fx(22)} color="#FFFFFF" fill="#FFFFFF" />
+                  ) : (
+                    <Play size={fx(22)} color="#FFFFFF" fill="#FFFFFF" />
+                  )}
+                </Pressable>
+
+                <Pressable
+                  onPress={onToggleMute}
+                  hitSlop={10}
+                  accessibilityLabel={muted ? 'Unmute' : 'Mute'}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: fx(10) }}
+                >
+                  {muted ? <VolumeX size={fx(22)} color="#FFFFFF" /> : <Volume2 size={fx(22)} color="#FFFFFF" />}
+                  <View style={{ width: fx(54), height: fx(3), borderRadius: fx(2), backgroundColor: 'rgba(255,255,255,0.35)', justifyContent: 'center' }}>
+                    <View style={{ width: muted ? '0%' : '100%', height: fx(3), borderRadius: fx(2), backgroundColor: '#FFFFFF' }} />
+                    <View
+                      style={{
+                        position: 'absolute',
+                        left: muted ? 0 : fx(44),
+                        width: fx(11),
+                        height: fx(11),
+                        borderRadius: fx(5.5),
+                        backgroundColor: '#FFFFFF',
+                      }}
+                    />
+                  </View>
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={() => setFullscreen(false)}
+                hitSlop={12}
+                accessibilityLabel="Exit fullscreen"
+              >
+                <Minimize2 size={fx(22)} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <ShareToFriendsModal visible={!!shareItem} item={shareItem} onClose={() => setShareItem(null)} />
       <PostOptionsSheet
         visible={moreOpen}
         variant="vision"
@@ -1216,7 +1556,7 @@ function VisionPostCard({
           viewsCount: Number(item.viewsCount) || 0,
           durationSeconds: item.durationSeconds,
         }}
-        isOwner={Boolean(currentUser?.id && item.authorId && String(currentUser.id) === String(item.authorId))}
+        isOwner={isOwnVision}
         onClose={() => setMoreOpen(false)}
         onDeleted={onRemoved}
         onArchived={onRemoved}
@@ -1225,7 +1565,7 @@ function VisionPostCard({
   );
 }
 
-function VisionView({ onShorts }: { onShorts: () => void }) {
+function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => void; initialVisionId?: string; returnTo?: string }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabBarH = useTabBarHeight();
@@ -1241,14 +1581,86 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
   );
   const [videos, setVideos] = useState<VisionItem[]>([]);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [topCommentText, setTopCommentText] = useState<string>('');
   const [muted, setMuted] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const hasLoadedRef = useRef(false);
-  const activeVideoIdRef = useRef<string | null>(null);
-  activeVideoIdRef.current = activeVideoId;
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const appliedInitialVisionRef = useRef<string | null>(null);
+  const [resolvingInitial, setResolvingInitial] = useState(Boolean(initialVisionId));
 
   useEffect(() => {
+    appliedInitialVisionRef.current = null;
+    if (initialVisionId) {
+      setResolvingInitial(true);
+    } else {
+      setResolvingInitial(false);
+    }
+  }, [initialVisionId]);
+
+  useEffect(() => {
+    if (!initialVisionId || appliedInitialVisionRef.current === initialVisionId) return;
+    if (videos.some((v) => v.id === initialVisionId)) {
+      appliedInitialVisionRef.current = initialVisionId;
+      setActiveVideoId(initialVisionId);
+      setResolvingInitial(false);
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+    if (!loading && hasLoadedRef.current) {
+      appliedInitialVisionRef.current = initialVisionId;
+      (async () => {
+        try {
+          const vRes: any = await visionV2Api.getById(initialVisionId).catch(() => null);
+          let v = vRes?.video ?? vRes?.post ?? (vRes?.id ? vRes : null);
+          if (!v?.id) {
+            const pRes: any = await postsV2Api.getById(initialVisionId).catch(() => null);
+            v = pRes?.post ?? pRes?.video ?? (pRes?.id ? pRes : null);
+          }
+          if (!v?.id) return;
+          const med = Array.isArray(v.media) ? v.media[0] : null;
+          const vUrl = String(
+            v.playback?.hlsUrl || v.playback?.cdnUrl || v.playbackUrl || v.videoUrl || med?.hls_url || med?.cdn_url || med?.url || '',
+          );
+          const tUrl = String(v.playback?.thumbnailUrl || v.thumbnailUrl || med?.thumbnail_url || med?.thumbnailUrl || '');
+          const mw = Number(med?.width ?? v.width ?? 0);
+          const mh = Number(med?.height ?? v.height ?? 0);
+          const item: VisionItem = {
+            id: String(v.id),
+            authorId: String(v.author_id ?? v.authorId ?? v.author?.id ?? ''),
+            title: String(v.title || v.caption || '').trim(),
+            description: String(v.description || v.caption || v.title || '').trim(),
+            channel: String(v.author?.name || v.author?.username || 'Creator'),
+            avatar: v.author?.avatar ? String(v.author.avatar) : null,
+            isVerified: Boolean(v.author?.isVerified ?? v.author?.is_verified ?? v.author?.verified ?? v.author?.membershipTier),
+            subscribersCount: Number(v.author?.followersCount ?? v.author?.followers_count ?? v.author?.subscribersCount ?? 0),
+            thumbUri: tUrl || vUrl,
+            videoUri: vUrl || undefined,
+            aspectRatio: mw > 0 && mh > 0 ? mw / mh : 16 / 9,
+            likesCount: Number(v.likes_count ?? v.likesCount ?? 0),
+            commentsCount: Number(v.comments_count ?? v.commentsCount ?? 0),
+            repostsCount: Number(v.reposts_count ?? v.repostsCount ?? 0),
+            viewerReposted: Boolean(v.viewer_reposted ?? v.isReposted ?? v.reposted ?? false),
+            sharesCount: Number(v.shares_count ?? v.sharesCount ?? 0),
+            viewsCount: String(v.uniqueViewersCount ?? v.viewersCount ?? v.views_count ?? v.viewsCount ?? '0'),
+            timeAgo: formatVisionTimeAgo(v.created_at ?? v.createdAt),
+            topComment: String(v.topComment?.text ?? v.top_comment?.text ?? '').trim(),
+            durationSeconds: typeof v.durationSeconds === 'number' ? v.durationSeconds : typeof v.duration_seconds === 'number' ? v.duration_seconds : null,
+            hashtags: Array.isArray(v.hashtags) ? v.hashtags : [],
+          };
+          setVideos((prev) => (prev.some((x) => x.id === item.id) ? prev : [item, ...prev]));
+          setActiveVideoId(item.id);
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+        } finally {
+          setResolvingInitial(false);
+        }
+      })();
+    }
+  }, [initialVisionId, videos, loading]);
+
+  useEffect(() => {
+    if (resolvingInitial) return;
     if (videos.length === 0) {
       if (activeVideoId !== null) setActiveVideoId(null);
       return;
@@ -1256,29 +1668,48 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
     if (!activeVideoId || !videos.some((v) => v.id === activeVideoId)) {
       setActiveVideoId(videos[0].id);
     }
-  }, [videos, activeVideoId]);
+  }, [videos, activeVideoId, resolvingInitial]);
 
-  const viewabilityConfig = useRef({
-    itemVisiblePercentThreshold: 75,
-    minimumViewTime: 100,
-  }).current;
+  const activeVideo = useMemo(
+    () => videos.find((v) => v.id === activeVideoId) || videos[0] || null,
+    [videos, activeVideoId],
+  );
 
-  const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
-    if (!Array.isArray(viewableItems) || viewableItems.length === 0) return;
-    const eligible = viewableItems.filter((v: any) => v?.isViewable && v?.item?.id);
-    if (eligible.length === 0) return;
-    const currentId = activeVideoIdRef.current;
-    // If current active video dropped below 75% or another video became >= 75% visible, activate it
-    const stillVisible = eligible.some((v: any) => v.item.id === currentId);
-    if (!stillVisible) {
-      setActiveVideoId(eligible[0].item.id);
+  const moreLikeThis = useMemo(
+    () => (activeVideo ? videos.filter((v) => v.id !== activeVideo.id) : []),
+    [videos, activeVideo],
+  );
+
+  useEffect(() => {
+    if (!activeVideo?.id) {
+      setTopCommentText('');
       return;
     }
-    if (eligible.length > 1) {
-      const next = eligible.find((v: any) => v.item.id !== currentId);
-      if (next?.item?.id) setActiveVideoId(next.item.id);
+    if (activeVideo.topComment) {
+      setTopCommentText(activeVideo.topComment);
+      return;
     }
-  }).current;
+    let cancelled = false;
+    setTopCommentText('');
+    engagementV2Api
+      .getComments(activeVideo.id)
+      .then((res: any) => {
+        if (cancelled) return;
+        const list: any[] = Array.isArray(res?.comments)
+          ? res.comments
+          : Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res)
+              ? res
+              : [];
+        const firstText = String(list[0]?.content ?? list[0]?.text ?? list[0]?.body ?? '').trim();
+        if (firstText) setTopCommentText(firstText);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.id, activeVideo?.topComment]);
 
   const loadVisionFeed = useCallback(async (isRefresh = false, silent = false) => {
     if (isRefresh) setRefreshing(true);
@@ -1351,10 +1782,16 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
         return {
           id,
           authorId: String(v.author_id ?? v.authorId ?? v.author?.id ?? ''),
-          title: String(v.caption || v.title || 'INFLIQ Vision'),
+          title: String(v.title || v.caption || '').trim(),
+          description: String(v.description || v.caption || v.title || '').trim(),
           channel: String(v.author?.name || v.author?.username || 'Creator'),
           avatar: v.author?.avatar ? String(v.author.avatar) : null,
-          isVerified: Boolean(v.author?.isVerified),
+          isVerified: Boolean(
+            v.author?.isVerified ?? v.author?.is_verified ?? v.author?.verified ?? v.author?.membershipTier,
+          ),
+          subscribersCount: Number(
+            v.author?.followersCount ?? v.author?.followers_count ?? v.author?.subscribersCount ?? 0,
+          ),
           thumbUri: tUrl || vUrl,
           videoUri: vUrl || undefined,
           aspectRatio: mw > 0 && mh > 0 ? mw / mh : 16 / 9,
@@ -1372,6 +1809,10 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
               v.viewsCount ??
               '0',
           ),
+          timeAgo: formatVisionTimeAgo(v.created_at ?? v.createdAt),
+          topComment: String(
+            v.topComment?.text ?? v.top_comment?.text ?? v.latestComment?.text ?? '',
+          ).trim(),
           durationSeconds:
             typeof v.durationSeconds === 'number'
               ? v.durationSeconds
@@ -1437,9 +1878,22 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
     [router],
   );
 
+  const backLockRef = useRef(false);
   const goHomeFromVision = useCallback(() => {
-    router.navigate('/(tabs)/explore-screen' as never);
-  }, [router]);
+    if (backLockRef.current) return;
+    backLockRef.current = true;
+    setTimeout(() => {
+      backLockRef.current = false;
+    }, 450);
+    pauseAllPlayback();
+    if (returnTo === 'profile') {
+      router.navigate('/(tabs)/profile' as never);
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.navigate('/(tabs)/explore-screen' as never);
+    }
+  }, [router, returnTo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1470,6 +1924,14 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
       <StatusBar barStyle="dark-content" />
 
       <View style={[styles.vHeader, { height: topOffset + fx(60), paddingTop: topOffset }]}>
+        <Pressable
+          onPress={goHomeFromVision}
+          hitSlop={12}
+          accessibilityLabel="Back"
+          style={{ position: 'absolute', left: fx(14), top: topOffset + fx(2), width: fx(34), height: fx(34), alignItems: 'center', justifyContent: 'center' }}
+        >
+          <ChevronLeft size={fx(26)} color="#0D1117" />
+        </Pressable>
         <Pressable onPress={onShorts} hitSlop={10} style={styles.vTabBtn}>
           <Text style={[styles.topTitleText, { color: 'rgba(9,17,25,0.45)' }]}>Shorts</Text>
         </Pressable>
@@ -1478,52 +1940,106 @@ function VisionView({ onShorts }: { onShorts: () => void }) {
         </View>
       </View>
 
-      {loading && videos.length === 0 ? (
+      {(loading && videos.length === 0) || resolvingInitial ? (
         <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
           <ActivityIndicator size="small" color="#5F03FF" />
         </View>
+      ) : !activeVideo ? (
+        <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
+          <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>
+            No Vision videos available yet.
+          </Text>
+        </View>
       ) : (
-        <FlatList
-          data={videos}
-          keyExtractor={(it) => it.id}
-          refreshing={refreshing}
-          onRefresh={() => loadVisionFeed(true)}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-          initialNumToRender={2}
-          maxToRenderPerBatch={2}
-          windowSize={3}
-          removeClippedSubviews
+        <ScrollView
+          ref={scrollRef}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: tabBarH + fx(180) }}
-          ListFooterComponent={
-            !loading && videos.length > 0 ? (
-              <View style={{ paddingVertical: fx(20), alignItems: 'center' }}>
-                <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(12.5), color: '#667085' }}>
-                  You're all caught up · No more Vision videos
-                </Text>
-              </View>
-            ) : undefined
-          }
-          ListEmptyComponent={
-            <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
-              <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>
-                No Vision videos available yet.
-              </Text>
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadVisionFeed(true)} tintColor="#5F03FF" />}
+          contentContainerStyle={{ paddingBottom: tabBarH + fx(90) }}
+        >
+          <VisionHeroSection
+            key={activeVideo.id}
+            item={{ ...activeVideo, topComment: topCommentText || activeVideo.topComment }}
+            active={isFocused}
+            muted={muted}
+            onToggleMute={() => setMuted((m) => !m)}
+            onOpen={() => open(activeVideo)}
+            onComment={() => router.push(`/comments?postId=${encodeURIComponent(activeVideo.id)}` as never)}
+            onRemoved={(removedId) => setVideos((prev) => prev.filter((v) => v.id !== removedId))}
+          />
+
+          {moreLikeThis.length > 0 ? (
+            <View style={{ paddingHorizontal: fx(16), marginTop: fx(20) }}>
+              <Text style={[styles.vMoreTitle, { marginBottom: fx(12) }]}>More like this</Text>
+              {moreLikeThis.map((item) => {
+                const dur = formatDurationLabel(item.durationSeconds);
+                const itemThumb = item.thumbUri || posterFor(item.videoUri);
+                const itemMeta = `${formatCompactCount(item.viewsCount)} views${item.timeAgo ? ` · ${item.timeAgo}` : ''}`;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      setActiveVideoId(item.id);
+                      scrollRef.current?.scrollTo({ y: 0, animated: true });
+                    }}
+                    style={[
+                      styles.vCard,
+                      {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        padding: fx(10),
+                        marginBottom: fx(12),
+                        gap: fx(12),
+                      },
+                    ]}
+                  >
+                    <View style={[styles.vThumb, { width: fx(124), height: fx(74), backgroundColor: '#0D1117' }]}>
+                      {itemThumb ? (
+                        <Image source={{ uri: itemThumb }} style={styles.fill} contentFit="cover" />
+                      ) : null}
+                      {dur ? (
+                        <View
+                          style={{
+                            position: 'absolute',
+                            right: fx(5),
+                            bottom: fx(5),
+                            paddingHorizontal: fx(6),
+                            paddingVertical: fx(2),
+                            borderRadius: fx(4),
+                            backgroundColor: 'rgba(0,0,0,0.78)',
+                          }}
+                        >
+                          <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(10), color: '#FFFFFF' }}>
+                            {dur}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <View style={{ flex: 1, gap: fx(4) }}>
+                      {item.title ? (
+                        <Text style={styles.vMoreCardTitle} numberOfLines={2}>
+                          {item.title}
+                        </Text>
+                      ) : null}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(6), marginTop: fx(2) }}>
+                        <UserAvatar uri={item.avatar} size={fx(22)} />
+                        <Text style={[styles.vChannelName, { flex: 1 }]} numberOfLines={1}>
+                          {item.channel}
+                        </Text>
+                      </View>
+                      <Text style={styles.vMoreMeta} numberOfLines={1}>
+                        {itemMeta}
+                      </Text>
+                    </View>
+
+                    <PlayCircle size={fx(24)} color="#101318" strokeWidth={1.6} />
+                  </Pressable>
+                );
+              })}
             </View>
-          }
-          renderItem={({ item }) => (
-            <VisionPostCard
-              item={item}
-              active={isFocused && item.id === activeVideoId}
-              muted={muted}
-              onToggleMute={() => setMuted((m) => !m)}
-              onOpen={() => open(item)}
-              onComment={() => router.push(`/comments?postId=${encodeURIComponent(item.id)}` as never)}
-              onRemoved={(removedId) => setVideos((prev) => prev.filter((v) => v.id !== removedId))}
-            />
-          )}
-        />
+          ) : null}
+        </ScrollView>
       )}
     </View>
   );

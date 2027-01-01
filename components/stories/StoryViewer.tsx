@@ -25,12 +25,14 @@ import { Eye, Heart, MessageCircle, MoreVertical, Plus, Send, Trash2, X } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StoryUser, StoryViewerUser } from '../../data/stories';
 import { useAuth } from '../../hooks/useAuth';
+import { ReportModal } from '../safety/ReportModal';
 import { useFollowing } from '../../hooks/useFollowing';
 import { useStories } from '../../hooks/useStories';
 import { engagementV2Api, postsV2Api } from '../../services/infliqApi';
 import { realtime } from '../../services/realtimeClient';
 import { infliqFonts } from '../../theme';
 import { UserAvatar } from '../ui/UserAvatar';
+import { ShareToFriendsModal, type ShareTargetItem } from '../ui/ShareToFriendsModal';
 import { StoryHeader } from './StoryHeader';
 import { StoryLoveBurst } from './StoryLoveBurst';
 import { StoryMedia } from './StoryMedia';
@@ -72,8 +74,10 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
   const [manualPaused, setManualPaused] = useState(false);
   const [holdPaused, setHoldPaused] = useState(false);
   const [inputPaused, setInputPaused] = useState(false);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
   const [appPaused, setAppPaused] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
+  const [storyReportOpen, setStoryReportOpen] = useState(false);
   const [highlightMenuOpen, setHighlightMenuOpen] = useState(false);
   const [highlightCommentOpen, setHighlightCommentOpen] = useState(false);
   const [viewersLoading, setViewersLoading] = useState(false);
@@ -666,7 +670,16 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
               }
               onTogglePause={() => setManualPaused((p) => !p)}
               onToggleMute={() => setMuted((m) => !m)}
-              onMore={highlightConfig ? () => setHighlightMenuOpen(true) : undefined}
+              onMore={
+                highlightConfig
+                  ? () => setHighlightMenuOpen(true)
+                  : !isOwnStory
+                    ? () => {
+                        setManualPaused(true);
+                        setStoryReportOpen(true);
+                      }
+                    : undefined
+              }
               onClose={onClose}
               onOpenProfile={() => {
                 onClose();
@@ -793,9 +806,14 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={() => {
-                      Share.share({
-                        message: `Check out "${highlightConfig.title}" Highlight on INFLIQ!`,
-                      }).catch(() => {});
+                      setManualPaused(true);
+                      setShareItem({
+                        id: currentItem?.id || currentUser?.userId || 'highlight',
+                        title: highlightConfig.title || 'Story Highlight',
+                        author: currentUser?.username || 'INFLIQ',
+                        thumbnail: currentItem?.media,
+                        contentType: 'story',
+                      });
                     }}
                     style={styles.hlBarItem}
                     accessibilityLabel="Share"
@@ -1147,9 +1165,14 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
                   style={styles.hlMenuRow}
                   onPress={() => {
                     setHighlightMenuOpen(false);
-                    Share.share({
-                      message: `Check out "${highlightConfig.title}" Highlight on INFLIQ!`,
-                    }).catch(() => {});
+                    setManualPaused(true);
+                    setShareItem({
+                      id: currentItem?.id || currentUser?.userId || 'highlight',
+                      title: highlightConfig.title || 'Story Highlight',
+                      author: currentUser?.username || 'INFLIQ',
+                      thumbnail: currentItem?.media,
+                      contentType: 'story',
+                    });
                   }}
                 >
                   <Text style={styles.hlMenuText}>Share</Text>
@@ -1167,6 +1190,24 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
           </Modal>
         ) : null}
       </KeyboardAvoidingView>
+      <ReportModal
+        visible={storyReportOpen}
+        targetType="story"
+        targetId={currentItem.id}
+        targetLabel="story"
+        onClose={() => {
+          setStoryReportOpen(false);
+          setManualPaused(false);
+        }}
+      />
+      <ShareToFriendsModal
+        visible={!!shareItem}
+        item={shareItem}
+        onClose={() => {
+          setShareItem(null);
+          setManualPaused(false);
+        }}
+      />
     </Modal>
   );
 }

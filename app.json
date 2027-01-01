@@ -12,10 +12,16 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.infliq.app",
+      "bundleIdentifier": "com.infliq.social",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "NSCameraUsageDescription": "Infliq uses the camera for video calls and when you choose to record a video.",
         "NSMicrophoneUsageDescription": "Infliq uses the microphone for voice and video calls and voice messages.",
+        "NSPhotoLibraryUsageDescription": "Infliq uses your photo library so you can choose photos and videos to post.",
+        "NSPhotoLibraryAddUsageDescription": "Infliq saves media to your photo library when you export or download content.",
+        "NSLocationWhenInUseUsageDescription": "Infliq uses your location when you tag posts or view nearby map activity.",
+        "NSFaceIDUsageDescription": "Infliq uses Face ID to protect and unlock your account.",
+        "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
           "audio",
           "voip",
@@ -24,13 +30,14 @@
       }
     },
     "android": {
+      "versionCode": 3,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/adaptive-foreground.png",
         "backgroundImage": "./assets/brand/adaptive-background.png",
         "backgroundColor": "#13197D"
       },
-      "package": "com.infliq.app",
+      "package": "com.infliq.social",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
@@ -40,7 +47,8 @@
         "android.permission.USE_FULL_SCREEN_INTENT",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
-        "android.permission.MANAGE_OWN_CALLS"
+        "android.permission.MANAGE_OWN_CALLS",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
     "web": {
@@ -85,16 +93,28 @@
       "expo-notifications",
       "expo-callkit-telecom",
       "expo-audio",
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "static"
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
     },
-    "owner": "ashwadh1431",
+    "owner": "infliq",
     "extra": {
-      "router": {},
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
       "eas": {
-        "projectId": "391af1ff-9763-4fc8-bd61-eb04f77b8869"
+        "projectId": "d022beba-02e2-41bd-abeb-3bd22b1dad71"
       }
     }
   }

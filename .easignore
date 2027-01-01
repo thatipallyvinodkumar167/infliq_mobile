@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+
+# Native build artifacts (EAS runs prebuild on cloud)
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/.kotlin/
+ios/build/
+ios/Pods/
+*.apk
+*.aab
+*.ipa
+*.orig.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Secrets (keep GoogleService-Info.plist & google-services.json for EAS prebuild)
+.env
+.env.*
+!.env.example
+!env.example
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Logs & OS
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+coverage/

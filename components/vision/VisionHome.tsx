@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { Bookmark, MoreHorizontal, Play, Search, Upload } from 'lucide-react-native';
 import { fetchVisionFeed, mediaUrl, saveVision, type VisionVideo } from '../../services/vision';
 import { VideoSectionTabs, type VideoSection } from '../video/VideoSectionTabs';
+import { ShareToFriendsModal, type ShareTargetItem } from '../ui/ShareToFriendsModal';
 
 const CATEGORIES = ['All', 'Technology', 'Business', 'Education', 'Podcasts', 'Entertainment', 'Travel', 'Music', 'Sports', 'Gaming', 'Lifestyle'];
 const PROGRESS_KEY = 'vision_progress';
@@ -40,7 +41,7 @@ function when(iso: string) {
   return `${days}d ago`;
 }
 
-function Card({ video, onOpen, compact }: { video: VisionVideo; onOpen: (id: string) => void; compact?: boolean }) {
+function Card({ video, onOpen, onShare, compact }: { video: VisionVideo; onOpen: (id: string) => void; onShare: (v: VisionVideo) => void; compact?: boolean }) {
   const thumb = mediaUrl(video.thumbnail);
   return (
     <Pressable style={[styles.card, compact && styles.cardCompact]} onPress={() => onOpen(video.id)}>
@@ -55,7 +56,7 @@ function Card({ video, onOpen, compact }: { video: VisionVideo; onOpen: (id: str
             hitSlop={8}
             onPress={() => Alert.alert(video.title, undefined, [
               { text: video.saved ? 'Unsave' : 'Save', onPress: () => saveVision(video.id).catch((error) => Alert.alert('Could not save', error.message)) },
-              { text: 'Share', onPress: () => Share.share({ message: video.title }) },
+              { text: 'Share', onPress: () => onShare(video) },
               { text: 'Cancel', style: 'cancel' },
             ])}
           >
@@ -82,6 +83,7 @@ export function VisionHome({ section, onSection }: { section: VideoSection; onSe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [continueIds, setContinueIds] = useState<string[]>([]);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
 
   const load = useCallback(async (nextOffset: number, replace: boolean) => {
     setLoading(true);
@@ -157,7 +159,19 @@ export function VisionHome({ section, onSection }: { section: VideoSection; onSe
             {featured ? (
               <View>
                 <Text style={styles.heading}>Featured</Text>
-                <Card video={featured} onOpen={open} />
+                <Card
+                  video={featured}
+                  onOpen={open}
+                  onShare={(v) =>
+                    setShareItem({
+                      id: v.id,
+                      title: v.title,
+                      author: v.user?.name || 'Guest',
+                      thumbnail: mediaUrl(v.thumbnail) ? { uri: mediaUrl(v.thumbnail)! } : undefined,
+                      contentType: 'vision',
+                    })
+                  }
+                />
               </View>
             ) : null}
             {watching.length ? <Rail title="Continue watching" videos={watching} onOpen={open} /> : null}
@@ -179,10 +193,25 @@ export function VisionHome({ section, onSection }: { section: VideoSection; onSe
             {videos.length > 1 ? <Text style={styles.heading}>Recommended</Text> : null}
           </View>
         )}
-        renderItem={({ item }) => <Card video={item} onOpen={open} />}
+        renderItem={({ item }) => (
+          <Card
+            video={item}
+            onOpen={open}
+            onShare={(v) =>
+              setShareItem({
+                id: v.id,
+                title: v.title,
+                author: v.user?.name || 'Guest',
+                thumbnail: mediaUrl(v.thumbnail) ? { uri: mediaUrl(v.thumbnail)! } : undefined,
+                contentType: 'vision',
+              })
+            }
+          />
+        )}
         ListFooterComponent={loading && videos.length ? <ActivityIndicator color="#2563EB" style={{ margin: 20 }} /> : <View style={{ height: 110 }} />}
         contentContainerStyle={styles.list}
       />
+      <ShareToFriendsModal visible={!!shareItem} item={shareItem} onClose={() => setShareItem(null)} />
     </View>
   );
 }

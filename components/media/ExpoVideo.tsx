@@ -2,7 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { ActivityIndicator, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { createVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
-import { claimPlayback, isAppInForeground, releasePlayback } from '../../services/media/playbackManager';
+import { claimPlayback, isAppInForeground, onPauseAllPlayback, releasePlayback } from '../../services/media/playbackManager';
 
 export const ResizeMode = {
   COVER: 'cover',
@@ -34,6 +34,7 @@ type Props = {
   useNativeControls?: boolean;
   onPlaybackStatusUpdate?: (status: PlaybackStatus) => void;
   onVideoSize?: (size: { width: number; height: number }) => void;
+  onTimeUpdate?: (info: { currentTime: number; duration: number }) => void;
 };
 
 export type VideoHandle = {
@@ -41,6 +42,7 @@ export type VideoHandle = {
   playAsync: () => Promise<void>;
   replayAsync: () => Promise<void>;
   reloadAsync: () => Promise<void>;
+  seekAsync: (seconds: number) => Promise<void>;
 };
 
 const STALL_LIMIT_MS = 20000;
@@ -154,6 +156,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   useNativeControls = false,
   onPlaybackStatusUpdate,
   onVideoSize,
+  onTimeUpdate,
 }, ref) {
   const key = sourceKey(source);
   const parsed = useMemo<VideoSource | null>(() => {
@@ -169,6 +172,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   const shouldPlayRef = useRef(shouldPlay);
   const statusRef = useRef(onPlaybackStatusUpdate);
   const sizeRef = useRef(onVideoSize);
+  const timeUpdateRef = useRef(onTimeUpdate);
   const mountedRef = useRef(true);
   const isLoopingRef = useRef(isLooping);
   const isMutedRef = useRef(isMuted);
@@ -176,6 +180,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   shouldPlayRef.current = shouldPlay;
   statusRef.current = onPlaybackStatusUpdate;
   sizeRef.current = onVideoSize;
+  timeUpdateRef.current = onTimeUpdate;
   isLoopingRef.current = isLooping;
   isMutedRef.current = isMuted;
 
@@ -201,7 +206,16 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     }
     setPlayer(instance);
     const id = playerIdRef.current;
+    const offPauseAll = onPauseAllPlayback(() => {
+      try {
+        instance.muted = true;
+        instance.pause();
+      } catch {
+        // ignore
+      }
+    });
     return () => {
+      offPauseAll();
       releasePlayback(id);
       try {
         instance.muted = true;
@@ -235,9 +249,24 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     }
     const loadSub = player.addListener('sourceLoad', ({ availableVideoTracks }) => report(availableVideoTracks?.[0]?.size));
     const trackSub = player.addListener('videoTrackChange', ({ videoTrack }) => report(videoTrack?.size));
+    let timeSub: { remove: () => void } | null = null;
+    if (timeUpdateRef.current) {
+      try {
+        player.timeUpdateEventInterval = 0.25;
+        timeSub = player.addListener('timeUpdate', ({ currentTime }) => {
+          timeUpdateRef.current?.({
+            currentTime: Number.isFinite(currentTime) ? currentTime : 0,
+            duration: Number.isFinite(player.duration) ? player.duration : 0,
+          });
+        });
+      } catch {
+        // ignore
+      }
+    }
     return () => {
       loadSub.remove();
       trackSub.remove();
+      timeSub?.remove();
     };
   }, [player]);
 
@@ -300,6 +329,14 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
       }
     },
     reloadAsync: reload,
+    seekAsync: async (seconds: number) => {
+      if (!player) return;
+      try {
+        player.currentTime = Math.max(0, seconds);
+      } catch {
+        // ignore
+      }
+    },
   }), [player, parsed]);
 
   useEffect(() => {
@@ -321,9 +358,20 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
   }, [player, isMuted]);
 
   useEffect(() => {
-    if (!player || phase === 'error') return;
+    if (!player) return;
+    if (phase === 'error') {
+      releasePlayback(playerIdRef.current);
+      try {
+        player.muted = true;
+        player.pause();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
       if (shouldPlay && isAppInForeground()) {
+        player.muted = isMuted;
         claimPlayback(playerIdRef.current, () => {
           try {
             player.pause();
@@ -339,7 +387,7 @@ export const Video = forwardRef<VideoHandle, Props>(function Video({
     } catch {
       // ignore if native player already released
     }
-  }, [player, shouldPlay, phase === 'error']);
+  }, [player, shouldPlay, phase === 'error', isMuted]);
 
   useEffect(() => {
     if (!player) return;

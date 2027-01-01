@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,6 +15,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { pickMediaSafely } from '../../services/media/uploadService';
 import {
@@ -28,15 +31,20 @@ import {
   MessageCircle,
   Music,
   Plus,
+  RotateCcw,
+  RotateCw,
   Share2,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Type,
   Users,
   X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Video as ExpoVideo } from '../media/ExpoVideo';
+import { AUDIO_TRACKS, AudioPickerModal, type AudioTrack } from './AudioPickerModal';
+import { DraggableTextOverlay, type TextOverlayItem } from './DraggableTextOverlay';
 import { fx, infliqFonts } from '../../theme';
 
 type EditorTab = 'none' | 'audio' | 'text' | 'overlay' | 'filter' | 'edit' | 'ratio';
@@ -57,13 +65,6 @@ export const FILTER_PRESETS: PostFilterPreset[] = [
   { id: 'bw', label: 'Mono', tint: '#1C1C1E', opacity: 0.42 },
   { id: 'sunset', label: 'Sunset', tint: '#FF2D55', opacity: 0.22 },
   { id: 'emerald', label: 'Fresh', tint: '#34C759', opacity: 0.18 },
-];
-
-const SUGGESTED_AUDIO = [
-  { id: 'a1', title: 'Feel My Love', artist: 'K.K.' },
-  { id: 'a2', title: 'Midnight Acoustic', artist: 'Maya Lin' },
-  { id: 'a3', title: 'Deccan Sunrise', artist: 'Aarav Beats' },
-  { id: 'a4', title: 'Lo-Fi Chill', artist: 'INFLIQ Studio' },
 ];
 
 const OVERLAY_BADGES = ['🔥 Trending', '✨ INFLIQ', '📍 Hyderabad', '🎵 Vibes', '💜 Creator'];
@@ -90,6 +91,7 @@ export interface PostPublishOptions {
   filterId: string;
   audioLabel: string | null;
   overlayText: string;
+  textOverlays?: TextOverlayItem[];
   sticker: string | null;
   ratio: string;
 }
@@ -126,10 +128,16 @@ export function PostEditorModal({
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<'edit' | 'details' | 'preview'>('edit');
   const [activeTool, setActiveTool] = useState<EditorTab>('filter');
-  const [selectedAudio, setSelectedAudio] = useState<(typeof SUGGESTED_AUDIO)[number] | null>(SUGGESTED_AUDIO[0]);
+  const [selectedAudio, setSelectedAudio] = useState<AudioTrack | null>(AUDIO_TRACKS[0]);
+  const [audioPickerOpen, setAudioPickerOpen] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<PostFilterPreset>(FILTER_PRESETS[0]);
-  const [overlayText, setOverlayText] = useState('');
-  const [textColor, setTextColor] = useState('#FFFFFF');
+  const [textOverlays, setTextOverlays] = useState<TextOverlayItem[]>([]);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [previewCanvasSize, setPreviewCanvasSize] = useState({ width: 0, height: 0 });
+  const [draggingText, setDraggingText] = useState(false);
+  const [textInTrash, setTextInTrash] = useState(false);
+  const textInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
   const [sticker, setSticker] = useState<string | null>(null);
   const [brightnessDim, setBrightnessDim] = useState(0); // 0 to 0.45
   const [ratioIdx, setRatioIdx] = useState(0);
@@ -145,12 +153,39 @@ export function PostEditorModal({
   const [allowSharing, setAllowSharing] = useState(true);
   const [allowRemix, setAllowRemix] = useState(true);
   const [coverUri, setCoverUri] = useState<string | null>(null);
+  const [acceptedRules, setAcceptedRules] = useState(false);
+  const editorRouter = useRouter();
 
   const supportsPrePublish = modeLabel === 'POST' || modeLabel === 'VIDEO' || modeLabel === 'SHORT';
 
   useEffect(() => {
     if (!visible) setStep('edit');
   }, [visible]);
+
+  useEffect(() => {
+    AsyncStorage.getItem('infliq_posting_rules_accepted')
+      .then((val) => {
+        if (val === 'true') setAcceptedRules(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleAcceptedRules = () => {
+    const next = !acceptedRules;
+    setAcceptedRules(next);
+    AsyncStorage.setItem('infliq_posting_rules_accepted', next ? 'true' : 'false').catch(() => {});
+  };
+
+  const handlePublishPress = () => {
+    if (!acceptedRules) {
+      Alert.alert(
+        'Accept Content Rules',
+        'Please agree to INFLIQ Terms & Community Content Rules before publishing.',
+      );
+      return;
+    }
+    onPublish(buildPublishOpts());
+  };
 
   const buildPublishOpts = (): PostPublishOptions => ({
     caption: caption.trim(),
@@ -173,10 +208,42 @@ export function PostEditorModal({
     coverUri,
     filterId: selectedFilter.id,
     audioLabel: selectedAudio ? `${selectedAudio.title} · ${selectedAudio.artist}` : null,
-    overlayText: overlayText.trim(),
+    overlayText: textOverlays.map((t) => t.text.trim()).filter(Boolean).join(' '),
+    textOverlays: textOverlays.filter((t) => t.text.trim().length > 0),
     sticker,
     ratio: ratio.label,
   });
+
+  const activeTextOverlay = textOverlays.find((t) => t.id === selectedTextId) || null;
+
+  const updateTextOverlay = (id: string, patch: Partial<TextOverlayItem>) => {
+    setTextOverlays((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  };
+
+  const addNewTextOverlay = (initialText = '') => {
+    const id = `txt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const next: TextOverlayItem = {
+      id,
+      text: initialText,
+      color: '#FFFFFF',
+      bgColor: 'rgba(0,0,0,0.45)',
+      fontFamily: infliqFonts.bold,
+      fontSize: 20,
+      align: 'center',
+      xRatio: 0.5,
+      yRatio: 0.5,
+      scale: 1,
+      rotation: 0,
+    };
+    setTextOverlays((prev) => [...prev, next]);
+    setSelectedTextId(id);
+    return id;
+  };
+
+  const deleteTextOverlay = (id: string) => {
+    setTextOverlays((prev) => prev.filter((t) => t.id !== id));
+    setSelectedTextId((cur) => (cur === id ? null : cur));
+  };
 
   const pickCoverImage = async () => {
     const res = await pickMediaSafely({
@@ -328,6 +395,37 @@ export function PostEditorModal({
               <SettingToggle label="Allow sharing" value={allowSharing} onChange={setAllowSharing} />
               <SettingToggle label="Allow remixing" value={allowRemix} onChange={setAllowRemix} last />
             </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: fx(10), marginTop: fx(14), paddingHorizontal: fx(2) }}>
+              <TouchableOpacity
+                onPress={toggleAcceptedRules}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: acceptedRules }}
+                style={{
+                  width: fx(20),
+                  height: fx(20),
+                  borderRadius: fx(6),
+                  borderWidth: 1.5,
+                  borderColor: acceptedRules ? '#5F03FF' : '#98A2B3',
+                  backgroundColor: acceptedRules ? '#5F03FF' : 'transparent',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginTop: fx(2),
+                }}
+              >
+                {acceptedRules ? <Text style={{ color: '#FFFFFF', fontSize: fx(12), fontWeight: '700' }}>✓</Text> : null}
+              </TouchableOpacity>
+              <Text style={{ flex: 1, fontFamily: infliqFonts.regular, fontSize: fx(12.5), lineHeight: fx(18), color: '#667085' }}>
+                I confirm my content follows INFLIQ{' '}
+                <Text
+                  onPress={() => editorRouter.push('/settings/terms' as never)}
+                  style={{ color: '#5F03FF', fontFamily: infliqFonts.semiBold, textDecorationLine: 'underline' }}
+                >
+                  Terms & Community Content Rules
+                </Text>
+                .
+              </Text>
+            </View>
           </ScrollView>
 
           <View style={[styles.detailsFooter, { paddingBottom: Math.max(insets.bottom, fx(12)) }]}>
@@ -346,7 +444,7 @@ export function PostEditorModal({
             ) : null}
             <TouchableOpacity
               disabled={publishing || savingDraft}
-              onPress={() => onPublish(buildPublishOpts())}
+              onPress={handlePublishPress}
               style={[styles.publishBtn, publishing && { opacity: 0.7 }]}
             >
               {publishing ? (
@@ -398,7 +496,13 @@ export function PostEditorModal({
                 <Text style={styles.previewPillText}>{opts.visibility.toUpperCase()}</Text>
               </View>
             </View>
-            <View style={{ width: '100%', aspectRatio: ratio.aspect, borderRadius: fx(16), overflow: 'hidden', backgroundColor: '#000' }}>
+            <View
+              onLayout={(e) => {
+                const { width: w, height: h } = e.nativeEvent.layout;
+                if (w > 0 && h > 0) setPreviewCanvasSize({ width: w, height: h });
+              }}
+              style={{ width: '100%', aspectRatio: ratio.aspect, borderRadius: fx(16), overflow: 'hidden', backgroundColor: '#000' }}
+            >
               {opts.coverUri ? (
                 <Image source={{ uri: opts.coverUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
               ) : visible && step === 'preview' && isVideo && typeof previewSource === 'object' && 'uri' in previewSource ? (
@@ -406,6 +510,45 @@ export function PostEditorModal({
               ) : (
                 <Image source={previewSource} style={StyleSheet.absoluteFill} contentFit="cover" />
               )}
+              {previewCanvasSize.width > 0 &&
+                textOverlays
+                  .filter((t) => t.text.trim().length > 0)
+                  .map((t) => (
+                    <View
+                      key={`prev-txt-${t.id}`}
+                      pointerEvents="none"
+                      style={{
+                        position: 'absolute',
+                        width: 240,
+                        left: t.xRatio * previewCanvasSize.width,
+                        top: t.yRatio * previewCanvasSize.height,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        transform: [
+                          { translateX: -120 },
+                          { translateY: -22 },
+                          { scale: t.scale },
+                          { rotate: `${t.rotation}deg` },
+                        ],
+                      }}
+                    >
+                      <View style={{ paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, maxWidth: 230, backgroundColor: t.bgColor }}>
+                        <Text
+                          style={{
+                            color: t.color,
+                            fontFamily: t.fontFamily,
+                            fontSize: t.fontSize,
+                            textAlign: t.align,
+                            textShadowColor: 'rgba(0,0,0,0.45)',
+                            textShadowOffset: { width: 0, height: 1 },
+                            textShadowRadius: 3,
+                          }}
+                        >
+                          {t.text}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: fx(4) }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(16) }}>
@@ -464,7 +607,7 @@ export function PostEditorModal({
 
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => setActiveTool((t) => (t === 'audio' ? 'none' : 'audio'))}
+            onPress={() => setAudioPickerOpen(true)}
             style={styles.audioPill}
           >
             <Music size={15} color="#FFFFFF" />
@@ -480,7 +623,13 @@ export function PostEditorModal({
 
         {/* Center Media Preview */}
         <View style={styles.previewArea}>
-          <View style={[styles.previewFrame, { aspectRatio: ratio.aspect }]}>
+          <View
+            onLayout={(e) => {
+              const { width: w, height: h } = e.nativeEvent.layout;
+              if (w > 0 && h > 0) setCanvasSize({ width: w, height: h });
+            }}
+            style={[styles.previewFrame, { aspectRatio: ratio.aspect }]}
+          >
             {visible && step === 'edit' && isVideo && typeof previewSource === 'object' && previewSource?.uri ? (
               <ExpoVideo
                 key={`edit-${previewSource.uri}`}
@@ -506,9 +655,47 @@ export function PostEditorModal({
                 style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: brightnessDim }]}
               />
             ) : null}
-            {overlayText.trim() ? (
-              <View style={styles.textOverlayWrap}>
-                <Text style={[styles.textOverlay, { color: textColor }]}>{overlayText}</Text>
+            {textOverlays.map((item) => (
+              <DraggableTextOverlay
+                key={item.id}
+                item={item}
+                canvasSize={canvasSize}
+                selected={selectedTextId === item.id}
+                onSelect={(id) => setSelectedTextId(id)}
+                onDoubleTap={(id) => {
+                  setSelectedTextId(id);
+                  setActiveTool('text');
+                  setTimeout(() => textInputRef.current?.focus(), 80);
+                }}
+                onChange={updateTextOverlay}
+                onDragStateChange={(dragging, inTrash) => {
+                  setDraggingText(dragging);
+                  setTextInTrash(inTrash);
+                }}
+                onDelete={deleteTextOverlay}
+              />
+            ))}
+            {draggingText ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  bottom: 12,
+                  alignSelf: 'center',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: textInTrash ? '#EF4444' : 'rgba(0,0,0,0.68)',
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 20,
+                  zIndex: 25,
+                }}
+              >
+                <Trash2 size={16} color="#FFFFFF" />
+                <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: 12, color: '#FFFFFF' }}>
+                  {textInTrash ? 'Release to delete' : 'Drag here to delete'}
+                </Text>
               </View>
             ) : null}
             {sticker ? (
@@ -546,12 +733,12 @@ export function PostEditorModal({
               <X size={14} color="#FFFFFF" />
               <Text style={styles.chipText}>No Audio</Text>
             </TouchableOpacity>
-            {SUGGESTED_AUDIO.map((a) => {
+            {AUDIO_TRACKS.map((a) => {
               const active = selectedAudio?.id === a.id;
               return (
                 <TouchableOpacity
                   key={a.id}
-                  onPress={() => setSelectedAudio(a)}
+                  onPress={() => setAudioPickerOpen(true)}
                   style={[styles.chipBtn, active && styles.chipBtnActive]}
                 >
                   <Music size={14} color="#FFFFFF" />
@@ -562,26 +749,130 @@ export function PostEditorModal({
           </ScrollView>
         ) : activeTool === 'text' ? (
           <View style={styles.inputDrawer}>
-            <TextInput
-              value={overlayText}
-              onChangeText={setOverlayText}
-              placeholder="Add text on your post..."
-              placeholderTextColor="#9CA3AF"
-              style={styles.drawerInput}
-            />
-            <View style={{ flexDirection: 'row', gap: fx(8) }}>
-              {['#FFFFFF', '#FF3B5C', '#EAFF00', '#5F03FF'].map((c) => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: fx(8), width: '100%' }}>
+              <TextInput
+                ref={textInputRef}
+                value={activeTextOverlay?.text ?? ''}
+                onChangeText={(val) => {
+                  if (activeTextOverlay) {
+                    updateTextOverlay(activeTextOverlay.id, { text: val });
+                  } else if (val.length > 0) {
+                    addNewTextOverlay(val);
+                  }
+                }}
+                placeholder="Type text, then drag anywhere on media..."
+                placeholderTextColor="#9CA3AF"
+                style={[styles.drawerInput, { flex: 1 }]}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  addNewTextOverlay('Text');
+                  setTimeout(() => textInputRef.current?.focus(), 60);
+                }}
+                style={[styles.chipBtn, styles.chipBtnActive, { height: fx(40) }]}
+              >
+                <Plus size={14} color="#FFFFFF" />
+                <Text style={styles.chipText}>Add</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: fx(8), alignItems: 'center' }}>
+              {['#FFFFFF', '#FF3B5C', '#EAFF00', '#5F03FF', '#22C55E', '#101828'].map((c) => (
                 <TouchableOpacity
                   key={c}
-                  onPress={() => setTextColor(c)}
+                  onPress={() => {
+                    if (activeTextOverlay) updateTextOverlay(activeTextOverlay.id, { color: c });
+                  }}
                   style={[
                     styles.colorDot,
                     { backgroundColor: c },
-                    textColor === c && { borderWidth: 2, borderColor: '#FFFFFF' },
+                    activeTextOverlay?.color === c && { borderWidth: 2, borderColor: '#FFFFFF' },
                   ]}
                 />
               ))}
-            </View>
+
+              <TouchableOpacity
+                onPress={() => {
+                  if (!activeTextOverlay) return;
+                  const bgs = ['rgba(0,0,0,0.45)', '#101828', '#5F03FF', '#FFFFFF', 'transparent'];
+                  const idx = bgs.indexOf(activeTextOverlay.bgColor);
+                  updateTextOverlay(activeTextOverlay.id, { bgColor: bgs[(idx + 1) % bgs.length] });
+                }}
+                style={styles.chipBtn}
+              >
+                <Text style={styles.chipText}>Bg</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  if (!activeTextOverlay) return;
+                  const fonts = [infliqFonts.bold, infliqFonts.regular, 'serif', 'monospace'];
+                  const idx = fonts.indexOf(activeTextOverlay.fontFamily);
+                  updateTextOverlay(activeTextOverlay.id, { fontFamily: fonts[(idx + 1) % fonts.length] });
+                }}
+                style={styles.chipBtn}
+              >
+                <Text style={styles.chipText}>Font</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  if (!activeTextOverlay) return;
+                  const aligns: Array<'left' | 'center' | 'right'> = ['center', 'left', 'right'];
+                  const idx = aligns.indexOf(activeTextOverlay.align);
+                  updateTextOverlay(activeTextOverlay.id, { align: aligns[(idx + 1) % aligns.length] });
+                }}
+                style={styles.chipBtn}
+              >
+                <Text style={styles.chipText}>Align</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  if (activeTextOverlay) {
+                    updateTextOverlay(activeTextOverlay.id, {
+                      fontSize: Math.max(12, activeTextOverlay.fontSize - 2),
+                    });
+                  }
+                }}
+                style={styles.chipBtn}
+              >
+                <Text style={styles.chipText}>A-</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  if (activeTextOverlay) {
+                    updateTextOverlay(activeTextOverlay.id, {
+                      fontSize: Math.min(44, activeTextOverlay.fontSize + 2),
+                    });
+                  }
+                }}
+                style={styles.chipBtn}
+              >
+                <Text style={styles.chipText}>A+</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  if (activeTextOverlay) {
+                    updateTextOverlay(activeTextOverlay.id, { rotation: activeTextOverlay.rotation - 15 });
+                  }
+                }}
+                style={styles.chipBtn}
+              >
+                <RotateCcw size={14} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  if (activeTextOverlay) {
+                    updateTextOverlay(activeTextOverlay.id, { rotation: activeTextOverlay.rotation + 15 });
+                  }
+                }}
+                style={styles.chipBtn}
+              >
+                <RotateCw size={14} color="#FFFFFF" />
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         ) : activeTool === 'overlay' ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.drawerRow}>
@@ -638,7 +929,13 @@ export function PostEditorModal({
               <TouchableOpacity
                 key={t.key}
                 activeOpacity={0.8}
-                onPress={() => setActiveTool((cur) => (cur === t.key ? 'none' : t.key))}
+                onPress={() => {
+                  if (t.key === 'audio') {
+                    setAudioPickerOpen(true);
+                  } else {
+                    setActiveTool((cur) => (cur === t.key ? 'none' : t.key));
+                  }
+                }}
                 style={[styles.toolBtn, active && styles.toolBtnActive]}
               >
                 {t.icon}
@@ -677,6 +974,13 @@ export function PostEditorModal({
           </TouchableOpacity>
         </View>
       </View>
+
+      <AudioPickerModal
+        visible={audioPickerOpen}
+        initialTrack={selectedAudio}
+        onClose={() => setAudioPickerOpen(false)}
+        onConfirm={(track) => setSelectedAudio(track)}
+      />
     </Modal>
   );
 }

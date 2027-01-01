@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { posterFor, Video } from '../media/ExpoVideo';
+import { ShareToFriendsModal, type ShareTargetItem } from '../ui/ShareToFriendsModal';
 import { InfliqHeader } from '../InfliqHeader';
 import { MockFeedPost, MockStory } from '../../data/mockFeed';
 import { getImageUrl, postsAPI, storiesAPI } from '../../services/api';
@@ -176,6 +177,7 @@ export function PostCard({
   onToggleLike,
   onToggleSave,
   onOpenComments,
+  onOpenShare,
   onOpenReport,
   onOpenTag,
 }: {
@@ -189,6 +191,7 @@ export function PostCard({
   onToggleLike: () => void;
   onToggleSave: () => void;
   onOpenComments: () => void;
+  onOpenShare?: () => void;
   onOpenReport?: () => void;
   onOpenTag: (tag: string) => void;
 }) {
@@ -281,7 +284,7 @@ export function PostCard({
       <View style={styles.actionRow}>
         <Pressable onPress={onToggleLike} style={styles.actionIcon}><Heart size={24} color={state.liked ? '#EF4444' : '#111'} fill={state.liked ? '#EF4444' : 'transparent'} /></Pressable>
         <Pressable onPress={onOpenComments} style={styles.actionIcon}><MessageCircle size={24} color="#111" /></Pressable>
-        <Pressable onPress={() => Share.share({ message: `${post.username}: ${post.caption}` })} style={styles.actionIcon}><Share2 size={22} color="#111" /></Pressable>
+        <Pressable onPress={() => onOpenShare ? onOpenShare() : Share.share({ message: `${post.username}: ${post.caption}` })} style={styles.actionIcon}><Share2 size={22} color="#111" /></Pressable>
         <Pressable onPress={onToggleSave} style={styles.save}><Bookmark size={24} color="#111" fill={state.saved ? '#111' : 'transparent'} /></Pressable>
       </View>
       <Text style={styles.likes}>{state.likes.toLocaleString()} likes</Text>
@@ -443,6 +446,7 @@ export default function FeedScreen() {
   const insets = useSafeAreaInsets();
   const maxVideoHeight = Math.max(width, height - insets.top - HEADER_HEIGHT - TAB_BAR_HEIGHT - POST_CHROME_HEIGHT);
   const [muted, setMuted] = useState(true);
+  const [shareItem, setShareItem] = useState<ShareTargetItem | null>(null);
   const [screenFocused, setScreenFocused] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [storyIndex, setStoryIndex] = useState<number | null>(null);
@@ -600,6 +604,15 @@ export default function FeedScreen() {
               request.catch(() => update(item.id, () => base));
             }}
             onOpenComments={() => setCommentPostId(item.id)}
+            onOpenShare={() =>
+              setShareItem({
+                id: item.id,
+                title: item.caption || '',
+                author: item.username,
+                thumbnail: item.image ? { uri: item.image } : undefined,
+                contentType: item.videoUrl ? 'reel' : 'post',
+              })
+            }
             onOpenReport={() => setReportMenuPostId(item.id)}
             onOpenTag={(tag) => router.push(`/hashtag/${encodeURIComponent(tag.replace('#', ''))}`)}
           />
@@ -706,6 +719,7 @@ export default function FeedScreen() {
           </View>
         </View>
       </Modal>
+      <ShareToFriendsModal visible={!!shareItem} item={shareItem} onClose={() => setShareItem(null)} />
     </View>
   );
 }

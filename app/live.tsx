@@ -17,6 +17,8 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Flag } from 'lucide-react-native';
+import { ReportModal } from '../components/safety/ReportModal';
 import { useAuth } from '../hooks/useAuth';
 import { useSFURoom } from '../hooks/useSFURoom';
 import { fx, infliqFonts } from '../theme';
@@ -93,7 +95,7 @@ function FloatingHeart({ index, burst }: { index: number; burst: number }) {
 
 export default function GoLiveScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ title?: string }>();
+  const params = useLocalSearchParams<{ title?: string; roomId?: string; hostId?: string }>();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const hostName = (user as any)?.displayName || user?.name || user?.username || 'Live Host';
@@ -108,6 +110,7 @@ export default function GoLiveScreen() {
   const muted = !publishAudio;
   const [messages, setMessages] = useState(INITIAL);
   const [draft, setDraft] = useState('');
+  const [reportOpen, setReportOpen] = useState(false);
   const [burst, setBurst] = useState(0);
   const chatRef = useRef<any>(null);
   const shift = Math.max(insets.top, fx(28)) - fx(28);
@@ -162,7 +165,14 @@ export default function GoLiveScreen() {
         </Text>
       </View>
 
-      {/* Mute + close */}
+      {/* Report + Mute + close */}
+      <Pressable
+        onPress={() => setReportOpen(true)}
+        style={{ position: 'absolute', left: fx(232), top: y(26), width: fx(40), height: fx(40), borderRadius: fx(20), backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' }}
+        accessibilityLabel="Report live stream"
+      >
+        <Flag size={18} color="#FFFFFF" />
+      </Pressable>
       <Pressable onPress={togglePublishAudio} style={{ position: 'absolute', left: fx(272), top: y(10) }} accessibilityLabel={muted ? 'Unmute' : 'Mute'}>
         <Image source={A.muteCircle} style={{ width: fx(84), height: fx(84) }} />
         <Image source={A.mute} style={{ position: 'absolute', left: fx(32), top: fx(33.09), width: fx(20.13), height: fx(20.72), opacity: muted ? 1 : 0.6 }} />
@@ -232,6 +242,13 @@ export default function GoLiveScreen() {
           <Image source={A.fingerLove} style={{ width: fx(21.38), height: fx(30.4) }} />
         </Pressable>
       </View>
+      <ReportModal
+        visible={reportOpen}
+        targetType="live"
+        targetId={String(params.roomId || params.hostId || hostName || 'live-stream')}
+        targetLabel="live stream"
+        onClose={() => setReportOpen(false)}
+      />
     </KeyboardAvoidingView>
   );
 }

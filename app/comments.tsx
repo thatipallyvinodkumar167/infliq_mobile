@@ -3,6 +3,8 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, Sc
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Flag } from 'lucide-react-native';
+import { ReportModal } from '../components/safety/ReportModal';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { showInfliqToast } from '../components/ui/InfliqToast';
 import { CommentsSkeleton } from '../components/ui/Skeleton';
@@ -83,10 +85,12 @@ export default function CommentsScreen() {
 
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(!!postId);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const [reaction, setReaction] = useState<ReactionType | null>(null);
   const [parentId, setParentId] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState('');
+  const [reportCommentId, setReportCommentId] = useState<string | null>(null);
 
   const loadComments = useCallback(async () => {
     if (!postId) {
@@ -94,6 +98,7 @@ export default function CommentsScreen() {
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
       const res: any = await engagementV2Api.getComments(postId, 'newest');
       const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
@@ -117,7 +122,20 @@ export default function CommentsScreen() {
         return next;
       });
     } catch (err: any) {
-      showInfliqToast({ title: 'Comments Error', message: err?.message || 'Unable to load comments.', kind: 'error' });
+      const status = err?.status;
+      const code = err?.code;
+      const msg =
+        code === 'PRIVATE_ACCOUNT'
+          ? 'This account is private.'
+          : code === 'PRIVATE_COMMUNITY'
+            ? 'Join this community to see this post.'
+            : status === 404
+              ? 'This post is no longer available.'
+              : status === 503
+                ? 'Please try again.'
+                : err?.message || 'Unable to load comments.';
+      setLoadError(msg);
+      showInfliqToast({ title: 'Comments', message: msg, kind: 'error' });
     } finally {
       setLoading(false);
     }
@@ -186,6 +204,10 @@ export default function CommentsScreen() {
           >
             {loading ? (
               <CommentsSkeleton />
+            ) : loadError ? (
+              <Text style={{ padding: fx(24), textAlign: 'center', fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>
+                {loadError}
+              </Text>
             ) : comments.length === 0 ? (
               <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', textAlign: 'center', marginTop: fx(40) }}>
                 No comments yet. Be the first to comment!
@@ -276,6 +298,14 @@ export default function CommentsScreen() {
                       <Image source={A.reply} style={{ width: fx(28), height: fx(28) }} />
                     </Pressable>
                     <Text style={[styles.count, { left: fx(345), top: fx(36) }]}>{String(c.replies)}</Text>
+                    <Pressable
+                      onPress={() => setReportCommentId(c.id)}
+                      hitSlop={8}
+                      accessibilityLabel="Report comment"
+                      style={{ position: 'absolute', left: fx(378), top: fx(10), width: fx(22), height: fx(22), alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Flag size={14} color="#98A2B3" />
+                    </Pressable>
                   </View>
                 );
               })
@@ -335,6 +365,13 @@ export default function CommentsScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+      <ReportModal
+        visible={!!reportCommentId}
+        targetType="comment"
+        targetId={reportCommentId || ''}
+        targetLabel="comment"
+        onClose={() => setReportCommentId(null)}
+      />
     </View>
   );
 }

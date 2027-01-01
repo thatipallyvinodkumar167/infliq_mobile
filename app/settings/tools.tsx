@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
+import { ChevronRight, PauseCircle, RotateCcw, Trash2, Wifi } from 'lucide-react-native';
 import { useAuth } from '../../hooks/useAuth';
 import { engagementV2Api, postsV2Api, usersV2Api, type AccountType } from '../../services/infliqApi';
-import { fx, infliqFonts } from '../../theme';
-import { C, Group, Intro, Row, SectionDivider, SettingsPage, settingsIcons, useToggles } from '../../components/ui/SettingsKit';
+import { fx, infliqFonts, useTheme } from '../../theme';
+import { C, Group, Intro, Row, SettingsPage, settingsIcons, Switch, useToggles } from '../../components/ui/SettingsKit';
 
 const I = {
   activity: require('../../assets/figma/settings/activity.svg'),
@@ -204,11 +205,38 @@ export default function Tools() {
     ]);
 
   return (
-    <SettingsPage title="Tools" section="More info & Support" note="Manage your account type, data exports, and account lifecycle.">
+    <SettingsPage title="Tools" section="Tools & Data" note="Manage your account type, data exports, and account lifecycle.">
       <Intro heading="Account Tools" text="Manage your account type, saved content, data exports, and account status." />
 
+      {/* Quick Content Summary Strip */}
+      <View style={{ flexDirection: 'row', gap: fx(10) }}>
+        {[
+          { label: 'Saved', value: savedCount, onPress: () => router.push('/(tabs)/profile' as never) },
+          { label: 'Archive', value: archivedCount, onPress: () => setArchivedOpen(true) },
+          { label: 'Stories', value: String(storyArchiveList.length), onPress: () => setStoryArchiveOpen(true) },
+        ].map((stat) => (
+          <Pressable
+            key={stat.label}
+            onPress={stat.onPress}
+            style={{
+              flex: 1,
+              backgroundColor: '#FFFFFF',
+              borderRadius: fx(14),
+              borderWidth: 1,
+              borderColor: '#EAECF0',
+              paddingVertical: fx(12),
+              alignItems: 'center',
+              gap: fx(2),
+            }}
+          >
+            <Text style={{ fontFamily: infliqFonts.bold, fontSize: fx(17), color: '#5F03FF' }}>{stat.value}</Text>
+            <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(11.5), color: '#667085' }}>{stat.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
       {loading ? (
-        <View style={{ paddingVertical: fx(16), alignItems: 'center' }}>
+        <View style={{ paddingVertical: fx(12), alignItems: 'center' }}>
           <ActivityIndicator size="small" color={C.action} />
         </View>
       ) : null}
@@ -262,8 +290,6 @@ export default function Tools() {
         />
       </Group>
 
-      <SectionDivider />
-
       <Group heading={`Data & storage (${exports.length} exports)`}>
         <Row
           icon={I.download}
@@ -291,30 +317,89 @@ export default function Tools() {
           chevron
           onPress={clearCache}
         />
-        <Row label="Data saver" detail="Use less mobile data for videos" toggle={t('dataSaver')} />
+        <Pressable
+          onPress={() => t('dataSaver').onChange(!t('dataSaver').value)}
+          style={{
+            minHeight: fx(58),
+            paddingVertical: fx(12),
+            paddingHorizontal: fx(14),
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: fx(12),
+          }}
+        >
+          <View style={{ width: fx(36), height: fx(36), borderRadius: fx(10), backgroundColor: '#FFF7ED', alignItems: 'center', justifyContent: 'center' }}>
+            <Wifi size={fx(18)} color="#EA580C" />
+          </View>
+          <View style={{ flex: 1, gap: fx(2) }}>
+            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14.5), color: '#101828' }}>Data saver</Text>
+            <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), color: '#667085' }}>Use less mobile data for videos</Text>
+          </View>
+          <Switch value={t('dataSaver').value} onChange={t('dataSaver').onChange} />
+        </Pressable>
       </Group>
 
-      <SectionDivider />
-
       <Group heading="Account status">
-        <Row
-          label="Temporarily deactivate account"
-          detail="Hide your profile until you log back in"
-          chevron
+        <Pressable
           onPress={handleDeactivate}
-        />
-        <Row
-          label="Delete account"
-          detail="Schedule permanent deletion (30-day grace)"
-          chevron
+          style={{
+            minHeight: fx(58),
+            paddingVertical: fx(12),
+            paddingHorizontal: fx(14),
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: fx(12),
+          }}
+        >
+          <View style={{ width: fx(36), height: fx(36), borderRadius: fx(10), backgroundColor: '#FFFBEB', alignItems: 'center', justifyContent: 'center' }}>
+            <PauseCircle size={fx(18)} color="#D97706" />
+          </View>
+          <View style={{ flex: 1, gap: fx(2) }}>
+            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14.5), color: '#101828' }}>Temporarily deactivate account</Text>
+            <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), color: '#667085' }}>Hide your profile until you log back in</Text>
+          </View>
+          <ChevronRight size={fx(18)} color="#667085" />
+        </Pressable>
+        <Pressable
           onPress={handleDeleteAccount}
-        />
-        <Row
-          label="Cancel scheduled deletion"
-          detail="Keep your account if deletion is pending"
-          chevron
+          style={{
+            minHeight: fx(58),
+            paddingVertical: fx(12),
+            paddingHorizontal: fx(14),
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: fx(12),
+          }}
+        >
+          <View style={{ width: fx(36), height: fx(36), borderRadius: fx(10), backgroundColor: '#FEF2F2', alignItems: 'center', justifyContent: 'center' }}>
+            <Trash2 size={fx(18)} color="#DC2626" />
+          </View>
+          <View style={{ flex: 1, gap: fx(2) }}>
+            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14.5), color: '#DC2626' }}>Delete account</Text>
+            <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), color: '#667085' }}>Schedule permanent deletion (30-day grace)</Text>
+          </View>
+          <ChevronRight size={fx(18)} color="#DC2626" />
+        </Pressable>
+        <Pressable
           onPress={handleCancelDeletion}
-        />
+          style={{
+            minHeight: fx(58),
+            paddingVertical: fx(12),
+            paddingHorizontal: fx(14),
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: fx(12),
+          }}
+        >
+          <View style={{ width: fx(36), height: fx(36), borderRadius: fx(10), backgroundColor: '#ECFDF5', alignItems: 'center', justifyContent: 'center' }}>
+            <RotateCcw size={fx(18)} color="#059669" />
+          </View>
+          <View style={{ flex: 1, gap: fx(2) }}>
+            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(14.5), color: '#101828' }}>Cancel scheduled deletion</Text>
+            <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12), color: '#667085' }}>Keep your account if deletion is pending</Text>
+          </View>
+          <ChevronRight size={fx(18)} color="#667085" />
+        </Pressable>
       </Group>
 
       <Modal visible={archivedOpen} transparent animationType="slide" onRequestClose={() => setArchivedOpen(false)}>
