@@ -7,6 +7,7 @@ import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/pr
 import { ProfileGridSkeleton } from '../../components/ui/Skeleton';
 import { SettingsPage } from '../../components/ui/SettingsKit';
 import { useAuth } from '../../hooks/useAuth';
+import { LoadError } from '../../components/ui/LoadError';
 import { engagementV2Api, postsV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
@@ -33,6 +34,8 @@ export default function ActivityScreen() {
     }
   }, [params.tab]);
   const [loading, setLoading] = useState(true);
+  const [errors, setErrors] = useState<Partial<Record<ActivityTab, unknown>>>({});
+  const [reloadKey, setReloadKey] = useState(0);
   const [likedPosts, setLikedPosts] = useState<any[]>([]);
   const [commentsList, setCommentsList] = useState<any[]>([]);
   const [repostedPosts, setRepostedPosts] = useState<any[]>([]);
@@ -48,13 +51,20 @@ export default function ActivityScreen() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    const failed: Partial<Record<ActivityTab, unknown>> = {};
+    const soft = (tabs: ActivityTab[], request: Promise<unknown>) =>
+      request.catch((error: unknown) => {
+        for (const tab of tabs) failed[tab] = error;
+        return null;
+      });
     Promise.all([
-      engagementV2Api.getLiked().catch(() => null),
-      engagementV2Api.getActivity().catch(() => null),
-      postsV2Api.list().catch(() => null),
+      soft(['likes'], engagementV2Api.getLiked()),
+      soft(['comments', 'reposts'], engagementV2Api.getActivity()),
+      soft(['tags'], postsV2Api.list()),
     ])
       .then(([likedRes, actRes, allRes]: any) => {
         if (!active) return;
+        setErrors(failed);
         const allPosts: any[] = Array.isArray(allRes?.posts)
           ? allRes.posts
           : Array.isArray(allRes?.data)
@@ -120,7 +130,7 @@ export default function ActivityScreen() {
     return () => {
       active = false;
     };
-  }, [user?.id, user?.username]);
+  }, [user?.id, user?.username, reloadKey]);
 
   const activeGridPosts =
     activeTab === 'likes' ? likedPosts : activeTab === 'reposts' ? repostedPosts : activeTab === 'tags' ? taggedPosts : [];
@@ -158,6 +168,8 @@ export default function ActivityScreen() {
 
       {loading ? (
         <ProfileGridSkeleton />
+      ) : errors[activeTab] && (activeTab === 'comments' ? commentsList : activeGridPosts).length === 0 ? (
+        <LoadError error={errors[activeTab]} onRetry={() => setReloadKey((k) => k + 1)} />
       ) : activeTab === 'comments' ? (
         commentsList.length === 0 ? (
           <View style={styles.emptyBox}>

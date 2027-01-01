@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Bell, BellOff, CheckCircle2 } from 'lucide-react-native';
+import { LoadError } from '../../components/ui/LoadError';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { SettingsPage } from '../../components/ui/SettingsKit';
 import { usersV2Api } from '../../services/infliqApi';
@@ -14,6 +15,8 @@ export default function DndModeScreen() {
   const [dndEnabled, setDndEnabled] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const textPrimary = theme.isDark ? theme.colors.textPrimary : '#101828';
   const textSecondary = theme.isDark ? theme.colors.textSecondary : '#667085';
@@ -28,6 +31,8 @@ export default function DndModeScreen() {
       })
       .catch(() => {});
 
+    setLoading(true);
+    setLoadError(null);
     usersV2Api
       .getPreferences()
       .then((res: any) => {
@@ -38,14 +43,16 @@ export default function DndModeScreen() {
           AsyncStorage.setItem(DND_STORAGE_KEY, String(n.pauseAll)).catch(() => {});
         }
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        if (mounted) setLoadError(error);
+      })
       .finally(() => {
         if (mounted) setLoading(false);
       });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [reloadKey]);
 
   const selectMode = async (next: boolean) => {
     if (saving || next === dndEnabled) return;
@@ -79,6 +86,8 @@ export default function DndModeScreen() {
       <Text style={[styles.subtitle, { color: textSecondary }]}>
         Manage your notification preferences. When DND Mode is ON, sounds and push alerts are muted while all notifications stay saved in your Notifications inbox.
       </Text>
+
+      {loadError ? <LoadError compact error={loadError} onRetry={() => setReloadKey((k) => k + 1)} /> : null}
 
       {loading ? (
         <View style={styles.loader}>

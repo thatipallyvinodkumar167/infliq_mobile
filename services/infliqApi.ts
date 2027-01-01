@@ -1,5 +1,14 @@
 import { apiClient, apiOrigin } from './api';
 
+/** Page size the server uses for posts, shorts and home when no limit is sent. */
+export const POSTS_PAGE_SIZE = 20;
+export const PEOPLE_PAGE_SIZE = 50;
+export const COMMENTS_PAGE_SIZE = 30;
+
+/** Adds `offset` for the second page onwards. */
+const withOffset = (path: string, offset = 0) =>
+  offset > 0 ? `${path}${path.includes('?') ? '&' : '?'}offset=${offset}` : path;
+
 // Complete typed client for Infliq API v2.1.0 (https://16.112.220.169.sslip.io/docs/#/)
 
 export type OtpChannel = 'email' | 'phone';
@@ -153,8 +162,8 @@ export const usersV2Api = {
 export const socialV2Api = {
   follow: (targetUserId: string) => apiClient.post(`/social/follow/${targetUserId}`, {}),
   unfollow: (targetUserId: string) => apiClient.delete(`/social/follow/${targetUserId}`),
-  getFollowers: (userId: string) => apiClient.get(`/social/followers/${userId}`),
-  getFollowing: (userId: string) => apiClient.get(`/social/following/${userId}`),
+  getFollowers: (userId: string, offset = 0) => apiClient.get(withOffset(`/social/followers/${userId}`, offset)),
+  getFollowing: (userId: string, offset = 0) => apiClient.get(withOffset(`/social/following/${userId}`, offset)),
   getStats: (userId: string) => apiClient.get(`/social/stats/${userId}`),
 
   sendRequest: (targetUserId: string) => apiClient.post(`/social/requests/${targetUserId}`, {}),
@@ -233,13 +242,13 @@ export const postsV2Api = {
     mediaIds?: string[];
   }) => apiClient.post('/posts', payload),
 
-  list: (query?: { type?: PostType; authorId?: string; category?: string }) => {
+  list: (query?: { type?: PostType; authorId?: string; category?: string; offset?: number }) => {
     const qs = new URLSearchParams();
     if (query?.type) qs.set('type', query.type);
     if (query?.authorId) qs.set('authorId', query.authorId);
     if (query?.category) qs.set('category', query.category);
     const s = qs.toString();
-    return apiClient.get(`/posts${s ? `?${s}` : ''}`);
+    return apiClient.get(withOffset(`/posts${s ? `?${s}` : ''}`, query?.offset));
   },
   listStories: () => apiClient.get('/posts/stories'),
   listStoriesArchive: () => apiClient.get('/posts/stories/archive'),
@@ -278,7 +287,7 @@ export const postsV2Api = {
 };
 
 export const feedV2Api = {
-  home: () => apiClient.get('/feed/home'),
+  home: (offset = 0) => apiClient.get(withOffset('/feed/home', offset)),
   verified: () => apiClient.get('/feed/verified'),
   globalPulse: () => apiClient.get('/feed/global-pulse'),
   ghostNotes: () => apiClient.get('/feed/ghost-notes'),
@@ -287,7 +296,7 @@ export const feedV2Api = {
     if (category) qs.set('category', category);
     return apiClient.get(`/feed/explore?${qs.toString()}`);
   },
-  shorts: () => apiClient.get('/feed/shorts'),
+  shorts: (offset = 0) => apiClient.get(withOffset('/feed/shorts', offset)),
   vision: (category?: string) =>
     apiClient.get(`/feed/vision${category ? `?category=${encodeURIComponent(category)}` : ''}`),
 };
@@ -309,8 +318,13 @@ export const engagementV2Api = {
     apiClient.post(`/engagement/posts/${postId}/share`, { channel }),
   addComment: (postId: string, body: string, parentId?: string) =>
     apiClient.post(`/engagement/posts/${postId}/comments`, { body, ...(parentId ? { parentId } : {}) }),
-  getComments: (postId: string, sort: 'top' | 'newest' = 'top', parentId?: string) =>
-    apiClient.get(`/engagement/posts/${postId}/comments?sort=${sort}${parentId ? `&parentId=${encodeURIComponent(parentId)}` : ''}`),
+  getComments: (postId: string, sort: 'top' | 'newest' = 'top', parentId?: string, offset = 0) =>
+    apiClient.get(
+      withOffset(
+        `/engagement/posts/${postId}/comments?sort=${sort}${parentId ? `&parentId=${encodeURIComponent(parentId)}` : ''}`,
+        offset,
+      ),
+    ),
   deleteComment: (commentId: string) => apiClient.delete(`/engagement/comments/${commentId}`),
   addStoryComment: (storyId: string, body: string, parentId?: string) =>
     apiClient.post(`/engagement/stories/${storyId}/comments`, { body, ...(parentId ? { parentId } : {}) }),

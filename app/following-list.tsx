@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -8,9 +8,11 @@ import { fx, infliqFonts } from '../theme';
 import { PeopleListSkeleton } from '../components/ui/Skeleton';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { useAuth } from '../hooks/useAuth';
+import { LoadError, LoadMoreFooter } from '../components/ui/LoadError';
 import { useFollowing, type FollowingPerson } from '../hooks/useFollowing';
+import { usePeoplePages } from '../hooks/usePeoplePages';
 import { authApi } from '../services/api';
-import { socialV2Api, usersV2Api } from '../services/infliqApi';
+import { usersV2Api } from '../services/infliqApi';
 
 /* Following List — Figma 4:24786. Numbers are Figma px (430 × 932 frame). */
 
@@ -23,18 +25,6 @@ const A = {
   headerDivider: require('../assets/figma/following/header-divider.svg'),
   avatarBg: require('../assets/figma/following/avatar-bg.svg'),
 };
-
-type Row = { id: string; name: string; handle: string; about: string; avatar?: string | null };
-
-/** Shown until the signed-in user's real following list loads (and as the design reference). */
-const SAMPLE: Row[] = [
-  { id: 'f1', name: 'Maya Chen', handle: 'mayachen', about: 'Design & everyday life' },
-  { id: 'f2', name: 'Alex Rivera', handle: 'alexrivera', about: 'Photography' },
-  { id: 'f3', name: 'Sofia Patel', handle: 'sofiapatel', about: 'Art & culture' },
-  { id: 'f4', name: 'Noah Williams', handle: 'noahw', about: 'Creative direction' },
-  { id: 'f5', name: 'Emma Wilson', handle: 'emmawilson', about: 'Travel stories' },
-  { id: 'f6', name: 'Liam Park', handle: 'liampark', about: 'Music & more' },
-];
 
 const initials = (name: string) =>
   name
@@ -53,12 +43,13 @@ export default function FollowingListScreen() {
   const targetUserId = typeof params.userId === 'string' ? params.userId : '';
   const targetName = typeof params.name === 'string' ? params.name : '';
   const { user } = useAuth();
-  const { followingList, followingCount, isFollowing, toggleFollow } = useFollowing();
+  const { followingList, followingCount, followingError, refreshFollowing, isFollowing, toggleFollow } = useFollowing();
+  // Your own list comes complete from useFollowing; another user's list is loaded page by page.
+  const others = usePeoplePages('following', targetUserId);
   const [me, setMe] = useState<{ name: string; avatar?: string | null }>({
     name: targetUserId ? targetName || 'User' : user?.name || user?.username || 'User',
     avatar: targetUserId ? null : user?.avatar || null,
   });
-  const [remoteList, setRemoteList] = useState<FollowingPerson[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'Default' | 'Name'>('Default');
@@ -75,31 +66,7 @@ export default function FollowingListScreen() {
           }
         })
         .catch(() => {});
-      try {
-        const res: any = await socialV2Api.getFollowing(targetUserId);
-        const rows = Array.isArray(res?.following)
-          ? res.following
-          : Array.isArray(res?.users)
-            ? res.users
-            : Array.isArray(res?.data)
-              ? res.data
-              : Array.isArray(res)
-                ? res
-                : [];
-        setRemoteList(
-          rows.map((u: any) => ({
-            id: String(u.id || u.userId || ''),
-            name: String(u.name || u.username || 'User'),
-            handle: String(u.username || u.handle || 'user'),
-            about: String(u.bio || u.about || ''),
-            avatar: u.avatar || null,
-          })),
-        );
-      } catch {
-        setRemoteList([]);
-      } finally {
-        setLoading(false);
-      }
+      setLoading(false);
       return;
     }
     try {
@@ -120,7 +87,10 @@ export default function FollowingListScreen() {
     toggleFollow(row);
   };
 
-  const activeList = targetUserId ? remoteList ?? [] : followingList;
+  const activeList = targetUserId ? others.people : followingList;
+  const listLoading = targetUserId ? others.loading : loading;
+  const listError = targetUserId ? others.error : followingError;
+  const retryList = targetUserId ? others.reload : refreshFollowing;
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -130,7 +100,12 @@ export default function FollowingListScreen() {
     return sort === 'Name' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list;
   }, [activeList, query, sort]);
 
-  const total = targetUserId ? activeList.length : followingCount;
+  const total =
+    activeList.length === 0 && (listLoading || listError)
+      ? '–'
+      : targetUserId
+        ? `${activeList.length}${others.hasMore ? '+' : ''}`
+        : followingCount;
   const unfollowed = useMemo(() => {
     const map: Record<string, boolean> = {};
     activeList.forEach((p) => {
@@ -142,7 +117,16 @@ export default function FollowingListScreen() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between' }} showsVerticalScrollIndicator={false}>
+      <FlatList
+        data={shown}
+        keyExtractor={(r) => r.id}
+        extraData={unfollowed}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ flexGrow: 1 }}
+        onEndReached={targetUserId ? others.loadMore : undefined}
+        onEndReachedThreshold={1}
+        ListHeaderComponent={
         <View>
           {/* Navigation: gradient #E4E4E4 → white, pt 40, row 88 tall */}
           <LinearGradient colors={['#E4E4E4', '#FFFFFF']} style={{ paddingTop: Math.max(insets.top, fx(40)) }}>
@@ -181,13 +165,27 @@ export default function FollowingListScreen() {
               />
             </View>
 
-            <View style={{ gap: fx(8) }}>
-              {loading && shown.length === 0 ? (
-                <PeopleListSkeleton />
-              ) : shown.map((r) => {
+          </View>
+        </View>
+        }
+        ListEmptyComponent={
+          listLoading ? (
+            <View style={{ paddingHorizontal: fx(24) }}>
+              <PeopleListSkeleton />
+            </View>
+          ) : listError ? (
+            <LoadError error={listError} onRetry={retryList} />
+          ) : (
+            <Text style={[styles.body2, { textAlign: 'center', paddingVertical: fx(32) }]}>
+              {query.trim() ? 'No matches.' : 'Not following anyone yet.'}
+            </Text>
+          )
+        }
+        ItemSeparatorComponent={() => <View style={{ height: fx(8) }} />}
+        renderItem={({ item: r }) => {
                 const off = !!unfollowed[r.id];
                 return (
-                  <View key={r.id} style={styles.account}>
+                  <View style={[styles.account, { paddingHorizontal: fx(24) }]}>
                     <Pressable
                       onPress={() => router.push(`/user/${encodeURIComponent(r.id)}?name=${encodeURIComponent(r.name)}` as never)}
                       style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: fx(12) }}
@@ -215,9 +213,16 @@ export default function FollowingListScreen() {
                     </Pressable>
                   </View>
                 );
-              })}
-            </View>
-
+        }}
+        ListFooterComponentStyle={{ flexGrow: 1, justifyContent: 'space-between' }}
+        ListFooterComponent={
+          <>
+          <View style={styles.content}>
+            <LoadMoreFooter
+              loading={targetUserId ? others.loadingMore : false}
+              error={activeList.length > 0 ? listError : null}
+              onRetry={targetUserId ? others.loadMore : refreshFollowing}
+            />
             <Divider />
 
             <Pressable style={styles.setting}>
@@ -231,14 +236,15 @@ export default function FollowingListScreen() {
               </View>
             </Pressable>
           </View>
-        </View>
 
         {/* Page note */}
         <View style={[styles.note, { paddingBottom: fx(28) + insets.bottom }]}>
           <Divider />
           <Text style={styles.noteText}>Only you can see how you sort your following list.</Text>
         </View>
-      </ScrollView>
+          </>
+        }
+      />
     </View>
   );
 }

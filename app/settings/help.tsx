@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Linking, Modal, Pressable, StyleSheet, Text, 
 import { useRouter } from 'expo-router';
 import { X } from 'lucide-react-native';
 import { C, Group, InfoCard, Intro, PrimaryButton, Row, SearchBox, SectionDivider, SettingsPage, settingsIcons } from '../../components/ui/SettingsKit';
+import { LoadError } from '../../components/ui/LoadError';
 import { contentV2Api, supportV2Api } from '../../services/infliqApi';
 import { getCachedSettingsBundle, loadSettingsBundle } from '../../services/content/settingsContentCache';
 import { fx, infliqFonts } from '../../theme';
@@ -25,6 +26,9 @@ export default function Help() {
   const [tickets, setTickets] = useState<Array<{ id: string; subject: string; status: string; updatedAt?: string }>>([]);
   const [supportEmail, setSupportEmail] = useState(cached?.about?.supportEmail || 'support@infliq.app');
   const [loading, setLoading] = useState(!(cached?.helpTopics?.length));
+  const [topicsError, setTopicsError] = useState<unknown>(null);
+  const [ticketsError, setTicketsError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
@@ -36,8 +40,9 @@ export default function Help() {
       const ticketsRes: any = await supportV2Api.listTickets();
       const tkList = Array.isArray(ticketsRes?.tickets) ? ticketsRes.tickets : Array.isArray(ticketsRes) ? ticketsRes : [];
       setTickets(tkList);
-    } catch {
-      // ignore
+      setTicketsError(null);
+    } catch (error: unknown) {
+      setTicketsError(error);
     }
   }, []);
 
@@ -50,11 +55,20 @@ export default function Help() {
     } else if (!topics.length) {
       setLoading(true);
     }
+    setTopicsError(null);
+    setTicketsError(null);
+    const topicsFailed = (error: unknown) => {
+      if (active) setTopicsError(error);
+      return null;
+    };
     Promise.all([
       trimmed
-        ? contentV2Api.getHelpTopics(trimmed).catch(() => null)
-        : loadSettingsBundle().then((b) => (b?.helpTopics?.length ? { topics: b.helpTopics, about: b.about } : contentV2Api.getHelpTopics().catch(() => null))),
-      supportV2Api.listTickets().catch(() => null),
+        ? contentV2Api.getHelpTopics(trimmed).catch(topicsFailed)
+        : loadSettingsBundle().then((b) => (b?.helpTopics?.length ? { topics: b.helpTopics, about: b.about } : contentV2Api.getHelpTopics().catch(topicsFailed))),
+      supportV2Api.listTickets().catch((error: unknown) => {
+        if (active) setTicketsError(error);
+        return null;
+      }),
     ])
       .then(([topicsRes, ticketsRes]: [any, any]) => {
         if (!active) return;
@@ -70,7 +84,7 @@ export default function Help() {
     return () => {
       active = false;
     };
-  }, [query, loadTickets]);
+  }, [query, loadTickets, reloadKey]);
 
   const openTicket = async (id: string, fallbackSubject: string, fallbackStatus: string) => {
     try {
@@ -152,6 +166,8 @@ export default function Help() {
               onPress={() => openTopic(topic.slug, topic.title, topic.content)}
             />
           ))
+        ) : topicsError ? (
+          <LoadError compact error={topicsError} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : (
           <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(13), color: C.secondary, paddingVertical: fx(8) }}>
             No help topics found.
@@ -172,6 +188,8 @@ export default function Help() {
               onPress={() => openTicket(tk.id, tk.subject, tk.status)}
             />
           ))
+        ) : ticketsError ? (
+          <LoadError compact error={ticketsError} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : (
           <Row icon={I.message} label="No active support requests" detail="Contact support if you need help" />
         )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -8,8 +8,10 @@ import { fx, infliqFonts } from '../theme';
 import { PeopleListSkeleton } from '../components/ui/Skeleton';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { useAuth } from '../hooks/useAuth';
-import { useFollowing } from '../hooks/useFollowing';
-import { socialV2Api, usersV2Api } from '../services/infliqApi';
+import { LoadError, LoadMoreFooter } from '../components/ui/LoadError';
+import { usePeoplePages } from '../hooks/usePeoplePages';
+import { useFollowing, type FollowingPerson } from '../hooks/useFollowing';
+import { usersV2Api } from '../services/infliqApi';
 
 const A = {
   back: require('../assets/figma/following/back.svg'),
@@ -20,25 +22,6 @@ const A = {
   headerDivider: require('../assets/figma/following/header-divider.svg'),
   avatarBg: require('../assets/figma/following/avatar-bg.svg'),
 };
-
-type FollowerRow = {
-  id: string;
-  name: string;
-  handle: string;
-  about: string;
-  avatar?: string | null;
-};
-
-const FOLLOWERS: FollowerRow[] = [
-  { id: 'user-rizwana', name: 'Rizwana', handle: 'rizwana', about: 'Visual Storyteller | Nature & Color' },
-  { id: 'user-marcus', name: 'Marcus', handle: 'marcus', about: 'Audio & Motion Director' },
-  { id: 'user-nadia', name: 'Nadia', handle: 'nadia', about: 'Botanical Artist & Photographer' },
-  { id: 'user-liam', name: 'Liam', handle: 'liampark', about: 'Adventure Filmmaker' },
-  { id: 'fl-maya', name: 'Maya Chen', handle: 'mayachen', about: 'Design & everyday life' },
-  { id: 'fl-alex', name: 'Alex Rivera', handle: 'alexrivera', about: 'Street & architecture photography' },
-  { id: 'fl-sofia', name: 'Sofia Patel', handle: 'sofiapatel', about: 'Art, culture & exhibitions' },
-  { id: 'fl-noah', name: 'Noah Williams', handle: 'noahw', about: 'Creative direction & branding' },
-];
 
 const initials = (name: string) =>
   name
@@ -63,8 +46,7 @@ export default function FollowersListScreen() {
     name: targetUserId ? targetName || 'User' : user?.name || user?.username || 'User',
     avatar: targetUserId ? null : user?.avatar || null,
   });
-  const [remoteFollowers, setRemoteFollowers] = useState<FollowerRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const followers = usePeoplePages('followers', effectiveUserId);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'Default' | 'Name'>('Default');
 
@@ -92,55 +74,12 @@ export default function FollowersListScreen() {
         .catch(() => {});
     }
 
-    if (!effectiveUserId) {
-      setRemoteFollowers([]);
-      setLoading(false);
-      return () => {
-        mounted = false;
-      };
-    }
-
-    setLoading(true);
-    socialV2Api
-      .getFollowers(effectiveUserId)
-      .then((res: any) => {
-        if (!mounted) return;
-        const rows = Array.isArray(res?.followers)
-          ? res.followers
-          : Array.isArray(res?.users)
-            ? res.users
-            : Array.isArray(res?.data)
-              ? res.data
-              : Array.isArray(res)
-                ? res
-                : [];
-        setRemoteFollowers(
-          rows
-            .map((raw: any) => {
-              const u = raw?.follower ?? raw?.user ?? raw;
-              return {
-                id: String(u?.id || u?.userId || ''),
-                name: String(u?.name || u?.username || 'User'),
-                handle: String(u?.username || u?.handle || 'user'),
-                about: String(u?.bio || u?.about || ''),
-                avatar: u?.avatar ? String(u.avatar) : null,
-              };
-            })
-            .filter((u: FollowerRow) => !!u.id),
-        );
-      })
-      .catch(() => {
-        if (mounted) setRemoteFollowers([]);
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
     return () => {
       mounted = false;
     };
-  }, [targetUserId, effectiveUserId, targetName]);
+  }, [targetUserId, targetName]);
 
-  const activeList = remoteFollowers;
+  const activeList = followers.people;
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -153,8 +92,16 @@ export default function FollowersListScreen() {
   return (
     <View style={styles.root}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between' }} showsVerticalScrollIndicator={false}>
-        <View>
+      <FlatList
+        data={shown}
+        keyExtractor={(item) => item.id}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: fx(24) + insets.bottom }}
+        onEndReached={followers.loadMore}
+        onEndReachedThreshold={1}
+        ListHeaderComponent={
+          <View style={{ marginBottom: fx(12) }}>
           <LinearGradient colors={['#E4E4E4', '#FFFFFF']} style={{ paddingTop: Math.max(insets.top, fx(40)) }}>
             <View style={styles.nav}>
               <Pressable onPress={() => router.back()} accessibilityLabel="Back">
@@ -169,7 +116,7 @@ export default function FollowersListScreen() {
               <UserAvatar uri={me.avatar} size={fx(52)} />
               <View style={styles.meText}>
                 <Text style={styles.meName}>{me.name}</Text>
-                <Text style={styles.meSub}>{targetUserId ? `${activeList.length} Followers` : `${activeList.length} Followers`}</Text>
+                <Text style={styles.meSub}>{followers.loading || (followers.error && activeList.length === 0) ? '–' : `${activeList.length}${followers.hasMore ? '+' : ''}`} Followers</Text>
               </View>
             </View>
 
@@ -199,13 +146,31 @@ export default function FollowersListScreen() {
 
           <Divider />
 
-          <View style={styles.list}>
-            {loading && shown.length === 0 ? (
+          </View>
+        }
+        ListEmptyComponent={
+          followers.loading ? (
+            <View style={styles.list}>
               <PeopleListSkeleton />
-            ) : shown.map((item) => {
+            </View>
+          ) : followers.error ? (
+            <LoadError error={followers.error} onRetry={followers.reload} />
+          ) : (
+            <Text style={styles.emptyText}>{query.trim() ? 'No matches.' : 'No followers yet.'}</Text>
+          )
+        }
+        ListFooterComponent={
+          <LoadMoreFooter
+            loading={followers.loadingMore}
+            error={activeList.length > 0 ? followers.error : null}
+            onRetry={followers.loadMore}
+          />
+        }
+        ItemSeparatorComponent={() => <View style={{ height: fx(16) }} />}
+        renderItem={({ item }) => {
               const following = isFollowing(item.id);
               return (
-                <View key={item.id} style={styles.row}>
+                <View style={[styles.row, { paddingHorizontal: fx(22) }]}>
                   <Pressable
                     onPress={() =>
                       router.push(`/user/${encodeURIComponent(item.id)}?name=${encodeURIComponent(item.name)}` as never)
@@ -246,16 +211,15 @@ export default function FollowersListScreen() {
                   </Pressable>
                 </View>
               );
-            })}
-          </View>
-        </View>
-      </ScrollView>
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#FFFFFF' },
+  emptyText: { textAlign: 'center', paddingVertical: fx(40), fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#7B7B7B' },
   nav: {
     height: fx(68),
     paddingHorizontal: fx(22),

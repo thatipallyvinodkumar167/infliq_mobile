@@ -20,8 +20,10 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Bookmark, BookmarkCheck, Camera, Heart, Link2, Pencil, Play, Plus, PlusCircle, QrCode, Repeat2, Share2, Tag, UserCircle, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts, useTheme } from '../../theme';
-import { useAuth } from '../../hooks/useAuth';
+import { PLACEHOLDER_USER_ID, useAuth } from '../../hooks/useAuth';
 import { useFollowing } from '../../hooks/useFollowing';
+import { isNearEnd, useAuthorPosts } from '../../hooks/useAuthorPosts';
+import { LoadError, LoadMoreFooter } from '../../components/ui/LoadError';
 import { useTabExitToHome } from '../../hooks/useTabExitToHome';
 import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/profile/ProfilePostsFeedModal';
@@ -115,16 +117,22 @@ export default function ProfileScreen() {
     location: user?.location || '',
     avatar: user?.avatar || null,
   });
-  const [stats, setStats] = useState<{ followers: number; following: number; posts: number; shorts: number }>({
-    followers: 0,
-    following: 0,
-    posts: 0,
-    shorts: 0,
+  /** null until the server has answered, so an unknown count is never shown as 0. */
+  const [stats, setStats] = useState<{ followers: number | null; following: number | null }>({
+    followers: null,
+    following: null,
   });
+  const author = useAuthorPosts();
+  const { posts: userPosts, shorts: userShorts, refresh: refreshAuthorPosts } = author;
+  const [extraErrors, setExtraErrors] = useState<{ reposts?: unknown; saved?: unknown; tagged?: unknown }>({});
+  const [meError, setMeError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const retryContent = () => {
+    setContentLoading(true);
+    setReloadKey((k) => k + 1);
+  };
   const [contentLoading, setContentLoading] = useState(true);
   const hasLoadedRef = React.useRef(false);
-  const [userPosts, setUserPosts] = useState<any[]>([]);
-  const [userShorts, setUserShorts] = useState<any[]>([]);
   const [savedPosts, setSavedPosts] = useState<any[]>([]);
   const [repostedPosts, setRepostedPosts] = useState<any[]>([]);
   const [likedPosts, setLikedPosts] = useState<any[]>([]);
@@ -401,7 +409,8 @@ export default function ProfileScreen() {
           }));
           if (
             user &&
-            (u.name !== user.name ||
+            ((user.id === PLACEHOLDER_USER_ID && u.id) ||
+              u.name !== user.name ||
               u.username !== user.username ||
               u.bio !== user.bio ||
               u.email !== user.email ||
@@ -409,6 +418,7 @@ export default function ProfileScreen() {
           ) {
             updateUser({
               ...user,
+              id: u.id ? String(u.id) : user.id,
               name: u.name ?? user.name ?? '',
               username: u.username ?? user.username ?? '',
               bio: u.bio ?? user.bio ?? '',
@@ -417,51 +427,29 @@ export default function ProfileScreen() {
               avatar: u.avatar ?? user.avatar ?? '',
             }).catch(() => {});
           }
+          setMeError(null);
           return u;
         })
-        .catch(() => null);
+        .catch((error: unknown) => {
+          if (active) setMeError(error);
+          return null;
+        });
 
       const loadContentFor = (targetId: string, unameHint: string) => {
         Promise.all([
           socialV2Api.getStats(targetId).catch(() => null),
-          postsV2Api.list({ type: 'post', authorId: targetId }).catch(() => null),
-          postsV2Api.list({ type: 'vision', authorId: targetId }).catch(() => null),
-          postsV2Api.list({ type: 'short', authorId: targetId }).catch(() => null),
+          refreshAuthorPosts(targetId),
         ])
-          .then(([st, pr, vr, sr]: any) => {
-            if (!active) return;
+          .then(([st, content]: any) => {
+            if (!active || !content) return;
             const d = st?.stats ?? st;
-            const rawPosts: any[] = Array.isArray(pr?.posts) ? pr.posts : Array.isArray(pr?.data) ? pr.data : Array.isArray(pr) ? pr : [];
-            const rawVision: any[] = Array.isArray(vr?.posts) ? vr.posts : Array.isArray(vr?.data) ? vr.data : Array.isArray(vr) ? vr : [];
-            const visionIdSet = new Set(rawVision.map((p) => String(p?.id || '')).filter(Boolean));
-            const postMap = new Map<string, any>();
-            const seenMedia = new Set<string>();
-            for (const p of [...rawPosts, ...rawVision]) {
-              if (!p?.id) continue;
-              const med = Array.isArray(p?.media) ? p.media[0] : null;
-              const sz = Number(p?.playback?.sizeBytes ?? med?.size_bytes ?? 9999);
-              if (p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100)) continue;
-              const mKey = String(p?.playback?.mediaId || med?.id || med?.cdn_url || '');
-              if (mKey && seenMedia.has(mKey)) continue;
-              const tagged = visionIdSet.has(String(p.id)) ? { ...p, isVision: true, type: p.type || 'vision' } : p;
-              if (!postMap.has(String(p.id))) {
-                postMap.set(String(p.id), tagged);
-                if (mKey) seenMedia.add(mKey);
-              } else if (visionIdSet.has(String(p.id))) {
-                postMap.set(String(p.id), { ...postMap.get(String(p.id)), isVision: true });
-              }
-            }
-            const postsOnly: any[] = Array.from(postMap.values());
-            const shortsOnly: any[] = Array.isArray(sr?.posts) ? sr.posts : Array.isArray(sr?.shorts) ? sr.shorts : Array.isArray(sr?.data) ? sr.data : Array.isArray(sr) ? sr : [];
-
-            setUserPosts(postsOnly);
-            setUserShorts(shortsOnly);
-            setStats({
-              followers: typeof d?.followersCount === 'number' ? d.followersCount : 0,
-              following: typeof d?.followingCount === 'number' ? d.followingCount : 0,
-              posts: postsOnly.length,
-              shorts: shortsOnly.length,
-            });
+            const postsOnly: any[] = content.posts;
+            const shortsOnly: any[] = content.shorts;
+            // Keep the last known counts if this request failed.
+            setStats((prev) => ({
+              followers: typeof d?.followersCount === 'number' ? d.followersCount : prev.followers,
+              following: typeof d?.followingCount === 'number' ? d.followingCount : prev.following,
+            }));
             hasLoadedRef.current = true;
             setContentLoading(false);
 
@@ -471,14 +459,21 @@ export default function ProfileScreen() {
               if (p?.id) byId.set(String(p.id), p);
             }
 
+            const failed: { reposts?: unknown; saved?: unknown; tagged?: unknown } = {};
+            const soft = (tab: keyof typeof failed, request: Promise<unknown>) =>
+              request.catch((error: unknown) => {
+                failed[tab] = error;
+                return null;
+              });
             Promise.all([
-              engagementV2Api.getSaved().catch(() => null),
-              engagementV2Api.getActivity().catch(() => null),
-              postsV2Api.list().catch(() => null),
+              soft('saved', engagementV2Api.getSaved()),
+              soft('reposts', engagementV2Api.getActivity()),
+              soft('tagged', postsV2Api.list()),
               postsV2Api.list({ type: 'vision' }).catch(() => null),
               postsV2Api.list({ type: 'short' }).catch(() => null),
             ]).then(([sv, act, allRes, visionRes, shortsAllRes]: any) => {
               if (!active) return;
+              setExtraErrors(failed);
               const allPosts: any[] = Array.isArray(allRes?.posts) ? allRes.posts : Array.isArray(allRes?.data) ? allRes.data : Array.isArray(allRes) ? allRes : [];
               const allVisions: any[] = Array.isArray(visionRes?.posts) ? visionRes.posts : Array.isArray(visionRes?.data) ? visionRes.data : Array.isArray(visionRes) ? visionRes : [];
               const allShorts: any[] = Array.isArray(shortsAllRes?.posts) ? shortsAllRes.posts : Array.isArray(shortsAllRes?.data) ? shortsAllRes.data : Array.isArray(shortsAllRes) ? shortsAllRes : [];
@@ -584,7 +579,7 @@ export default function ProfileScreen() {
           });
       };
 
-      if (user?.id) {
+      if (user?.id && user.id !== PLACEHOLDER_USER_ID) {
         loadContentFor(user.id, user.username || '');
       } else {
         mePromise.then((u) => {
@@ -601,7 +596,7 @@ export default function ProfileScreen() {
       return () => {
         active = false;
       };
-    }, [user?.id]),
+    }, [user?.id, reloadKey, refreshAuthorPosts]),
   );
 
   // Everything below is positioned relative to Figma y=41 (header row).
@@ -610,6 +605,7 @@ export default function ProfileScreen() {
 
   const textPrimary = theme.isDark ? theme.colors.textPrimary : '#000000';
   const circleBg = theme.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)';
+  const pagedTab = activeTab === 'grid' ? 'posts' : activeTab === 'shorts' ? 'shorts' : null;
   const activeTabCx = TABS.find((t) => t.key === activeTab)?.cx ?? 52.5;
 
   const { panHandlers: profileExitPanHandlers } = useTabExitToHome({
@@ -690,6 +686,10 @@ export default function ProfileScreen() {
         style={{ flex: 1, marginTop: y(104) }}
         contentContainerStyle={{ paddingTop: fx(4), paddingBottom: Math.max(fx(34), tabBarHeight + fx(16)) }}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={100}
+        onScroll={(e) => {
+          if (pagedTab && isNearEnd(e)) author.loadMore(pagedTab);
+        }}
       >
         {/* Avatar + Stats Row */}
         <View style={styles.profileTopRow}>
@@ -717,12 +717,14 @@ export default function ProfileScreen() {
               >
                 <Text style={[styles.statNum, { color: textPrimary }]}>
                   {s.label === 'Following'
-                    ? String(stats.following)
+                    ? String(stats.following ?? '–')
                     : s.label === 'Followers'
-                      ? String(stats.followers)
-                      : s.label === 'Posts'
-                        ? String(stats.posts)
-                        : String(stats.shorts)}
+                      ? String(stats.followers ?? '–')
+                      : contentLoading
+                        ? '–'
+                        : s.label === 'Posts'
+                          ? author.postsCount
+                          : author.shortsCount}
                 </Text>
                 <Text style={styles.statLabel} allowFontScaling={false}>{s.label}</Text>
               </TouchableOpacity>
@@ -933,6 +935,14 @@ export default function ProfileScreen() {
                         ? visibleSaved
                         : taggedPosts;
 
+              const tabError =
+                activeTab === 'grid'
+                  ? author.postsError ?? meError
+                  : activeTab === 'shorts'
+                    ? author.shortsError ?? meError
+                    : extraErrors[activeTab];
+              if (items.length === 0 && tabError) return <LoadError error={tabError} onRetry={retryContent} />;
+
               if (items.length === 0) {
                 const emptyMeta: Record<
                   ProfileTab,
@@ -1132,6 +1142,13 @@ export default function ProfileScreen() {
               );
             })()
           )}
+          {pagedTab ? (
+            <LoadMoreFooter
+              loading={author.loadingMore === pagedTab}
+              error={author.moreError?.tab === pagedTab ? author.moreError.error : null}
+              onRetry={() => author.loadMore(pagedTab)}
+            />
+          ) : null}
         </View>
       </ScrollView>
 
@@ -1389,7 +1406,8 @@ export default function ProfileScreen() {
         initialIndex={postsFeedIndex ?? 0}
         currentUserId={user?.id}
         onClose={() => setPostsFeedIndex(null)}
-        onDeleted={(deletedId) => setUserPosts((prev) => prev.filter((p) => p?.id !== deletedId))}
+        onDeleted={author.removePost}
+        onEndReached={activeTab === 'grid' ? () => author.loadMore('posts') : undefined}
         onToggleSave={(id, nextSaved) => {
           if (!nextSaved) {
             setSavedPosts((prev) => {

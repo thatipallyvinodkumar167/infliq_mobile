@@ -19,6 +19,7 @@ import { useFocusEffect, useLocalSearchParams, usePathname, useRouter } from 'ex
 import { FolderDown, Play } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostEditorModal, type PostPublishOptions } from '../../components/create/PostEditorModal';
+import { markHomeFeedStale } from '../../services/feedRefresh';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { Video as ExpoVideo } from '../../components/media/ExpoVideo';
 import { useAuth } from '../../hooks/useAuth';
@@ -464,6 +465,7 @@ export default function CreatePostScreen() {
       if (postType === 'story') {
         await refreshStories().catch(() => { });
       }
+      markHomeFeedStale();
       setEditorOpen(false);
       setDeviceAsset(null);
       const label = mode === 'VIDEO' ? 'Vision' : mode === 'SHORT' ? 'Short' : mode === 'STORY' ? 'Story' : 'Post';

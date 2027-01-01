@@ -1,3 +1,4 @@
+import { busyWaitMs, withDeadline } from '../http';
 import { Platform } from 'react-native';
 import {
   API_BASE_URL,
@@ -40,7 +41,11 @@ export interface RequestOptions {
   headers?: Record<string, string>;
 }
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return withDeadline((signal) => performApiRequest<T>(path, options, signal), options.method);
+}
+
+async function performApiRequest<T>(path: string, options: RequestOptions, signal: AbortSignal): Promise<T> {
   const { method = 'GET', body, auth = true, headers = {} } = options;
   const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
 
@@ -62,6 +67,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   let res = await fetch(url, {
     method,
     headers: await buildHeaders(),
+    signal,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 
@@ -72,6 +78,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       res = await fetch(url, {
         method,
         headers: await buildHeaders(newToken),
+        signal,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
     }
@@ -79,12 +86,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   // Handle 503 SERVICE_UNAVAILABLE with Retry-After for idempotent GET requests
   if (res.status === 503 && method === 'GET') {
-    const rawRetry = Number(res.headers.get('Retry-After') || '2');
-    const waitMs = Math.min(15_000, Math.max(1_000, Number.isFinite(rawRetry) ? rawRetry * 1000 : 2_000));
+    const waitMs = busyWaitMs(res.headers.get('Retry-After'));
     await new Promise<void>((r) => setTimeout(r, waitMs));
     res = await fetch(url, {
       method,
       headers: await buildHeaders(),
+      signal,
     });
   }
 

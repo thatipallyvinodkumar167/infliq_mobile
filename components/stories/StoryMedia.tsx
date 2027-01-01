@@ -76,7 +76,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#111526',
   },
   loaderWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },

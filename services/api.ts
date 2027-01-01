@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { getValidAccessToken, refreshAccessToken, tokenStorage } from './auth/sessionManager';
+import { busyWaitMs, httpError, withDeadline } from './http';
 import type { LoginResponse, RegisterResponse } from '../types';
 import { messagePreview, messagingAPI, newClientMessageId, realtime, type RealtimeMessage } from './realtimeClient';
 
@@ -34,7 +35,7 @@ const SERVER_BASE_URL = BASE_URL.replace(/\/api\/?$/, '');
 // Helper function to check if error is network-related
 const isNetworkError = (error: any): boolean => {
   const message = String(error?.message || error || '');
-  return /Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out/i.test(message);
+  return /Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out|aborted/i.test(message);
 };
 
 export function apiRoot(): string {
@@ -68,9 +69,13 @@ class APIClient {
     };
   }
 
-  private async request<T>(
+  private request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    return withDeadline((signal) => this.performRequest<T>(endpoint, { ...options, signal }), options.method);
+  }
+
+  private async performRequest<T>(
     endpoint: string,
-    options: RequestInit = {}
+    options: RequestInit
   ): Promise<T> {
     const url = `${this.baseURL}${endpoint}`;
     const headers = await this.getAuthHeaders();
@@ -109,21 +114,21 @@ class APIClient {
                 : errorData.details && typeof errorData.details === 'object'
                   ? JSON.stringify(errorData.details)
                   : '';
-              throw new Error(
+              throw httpError(
+                retryResponse.status,
                 (errorData.message || errorData.error || `HTTP ${retryResponse.status}: ${retryResponse.statusText}`) +
                   (detail ? ` (${detail})` : ''),
               );
             }
             return retryResponse.json();
           }
-          throw new Error('HTTP 401: Session expired. Please log in again.');
+          throw httpError(401, 'HTTP 401: Session expired. Please log in again.');
         }
 
         // Handle 503 SERVICE_UNAVAILABLE with Retry-After on idempotent GET requests
         let activeResponse = response;
         if (activeResponse.status === 503 && (!options.method || options.method === 'GET')) {
-          const rawRetry = Number(activeResponse.headers.get('Retry-After') || '2');
-          const waitMs = Math.min(15_000, Math.max(1_000, Number.isFinite(rawRetry) ? rawRetry * 1000 : 2_000));
+          const waitMs = busyWaitMs(activeResponse.headers.get('Retry-After'));
           await new Promise<void>((r) => setTimeout(r, waitMs));
           const retryGetHeaders = await this.getAuthHeaders();
           const retryGet = await fetch(url, { ...options, headers: { ...retryGetHeaders, ...options.headers } });
@@ -135,11 +140,12 @@ class APIClient {
 
         const errorData = await activeResponse.json().catch(() => ({}));
         if (activeResponse.status === 504) {
-          throw new Error(errorData.message || errorData.error || 'HTTP 504: Request timed out. Please check before retrying.');
+          throw httpError(504, errorData.message || errorData.error || 'HTTP 504: Request timed out. Please check before retrying.');
         }
         if (activeResponse.status === 503) {
           const retryAfter = activeResponse.headers.get('Retry-After');
-          throw new Error(
+          throw httpError(
+            503,
             errorData.message ||
               errorData.error ||
               `HTTP 503: Service temporarily unavailable${retryAfter ? ` (retry after ${retryAfter}s)` : ''}.`,

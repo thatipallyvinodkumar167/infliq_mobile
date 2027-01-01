@@ -23,6 +23,9 @@ import { PostSocialFooter } from '../../components/feed/PostSocialFooter';
 import { StoryList } from '../../components/stories/StoryList';
 import { StoryViewer } from '../../components/stories/StoryViewer';
 import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
+import { LoadError, LoadMoreFooter } from '../../components/ui/LoadError';
+import { takeHomeFeedStale } from '../../services/feedRefresh';
+import { friendlyError, trackFailures } from '../../services/http';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { FeedSkeleton } from '../../components/ui/Skeleton';
 import { ShareToFriendsModal, type ShareTargetItem } from '../../components/ui/ShareToFriendsModal';
@@ -33,7 +36,7 @@ import { type FeedPostItem } from '../../data/feedPosts';
 import { useFollowing } from '../../hooks/useFollowing';
 import { usePostAudio } from '../../hooks/usePostAudio';
 import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
-import { contentV2Api, engagementV2Api, feedV2Api, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
+import { contentV2Api, engagementV2Api, feedV2Api, POSTS_PAGE_SIZE, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
 import { realtime } from '../../services/realtimeClient';
 import { appStore, useAppStore } from '../../store';
 import { fx, infliqFonts, useTheme } from '../../theme';
@@ -487,6 +490,83 @@ function diversifyPosts(list: any[]): any[] {
   return result;
 }
 
+type HomePost = FeedPostItem & { verified?: boolean; videoUrl?: string };
+
+/** The server rejects a metrics request with more than 100 posts. */
+const METRICS_BATCH = 100;
+/** Coming back to Home after this long loads a fresh feed instead of the old one. */
+const FEED_MAX_AGE_MS = 10 * 60 * 1000;
+/** If a page holds only posts already shown, look a few pages further before stopping. */
+const MAX_EMPTY_PAGES = 5;
+
+const rowsOf = (res: any): any[] =>
+  Array.isArray(res?.posts) ? res.posts : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+
+function isFeedRow(p: any): boolean {
+  if (!p?.id || p?.type === 'story' || p?.type === 'short') return false;
+  if (!Array.isArray(p?.media) || p.media.length === 0) return false;
+  const size = Number(p?.playback?.sizeBytes ?? p.media[0]?.size_bytes ?? 9999);
+  return p?.playback?.status !== 'failed' && !(Number.isFinite(size) && size > 0 && size < 100);
+}
+
+function syncMetrics(ids: string[]): void {
+  if (ids.length === 0) return;
+  engagementV2Api
+    .batchMetrics(ids.slice(0, METRICS_BATCH))
+    .then((res: any) => {
+      if (res?.metrics && typeof res.metrics === 'object') appStore.getState().syncPostMetrics(res.metrics);
+    })
+    .catch(() => {});
+}
+
+function mapFeedRows(rows: any[]): HomePost[] {
+  return rows.map((p) => {
+    const store = appStore.getState();
+    const id = String(p.id);
+    const viewerLiked = p.viewer_liked ?? p.is_liked;
+    if (typeof viewerLiked === 'boolean') store.setPostLiked(id, viewerLiked);
+    const hideLikes = p.hideLikeCount ?? p.hide_like_count;
+    if (typeof hideLikes === 'boolean') store.setPostHideLikes(id, hideLikes);
+    const hideShares = p.hideShareCount ?? p.hide_share_count;
+    if (typeof hideShares === 'boolean') store.setPostHideShares(id, hideShares);
+    const commentsOff = p.commentsDisabled ?? p.comments_disabled;
+    if (typeof commentsOff === 'boolean') store.setPostCommentsDisabled(id, commentsOff);
+    const images = p.media
+      .map((med: any) => med?.thumbnail_url || med?.cdn_url || med?.url)
+      .filter(Boolean)
+      .map((uri: string) => ({ uri }));
+    const firstMed = p.media[0];
+    const isVideoPost =
+      p.type === 'vision' ||
+      firstMed?.kind === 'video' ||
+      /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(String(firstMed?.cdn_url || firstMed?.url || ''));
+    const videoUrl = isVideoPost
+      ? String(p?.playback?.hlsUrl || p?.playback?.cdnUrl || firstMed?.cdn_url || firstMed?.url || '')
+      : undefined;
+    const rawCaption = String(p.caption || p.title || '').trim();
+    return {
+      id,
+      userId: String(p.author?.id || p.author_id || ''),
+      username: String(p.author?.name || p.author?.username || 'INFLIQ User'),
+      avatar: p.author?.avatar ? { uri: String(p.author.avatar) } : (null as any),
+      verified: Boolean(
+        p.author?.isVerified ?? p.author?.is_verified ?? p.author?.verified ?? p.author?.membershipTier,
+      ),
+      images,
+      ...(videoUrl ? { videoUrl } : {}),
+      postType: String(p.type || p.postType || (isVideoPost ? 'vision' : 'post')).toLowerCase(),
+      music: null,
+      caption: /^shared (via infliq|a new post on infliq)/i.test(rawCaption) ? '' : rawCaption,
+      hashtags: Array.isArray(p.hashtags) ? p.hashtags.map((h: string) => (h.startsWith('#') ? h : `#${h}`)) : [],
+      likesCount: String(p.likes_count ?? 0),
+      initialLiked: Boolean(viewerLiked),
+      commentsCount: String(p.comments_count ?? 0),
+      repostsCount: '0',
+      sharesCount: String(p.shares_count ?? 0),
+    };
+  });
+}
+
 export default function FeedScreen() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
@@ -499,7 +579,24 @@ export default function FeedScreen() {
   const [suggestedUsers, setSuggestedUsers] = useState<SuggestedUser[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [feedError, setFeedError] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState<unknown>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
+  const isFollowingRef = useRef(isFollowing);
+  isFollowingRef.current = isFollowing;
+  const feedPostsRef = useRef(feedPosts);
+  feedPostsRef.current = feedPosts;
+  /** Which feed is on screen and when it was loaded. */
+  const loadedRef = useRef<{ userId?: string; at: number } | null>(null);
+  /** Goes up with every reload, so a slow older reply can never overwrite a newer one. */
+  const loadIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  /** Next page of each list that feeds Home; false once that list has ended. */
+  const nextRef = useRef<{ home: number | false; post: number | false; vision: number | false }>({
+    home: false,
+    post: false,
+    vision: false,
+  });
   const seenSessionIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -524,18 +621,24 @@ export default function FeedScreen() {
   }, []);
 
   const loadLiveFeed = useCallback(async (isRefresh = false) => {
+    const loadId = ++loadIdRef.current;
     if (isRefresh) setRefreshing(true);
     else setFeedLoading(true);
     setFeedError(null);
+    setMoreError(null);
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     try {
+      const { soft, throwIfEmpty } = trackFailures();
       const [homeRes, expRes, allPostsRes, visionPostsRes, shortsRes, allShortsRes]: any = await Promise.all([
-        feedV2Api.home().catch(() => ({ posts: [] })),
-        feedV2Api.explore('all').catch(() => ({ posts: [] })),
-        postsV2Api.list({ type: 'post' }).catch(() => ({ posts: [] })),
-        postsV2Api.list({ type: 'vision' }).catch(() => ({ posts: [] })),
-        feedV2Api.shorts().catch(() => ({ shorts: [] })),
-        postsV2Api.list({ type: 'short' }).catch(() => ({ posts: [] })),
+        soft(feedV2Api.home()),
+        soft(feedV2Api.explore('all')),
+        soft(postsV2Api.list({ type: 'post' })),
+        soft(postsV2Api.list({ type: 'vision' })),
+        soft(feedV2Api.shorts()),
+        soft(postsV2Api.list({ type: 'short' })),
       ]);
+      if (loadId !== loadIdRef.current) return;
 
       // Background hydration for likes, suggested friends, and batch metrics (never block initial feed render)
       engagementV2Api
@@ -557,34 +660,31 @@ export default function FeedScreen() {
         })
         .catch(() => {});
 
-      const homeList: any[] = Array.isArray(homeRes?.posts) ? homeRes.posts : [];
-      const expList: any[] = Array.isArray(expRes?.posts) ? expRes.posts : [];
-      const postRows: any[] = Array.isArray(allPostsRes?.posts)
-        ? allPostsRes.posts
-        : Array.isArray(allPostsRes?.data)
-          ? allPostsRes.data
-          : Array.isArray(allPostsRes)
-            ? allPostsRes
-            : [];
-      const visionRows: any[] = Array.isArray(visionPostsRes?.posts)
-        ? visionPostsRes.posts
-        : Array.isArray(visionPostsRes?.data)
-          ? visionPostsRes.data
-          : Array.isArray(visionPostsRes)
-            ? visionPostsRes
-            : [];
+      const homeList = rowsOf(homeRes);
+      const expList = rowsOf(expRes);
+      const postRows = rowsOf(allPostsRes);
+      const visionRows = rowsOf(visionPostsRes);
       const allPostsList: any[] = [...postRows, ...visionRows];
+      // A list that failed starts again from its first page on the next scroll.
+      const nextPage = (res: any, rows: any[]) =>
+        !res ? 0 : rows.length < POSTS_PAGE_SIZE ? (false as const) : POSTS_PAGE_SIZE;
+      nextRef.current = {
+        // Home drops blocked authors from a page, so a short page does not mean the end.
+        home: !homeRes ? 0 : homeList.length > 0 ? POSTS_PAGE_SIZE : false,
+        post: nextPage(allPostsRes, postRows),
+        vision: nextPage(visionPostsRes, visionRows),
+      };
 
       const deduped = new Map<string, any>();
       for (const p of [...homeList, ...expList, ...allPostsList]) {
-        if (!p?.id || p?.type === 'story' || p?.type === 'short') continue;
-        if (!Array.isArray(p?.media) || p.media.length === 0) continue;
+        if (!isFeedRow(p)) continue;
         if (!deduped.has(String(p.id))) {
           deduped.set(String(p.id), p);
         }
       }
 
       const allEligible = Array.from(deduped.values());
+      throwIfEmpty(allEligible.length === 0);
       const unseen = allEligible.filter((p) => !seenSessionIdsRef.current.has(String(p.id)));
       const seen = allEligible.filter((p) => seenSessionIdsRef.current.has(String(p.id)));
 
@@ -670,86 +770,16 @@ export default function FeedScreen() {
           if (p?.author) addCandidate(p.author);
         }
         const allCandidates = Array.from(userMap.values());
-        const unfollowedCandidates = allCandidates.filter((u) => !isFollowing(u.id));
+        const unfollowedCandidates = allCandidates.filter((u) => !isFollowingRef.current(u.id));
         setSuggestedUsers(unfollowedCandidates.slice(0, 15));
       };
       hydrateSuggestions().catch(() => {});
 
-      const rawPosts = orderedRaw;
-      const ids = rawPosts.map((p) => p?.id).filter(Boolean);
-      const metricsMap: Record<string, any> = {};
-      if (ids.length > 0) {
-        engagementV2Api
-          .batchMetrics(ids)
-          .then((mRes: any) => {
-            if (mRes?.metrics && typeof mRes.metrics === 'object') {
-              appStore.getState().syncPostMetrics(mRes.metrics);
-            }
-          })
-          .catch(() => {});
-      }
+      syncMetrics(orderedRaw.map((p) => String(p.id)));
 
-      const mapped: (FeedPostItem & { verified?: boolean; videoUrl?: string })[] = rawPosts
-        .filter((p) => {
-          if (!Array.isArray(p?.media) || p.media.length === 0) return false;
-          const sz = Number(p?.playback?.sizeBytes ?? p.media[0]?.size_bytes ?? 9999);
-          if (p?.playback?.status === 'failed' || (Number.isFinite(sz) && sz > 0 && sz < 100)) return false;
-          return true;
-        })
-        .map((p) => {
-          const m = metricsMap[p.id] || {};
-          const rawViewerLiked = m.viewerLiked ?? m.isLiked ?? m.liked ?? p.viewer_liked ?? p.is_liked;
-          const serverLiked = Boolean(rawViewerLiked);
-          if (typeof rawViewerLiked === 'boolean') {
-            appStore.getState().setPostLiked(String(p.id), rawViewerLiked);
-          }
-          const rawHideLikes = p.hideLikeCount ?? p.hide_like_count;
-          if (typeof rawHideLikes === 'boolean') appStore.getState().setPostHideLikes(String(p.id), rawHideLikes);
-          const rawHideShares = p.hideShareCount ?? p.hide_share_count;
-          if (typeof rawHideShares === 'boolean') appStore.getState().setPostHideShares(String(p.id), rawHideShares);
-          const rawCommentsOff = p.commentsDisabled ?? p.comments_disabled;
-          if (typeof rawCommentsOff === 'boolean') appStore.getState().setPostCommentsDisabled(String(p.id), rawCommentsOff);
-          const images = p.media
-            .map((med: any) => med?.thumbnail_url || med?.cdn_url || med?.url)
-            .filter(Boolean)
-            .map((uri: string) => ({ uri }));
-          const firstMed = p.media[0];
-          const isVideoPost =
-            p.type === 'vision' ||
-            p.type === 'short' ||
-            firstMed?.kind === 'video' ||
-            /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(String(firstMed?.cdn_url || firstMed?.url || ''));
-          const videoUrl = isVideoPost
-            ? String(p?.playback?.hlsUrl || p?.playback?.cdnUrl || firstMed?.cdn_url || firstMed?.url || '')
-            : undefined;
-            const rawCaption = String(p.caption || p.title || '').trim();
-            const cleanCaption = /^shared (via infliq|a new post on infliq)/i.test(rawCaption) ? '' : rawCaption;
-            return {
-            id: String(p.id),
-            userId: String(p.author?.id || p.author_id || ''),
-            username: String(p.author?.name || p.author?.username || 'INFLIQ User'),
-            avatar: p.author?.avatar ? { uri: String(p.author.avatar) } : (null as any),
-            verified: Boolean(
-              p.author?.isVerified ?? p.author?.is_verified ?? p.author?.verified ?? p.author?.membershipTier,
-            ),
-            images,
-            ...(videoUrl ? { videoUrl } : {}),
-            postType: String(p.type || p.postType || (isVideoPost ? 'vision' : 'post')).toLowerCase(),
-            music: null,
-            caption: cleanCaption,
-            hashtags:
-              Array.isArray(p.hashtags) && p.hashtags.length > 0
-                ? p.hashtags.map((h: string) => (h.startsWith('#') ? h : `#${h}`))
-                : [],
-            likesCount: String(m.likesCount ?? p.likes_count ?? 0),
-            initialLiked: serverLiked,
-            commentsCount: String(m.commentsCount ?? p.comments_count ?? 0),
-            repostsCount: String(m.repostsCount ?? 0),
-            sharesCount: String(m.sharesCount ?? p.shares_count ?? 0),
-          };
-        });
-
+      const mapped = mapFeedRows(orderedRaw);
       setFeedPosts(mapped);
+      loadedRef.current = { userId: currentUser?.id, at: Date.now() };
       const shortsFromFeed: any[] = Array.isArray(shortsRes?.shorts) ? shortsRes.shorts : [];
       const shortsFromPosts: any[] = Array.isArray(allShortsRes?.posts) ? allShortsRes.posts : [];
       const seenShorts = new Set<string>();
@@ -762,14 +792,73 @@ export default function FeedScreen() {
         mergedShorts.push({ id: sid, uri });
       }
       setShortsThumbs(mergedShorts);
-    } catch (err: any) {
-      setFeedError(err?.message || 'Unable to load feed.');
-      setFeedPosts([]);
+    } catch (err: unknown) {
+      if (loadId !== loadIdRef.current) return;
+      if (isRefresh && feedPostsRef.current.length > 0) {
+        showInfliqToast({ title: "Couldn't refresh", message: friendlyError(err), kind: 'error' });
+      } else {
+        setFeedError(err);
+        setFeedPosts([]);
+      }
     } finally {
-      setFeedLoading(false);
-      setRefreshing(false);
+      if (loadId === loadIdRef.current) {
+        setFeedLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [currentUser?.id, isFollowing]);
+  }, [currentUser?.id]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !loadedRef.current) return;
+    const loadId = loadIdRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const shown = new Set(feedPostsRef.current.map((p) => p.id));
+      for (let attempt = 0; attempt < MAX_EMPTY_PAGES; attempt += 1) {
+        const { home, post, vision } = nextRef.current;
+        if (home === false && post === false && vision === false) return;
+        const { soft, throwIfEmpty } = trackFailures();
+        const [homeRes, postRes, visionRes]: any[] = await Promise.all([
+          home === false ? null : soft(feedV2Api.home(home)),
+          post === false ? null : soft(postsV2Api.list({ type: 'post', offset: post })),
+          vision === false ? null : soft(postsV2Api.list({ type: 'vision', offset: vision })),
+        ]);
+        if (loadId !== loadIdRef.current) return;
+        // A failed list keeps its position, so the same page is asked for again next time.
+        const advance = (offset: number | false, res: any, minRows: number) =>
+          offset === false || !res ? offset : rowsOf(res).length < minRows ? (false as const) : offset + POSTS_PAGE_SIZE;
+        nextRef.current = {
+          home: advance(home, homeRes, 1),
+          post: advance(post, postRes, POSTS_PAGE_SIZE),
+          vision: advance(vision, visionRes, POSTS_PAGE_SIZE),
+        };
+        const fresh: any[] = [];
+        for (const p of [...rowsOf(homeRes), ...rowsOf(postRes), ...rowsOf(visionRes)]) {
+          if (!isFeedRow(p) || shown.has(String(p.id))) continue;
+          shown.add(String(p.id));
+          fresh.push(p);
+        }
+        if (fresh.length > 0) {
+          for (const p of fresh) seenSessionIdsRef.current.add(String(p.id));
+          syncMetrics(fresh.map((p) => String(p.id)));
+          const page = mapFeedRows(diversifyPosts(fresh));
+          setFeedPosts((prev) => [...prev, ...page]);
+          return;
+        }
+        throwIfEmpty(true);
+      }
+      nextRef.current = { home: false, post: false, vision: false };
+    } catch (err: unknown) {
+      if (loadId === loadIdRef.current) setMoreError(err);
+    } finally {
+      if (loadId === loadIdRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -777,7 +866,10 @@ export default function FeedScreen() {
       pausedByNavRef.current = false;
       lastPausedPostIdRef.current = null;
       refreshStories().catch(() => {});
-      loadLiveFeed();
+      // Keep the list and scroll position when coming back from a post, profile or comments.
+      const loaded = loadedRef.current;
+      const isCurrent = loaded && loaded.userId === currentUser?.id && Date.now() - loaded.at < FEED_MAX_AGE_MS;
+      if (takeHomeFeedStale() || !isCurrent) loadLiveFeed();
       const offLike = realtime.on('post:like', (data: any) => {
         if (data?.postId && typeof data?.likesCount === 'number') {
           appStore.getState().setPostLikeCount(String(data.postId), data.likesCount);
@@ -791,23 +883,16 @@ export default function FeedScreen() {
         pauseAllPlayback();
         offLike();
       };
-    }, [loadLiveFeed]),
+    }, [loadLiveFeed, currentUser?.id]),
   );
 
   // Live metrics sync while viewing the home feed so likes from other users appear automatically
   useEffect(() => {
     if (!isFocused || feedPosts.length === 0) return;
-    const ids = feedPosts.map((p) => p.id).filter(Boolean);
-    if (ids.length === 0) return;
     const timer = setInterval(() => {
-      engagementV2Api
-        .batchMetrics(ids)
-        .then((res: any) => {
-          if (res?.metrics && typeof res.metrics === 'object') {
-            appStore.getState().syncPostMetrics(res.metrics);
-          }
-        })
-        .catch(() => {});
+      // Only the posts around the one on screen: a long feed would exceed the server's limit.
+      const at = Math.max(0, feedPosts.findIndex((p) => p.id === activePostIdRef.current));
+      syncMetrics(feedPosts.slice(Math.max(0, at - 10), at + 20).map((p) => p.id));
     }, 8000);
     return () => clearInterval(timer);
   }, [isFocused, feedPosts]);
@@ -901,11 +986,8 @@ export default function FeedScreen() {
           <FeedSkeleton />
         </View>
       ) : feedError ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0, paddingVertical: fx(60), paddingHorizontal: fx(24), alignItems: 'center', gap: fx(10) }}>
-          <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(15), color: '#D92D20' }}>{feedError}</Text>
-          <TouchableOpacity onPress={() => loadLiveFeed(false)} style={{ backgroundColor: '#5F03FF', paddingHorizontal: fx(18), paddingVertical: fx(8), borderRadius: fx(18) }}>
-            <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(13), color: '#FFFFFF' }}>Retry</Text>
-          </TouchableOpacity>
+        <View style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0 }}>
+          <LoadError error={feedError} onRetry={() => loadLiveFeed(false)} />
         </View>
       ) : feedPosts.length === 0 ? (
         <View style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0, paddingVertical: fx(60), alignItems: 'center' }}>
@@ -940,6 +1022,9 @@ export default function FeedScreen() {
               tintColor="#5F03FF"
             />
           }
+          onEndReached={loadMore}
+          onEndReachedThreshold={1.5}
+          ListFooterComponent={<LoadMoreFooter loading={loadingMore} error={moreError} onRetry={loadMore} />}
           initialNumToRender={4}
           maxToRenderPerBatch={4}
           windowSize={5}

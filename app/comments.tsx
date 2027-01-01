@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +10,9 @@ import { showInfliqToast } from '../components/ui/InfliqToast';
 import { CommentsSkeleton } from '../components/ui/Skeleton';
 import { useAuth } from '../hooks/useAuth';
 import { useAndroidKeyboardHeight } from '../hooks/useKeyboardHeight';
-import { engagementV2Api, type ReactionType } from '../services/infliqApi';
+import { friendlyError } from '../services/http';
+import { LoadError, LoadMoreFooter } from '../components/ui/LoadError';
+import { COMMENTS_PAGE_SIZE, engagementV2Api, type ReactionType } from '../services/infliqApi';
 import { useAppStore } from '../store';
 import { validateComment } from '../services/validation';
 import { fx, infliqFonts } from '../theme';
@@ -52,6 +54,15 @@ function formatRelativeTime(raw?: string): string {
   return years === 1 ? '1 year ago' : `${years} years ago`;
 }
 
+/** Says why comments are unavailable when the server gave a reason; other errors keep the general wording. */
+function commentsError(err: unknown): unknown {
+  const e = err as { status?: number; code?: string } | null;
+  if (e?.code === 'PRIVATE_ACCOUNT') return 'This account is private.';
+  if (e?.code === 'PRIVATE_COMMUNITY') return 'Join this community to see this post.';
+  if (e?.status === 404) return 'This post is no longer available.';
+  return err;
+}
+
 /** Reaction buttons: 47px boxes at Figma y 767; icon rect inside each box. */
 const REACTIONS: { key: ReactionType; left: number; icon: number; x: number; y: number; w: number; h: number }[] = [
   { key: 'like', left: 11, icon: A.like, x: 12.92, y: 13.92, w: 20.17, h: 18.33 },
@@ -85,61 +96,89 @@ export default function CommentsScreen() {
 
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(!!postId);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const [reaction, setReaction] = useState<ReactionType | null>(null);
   const [parentId, setParentId] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState('');
   const [reportCommentId, setReportCommentId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
+  /** Offset of the next page; false once the last page is loaded. */
+  const nextRef = useRef<number | false>(false);
+  const loadingMoreRef = useRef(false);
+  const loadIdRef = useRef(0);
+
+  const fetchPage = useCallback(async (offset: number): Promise<Comment[]> => {
+    const res: any = await engagementV2Api.getComments(postId, 'newest', undefined, offset);
+    const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
+    nextRef.current = raw.length < COMMENTS_PAGE_SIZE ? false : offset + COMMENTS_PAGE_SIZE;
+    const mapped: Comment[] = raw.map((c) => ({
+      id: String(c.id),
+      authorId: c.author?.id || c.author_id || c.user?.id || c.user_id ? String(c.author?.id || c.author_id || c.user?.id || c.user_id) : undefined,
+      avatar: c.author?.avatar || c.user?.avatar || null,
+      name: String(c.author?.name || c.author?.username || c.user?.name || 'User'),
+      time: formatRelativeTime(c.created_at || c.createdAt),
+      text: String(c.body || c.text || c.content || ''),
+      likesCount: Number(c.likes_count ?? c.likesCount ?? 0),
+      replies: Number(c.replies_count ?? c.repliesCount ?? 0),
+      initialLiked: Boolean(c.isLiked ?? c.is_liked ?? c.viewer_liked ?? false),
+    }));
+    setLiked((prev) => {
+      const next = { ...prev };
+      for (const m of mapped) {
+        if (m.initialLiked) next[m.id] = true;
+      }
+      return next;
+    });
+    return mapped;
+  }, [postId]);
 
   const loadComments = useCallback(async () => {
     if (!postId) {
       setLoading(false);
       return;
     }
+    const loadId = ++loadIdRef.current;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     setLoading(true);
     setLoadError(null);
+    setMoreError(null);
     try {
-      const res: any = await engagementV2Api.getComments(postId, 'newest');
-      const raw: any[] = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : [];
-      const mapped: Comment[] = raw.map((c) => ({
-        id: String(c.id),
-        authorId: c.author?.id || c.author_id || c.user?.id || c.user_id ? String(c.author?.id || c.author_id || c.user?.id || c.user_id) : undefined,
-        avatar: c.author?.avatar || c.user?.avatar || null,
-        name: String(c.author?.name || c.author?.username || c.user?.name || 'User'),
-        time: formatRelativeTime(c.created_at || c.createdAt),
-        text: String(c.body || c.text || c.content || ''),
-        likesCount: Number(c.likes_count ?? c.likesCount ?? 0),
-        replies: Number(c.replies_count ?? c.repliesCount ?? 0),
-        initialLiked: Boolean(c.isLiked ?? c.is_liked ?? c.viewer_liked ?? false),
-      }));
-      setComments(mapped);
-      setLiked((prev) => {
-        const next = { ...prev };
-        for (const m of mapped) {
-          if (m.initialLiked) next[m.id] = true;
-        }
-        return next;
-      });
-    } catch (err: any) {
-      const status = err?.status;
-      const code = err?.code;
-      const msg =
-        code === 'PRIVATE_ACCOUNT'
-          ? 'This account is private.'
-          : code === 'PRIVATE_COMMUNITY'
-            ? 'Join this community to see this post.'
-            : status === 404
-              ? 'This post is no longer available.'
-              : status === 503
-                ? 'Please try again.'
-                : err?.message || 'Unable to load comments.';
-      setLoadError(msg);
-      showInfliqToast({ title: 'Comments', message: msg, kind: 'error' });
+      const page = await fetchPage(0);
+      if (loadId === loadIdRef.current) setComments(page);
+    } catch (err: unknown) {
+      if (loadId === loadIdRef.current) setLoadError(commentsError(err));
     } finally {
-      setLoading(false);
+      if (loadId === loadIdRef.current) setLoading(false);
     }
-  }, [postId]);
+  }, [postId, fetchPage]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || nextRef.current === false) return;
+    const loadId = loadIdRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await fetchPage(nextRef.current);
+      // New comments shift the pages, so the same comment can arrive twice.
+      if (loadId === loadIdRef.current) {
+        setComments((prev) => {
+          const shown = new Set(prev.map((c) => c.id));
+          return [...prev, ...page.filter((c) => !shown.has(c.id))];
+        });
+      }
+    } catch (err: unknown) {
+      if (loadId === loadIdRef.current) setMoreError(err);
+    } finally {
+      if (loadId === loadIdRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [fetchPage]);
 
   useEffect(() => {
     loadComments();
@@ -161,7 +200,7 @@ export default function CommentsScreen() {
       const res: any = await engagementV2Api.addComment(postId, text, parentId);
       setParentId(undefined);
       const created = res?.comment ?? res?.data ?? null;
-      if (created?.id) {
+      if (created?.id && !loadError) {
         setComments((prev) => [
           {
             id: String(created.id),
@@ -180,7 +219,7 @@ export default function CommentsScreen() {
       }
     } catch (err: any) {
       setDraft(text);
-      showInfliqToast({ title: 'Comment Failed', message: err?.message || 'Unable to post comment.', kind: 'error' });
+      showInfliqToast({ title: 'Comment Failed', message: friendlyError(err, 'Unable to post comment.'), kind: 'error' });
     }
   };
 
@@ -197,28 +236,32 @@ export default function CommentsScreen() {
           </Pressable>
 
           {/* Comments Scroll: x23 y280, 385 × scrollHeight */}
-          <ScrollView
+          <FlatList
+            data={loading || loadError ? [] : comments}
+            keyExtractor={(c) => c.id}
+            extraData={liked}
             style={{ position: 'absolute', left: fx(23), top: r(280), width: fx(385), height: scrollHeight }}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-          >
-            {loading ? (
-              <CommentsSkeleton />
-            ) : loadError ? (
-              <Text style={{ padding: fx(24), textAlign: 'center', fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>
-                {loadError}
-              </Text>
-            ) : comments.length === 0 ? (
-              <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', textAlign: 'center', marginTop: fx(40) }}>
-                No comments yet. Be the first to comment!
-              </Text>
-            ) : (
-              comments.map((c) => {
+            onEndReached={loadMore}
+            onEndReachedThreshold={1}
+            ListEmptyComponent={
+              loading ? (
+                <CommentsSkeleton />
+              ) : loadError ? (
+                <LoadError error={loadError} onRetry={loadComments} />
+              ) : (
+                <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(14), color: '#667085', textAlign: 'center', marginTop: fx(40) }}>
+                  No comments yet. Be the first to comment!
+                </Text>
+              )
+            }
+            ListFooterComponent={<LoadMoreFooter loading={loadingMore} error={moreError} onRetry={loadMore} />}
+            renderItem={({ item: c }) => {
                 const on = !!liked[c.id];
                 const isHighlighted = Boolean(highlightCommentId && c.id === highlightCommentId);
                 return (
                   <View
-                    key={c.id}
                     style={[
                       { height: fx(68) },
                       isHighlighted && { backgroundColor: 'rgba(95, 3, 255, 0.10)', borderRadius: fx(12) },
@@ -308,9 +351,8 @@ export default function CommentsScreen() {
                     </Pressable>
                   </View>
                 );
-              })
-            )}
-          </ScrollView>
+            }}
+          />
 
           <Image source={A.line} style={[styles.line, { top: r(763) + footerOffset }]} />
 

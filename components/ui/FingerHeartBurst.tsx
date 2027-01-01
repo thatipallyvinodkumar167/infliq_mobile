@@ -139,7 +139,7 @@ export function FingerHeartBurst({ triggerKey, size = 68, width, height }: Finge
       pointerEvents="none"
       style={[
         styles.overlay,
-        width != null && height != null ? { width, height, top: 0, left: 0 } : StyleSheet.absoluteFillObject,
+        width != null && height != null ? { width, height, top: 0, left: 0 } : StyleSheet.absoluteFill,
       ]}
     >
       {/* Floating love hearts above the hand */}

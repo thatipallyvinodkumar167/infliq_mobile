@@ -11,6 +11,8 @@ import {
   type MembershipTier,
   resolveMembershipTier,
 } from '../../components/ui/MembershipBadge';
+import { LoadError } from '../../components/ui/LoadError';
+import { trackFailures } from '../../services/http';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { C, Group, InfoCard, Intro, PrimaryButton, Row, SectionDivider, SettingsPage, settingsIcons, useToggles } from '../../components/ui/SettingsKit';
 import { useAuth } from '../../hooks/useAuth';
@@ -30,28 +32,34 @@ export default function Verified() {
   const { theme } = useTheme();
   const isDark = theme.isDark;
   const t = useToggles({ badge: true });
-  const [status, setStatus] = useState<'verified' | 'pending' | 'eligible'>('verified');
+  const [status, setStatus] = useState<'verified' | 'pending' | 'eligible' | null>(null);
   const [activeTier, setActiveTier] = useState<MembershipTier | null>(() => resolveMembershipTier(user as any, null));
   const [selectedTier, setSelectedTier] = useState<MembershipTier>('blue');
   const [pendingOrder, setPendingOrder] = useState<{ id: string; txnid?: string; tier: MembershipTier } | null>(null);
   const [paying, setPaying] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
 
   const displayName = (user as any)?.displayName || user?.name || user?.username || 'User';
   const activePlan = getPlanByTier(activeTier);
 
   const syncMembershipState = useCallback(async () => {
     setLoadingOrders(true);
+    setLoadError(null);
     try {
+      const { soft, throwIfEmpty } = trackFailures();
       const [verRes, ordersRes]: [any, any] = await Promise.all([
-        usersV2Api.getVerificationRequest().catch(() => null),
-        paymentsV2Api.listOrders().catch(() => null),
+        soft(usersV2Api.getVerificationRequest()),
+        soft(paymentsV2Api.listOrders()),
       ]);
 
       if (verRes?.status === 'pending' || verRes?.status === 'eligible' || verRes?.status === 'verified') {
         setStatus(verRes.status);
       }
+
+      // Without the order history the current badge is unknown, so leave it as it is.
+      throwIfEmpty(!ordersRes);
 
       const ordersList: Array<Record<string, any>> = Array.isArray(ordersRes)
         ? ordersRes
@@ -69,6 +77,9 @@ export default function Verified() {
           updateUser({ membershipTier: resolved } as any);
         }
       }
+      throwIfEmpty(!verRes);
+    } catch (error: unknown) {
+      setLoadError(error);
     } finally {
       setLoadingOrders(false);
     }
@@ -216,14 +227,16 @@ export default function Verified() {
             </Text>
             {activeTier ? (
               <MembershipBadge tier={activeTier} size={fx(17)} />
-            ) : (
+            ) : status === 'verified' ? (
               <Image source={I.badge} style={{ width: fx(16), height: fx(16) }} />
-            )}
+            ) : null}
           </View>
           <Text style={{ fontFamily: infliqFonts.regular, fontSize: fx(12.5), color: isDark ? '#98A2B3' : '#667085' }} numberOfLines={1}>
-            {user?.username ? `@${user.username}` : 'INFLIQ Creator'} · {activePlan ? activePlan.name : 'Verified Member'}
+            {user?.username ? `@${user.username}` : 'INFLIQ Creator'}
+            {activePlan ? ` · ${activePlan.name}` : status === 'verified' ? ' · Verified Member' : ''}
           </Text>
         </View>
+        {activePlan || status === 'verified' ? (
         <View
           style={[
             styles.statusBadge,
@@ -234,7 +247,10 @@ export default function Verified() {
             {activePlan ? 'ACTIVE' : 'VERIFIED'}
           </Text>
         </View>
+        ) : null}
       </View>
+
+      {loadError ? <LoadError compact error={loadError} onRetry={syncMembershipState} /> : null}
 
       <Intro heading="Authentically you" text="Choose a Blue, Purple, or Gold membership badge. Badges activate automatically after backend payment verification." />
 
@@ -349,7 +365,7 @@ export default function Verified() {
         <Row label="Verification guidelines" chevron />
         <Row label="Get verification support" chevron />
       </Group>
-      {status !== 'verified' && (
+      {status !== null && status !== 'verified' && (
         <PrimaryButton
           label={status === 'pending' ? 'Verification Pending' : 'Apply for Verification'}
           onPress={handleApply}

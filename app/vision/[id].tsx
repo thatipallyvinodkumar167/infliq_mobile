@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Video as ExpoVideo } from '../../components/media/ExpoVideo';
 import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
+import { LoadError } from '../../components/ui/LoadError';
 import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
 import { ShareToFriendsModal, type ShareTargetItem } from '../../components/ui/ShareToFriendsModal';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -48,6 +49,7 @@ export default function VisionPlayerScreen() {
   );
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [video, setVideo] = useState<Record<string, unknown> | null>(null);
   const [accessBlock, setAccessBlock] = useState<{
     code: 'PRIVATE_ACCOUNT' | 'PRIVATE_COMMUNITY';
@@ -96,18 +98,26 @@ export default function VisionPlayerScreen() {
     setAccessBlock(null);
     try {
       let capturedErr: any = null;
+      const isPrivate = (e: any) => e?.code === 'PRIVATE_ACCOUNT' || e?.code === 'PRIVATE_COMMUNITY';
+      const note = (e: any) => {
+        if (!capturedErr || (isPrivate(e) && !isPrivate(capturedErr))) capturedErr = e;
+        return null;
+      };
       const [postRes, visionRes]: [any, any] = await Promise.all([
-        postId ? postsApi.getPost(postId).catch((e) => { capturedErr = e; return null; }) : Promise.resolve(null),
-        postId ? visionV2Api.getById(postId).catch((e) => { if (!capturedErr) capturedErr = e; return null; }) : Promise.resolve(null),
+        postId ? postsApi.getPost(postId).catch(note) : Promise.resolve(null),
+        postId ? visionV2Api.getById(postId).catch(note) : Promise.resolve(null),
       ]);
       const vObj = postRes?.post ?? visionRes?.video ?? visionRes?.post ?? visionRes ?? null;
-      if (!vObj && capturedErr && (capturedErr?.code === 'PRIVATE_ACCOUNT' || capturedErr?.code === 'PRIVATE_COMMUNITY')) {
+      if (!vObj && isPrivate(capturedErr)) {
         const errAuthor = capturedErr?.author ?? capturedErr?.details?.author ?? null;
         setAccessBlock({
           code: capturedErr.code,
           author: errAuthor && typeof errAuthor === 'object' ? errAuthor : null,
         });
+      } else if (!vObj && capturedErr) {
+        throw capturedErr;
       }
+      setLoadError(null);
       if (vObj && typeof vObj === 'object') {
         setVideo(vObj);
         hasLoadedRef.current = true;
@@ -188,6 +198,8 @@ export default function VisionPlayerScreen() {
       } else {
         setUpNext([]);
       }
+    } catch (error: unknown) {
+      setLoadError(error);
     } finally {
       setLoading(false);
     }
@@ -408,8 +420,15 @@ export default function VisionPlayerScreen() {
             </View>
           ) : null}
         </View>
+      ) : loadError && !video && !videoUrl ? (
+        <LoadError error={loadError} onRetry={() => load()} />
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 36 }}>
+          {loadError && !video ? (
+            <View style={{ paddingHorizontal: 14 }}>
+              <LoadError compact error={loadError} onRetry={() => load(true)} />
+            </View>
+          ) : null}
           {/* Centered Proportional Video Stage (retains original aspect ratio) */}
           <View style={styles.stageBackdrop}>
             <TouchableOpacity

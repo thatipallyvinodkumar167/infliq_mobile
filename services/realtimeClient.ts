@@ -1,3 +1,4 @@
+import { withDeadline } from './http';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
@@ -98,7 +99,11 @@ export class RealtimeError extends Error {
   }
 }
 
-export async function realtimeRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export function realtimeRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return withDeadline((signal) => performRealtimeRequest<T>(path, { ...options, signal }), options.method);
+}
+
+async function performRealtimeRequest<T>(path: string, options: RequestInit): Promise<T> {
   const response = await fetch(`${realtimeBaseUrl()}${path}`, {
     ...options,
     headers: { ...(await authHeaders()), ...(options.headers as Record<string, string> | undefined) },

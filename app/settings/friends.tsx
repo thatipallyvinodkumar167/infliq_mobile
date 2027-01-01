@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Share } from 'react-native';
 import { useRouter } from 'expo-router';
+import { LoadError } from '../../components/ui/LoadError';
 import { socialV2Api } from '../../services/infliqApi';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { Group, Intro, PrimaryButton, Row, SectionDivider, SettingsPage, useToggles } from '../../components/ui/SettingsKit';
@@ -15,26 +16,31 @@ const I = {
 export default function FriendsSocial() {
   const router = useRouter();
   const t = useToggles({ sync: false, suggest: true });
-  const [blockedCount, setBlockedCount] = useState('2');
-  const [pendingCount, setPendingCount] = useState('3 new');
+  const [blockedCount, setBlockedCount] = useState('–');
+  const [pendingCount, setPendingCount] = useState('–');
+  const [loadError, setLoadError] = useState<unknown>(null);
 
-  useEffect(() => {
-    socialV2Api.getPrivacy().catch(() => {});
+  const loadCounts = useCallback(() => {
+    setLoadError(null);
     socialV2Api
       .getBlocked()
       .then((res: any) => {
         const arr = res?.users || res?.blocked || (Array.isArray(res) ? res : null);
         if (Array.isArray(arr)) setBlockedCount(String(arr.length));
       })
-      .catch(() => {});
+      .catch(setLoadError);
     socialV2Api
       .getIncomingRequests()
       .then((res: any) => {
         const arr = res?.requests || (Array.isArray(res) ? res : null);
-        if (Array.isArray(arr) && arr.length > 0) setPendingCount(`${arr.length} new`);
+        if (Array.isArray(arr)) setPendingCount(arr.length > 0 ? `${arr.length} new` : 'None');
       })
-      .catch(() => {});
+      .catch(setLoadError);
   }, []);
+
+  useEffect(() => {
+    loadCounts();
+  }, [loadCounts]);
 
   const syncPrivacy = (key: 'sync' | 'suggest', field: string) => {
     const base = t(key);
@@ -57,6 +63,7 @@ export default function FriendsSocial() {
   return (
     <SettingsPage title="Friends & Social" section="Community Settings" note="You're in control of who you connect with.">
       <Intro heading="Your people, your space" text="Find friends and choose how others can connect with you." />
+      {loadError ? <LoadError compact error={loadError} onRetry={loadCounts} /> : null}
       <Group heading="Your connections">
         <Row icon={I.users} label="Friends" detail="People you've connected with" value="128" chevron onPress={() => router.push('/following-list' as never)} />
         <Row icon={I.users} label="Communities" detail="Discover, join, or create communities" chevron onPress={() => router.push('/communities' as never)} />

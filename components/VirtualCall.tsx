@@ -363,7 +363,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
   },
   background: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   videoBackground: {
     flex: 1,

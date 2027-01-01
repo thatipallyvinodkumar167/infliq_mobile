@@ -1,3 +1,4 @@
+import { withDeadline } from './http';
 import * as SecureStore from 'expo-secure-store';
 import { apiRoot } from './api';
 
@@ -28,17 +29,21 @@ export async function ensureGuestSession(): Promise<GuestAuthor> {
   }
 
   let response: Response;
+  let payload: any;
   try {
-    response = await fetch(`${apiRoot()}/guest/session`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: '{}',
-    });
+    [response, payload] = await withDeadline(async (signal) => {
+      const res = await fetch(`${apiRoot()}/guest/session`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: '{}',
+        signal,
+      });
+      return [res, await res.json().catch(() => ({}))] as const;
+    }, 'POST');
   } catch (error) {
     throw unreachable(error);
   }
 
-  const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload?.accessToken || !payload?.user?.id) {
     throw new Error(payload?.error || 'The server did not create a guest session.');
   }

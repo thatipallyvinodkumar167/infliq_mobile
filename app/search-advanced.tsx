@@ -14,6 +14,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme';
 import { feedApi, socialApi } from '../services/api';
+import { LoadError } from '../components/ui/LoadError';
+import { trackFailures } from '../services/http';
 import { socialV2Api } from '../services/infliqApi';
 import { FigmaPostCard, type FeedPostItem } from '../components/ui/FigmaPostCard';
 
@@ -36,17 +38,20 @@ export default function SearchScreen() {
   const [tab, setTab] = useState<SearchTab>('top');
   const [recent, setRecent] = useState<string[]>(['creators', 'ghostnote', 'music']);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [communities, setCommunities] = useState<Array<Record<string, unknown>>>([]);
   const [posts, setPosts] = useState<FeedPostItem[]>([]);
   const [joinedIds, setJoinedIds] = useState<Record<string, boolean>>({});
 
   const runSearch = useCallback(async (q: string) => {
     setLoading(true);
+    setLoadError(null);
     try {
+      const { soft, throwIfEmpty } = trackFailures();
       const [commRes, mineRes, expRes] = await Promise.all([
-        socialApi.listCommunities(q.trim() ? { q: q.trim() } : undefined),
+        soft(socialApi.listCommunities(q.trim() ? { q: q.trim() } : undefined), { communities: [] }),
         socialV2Api.listMyCommunities().catch(() => ({ communities: [] })),
-        feedApi.getExplore('all', undefined, 24, 0).catch(() => ({ posts: [] })),
+        soft(feedApi.getExplore('all', undefined, 24, 0), { posts: [] }),
       ]);
       setCommunities(commRes.communities || []);
       const joinedMap: Record<string, boolean> = {};
@@ -70,6 +75,9 @@ export default function SearchScreen() {
       } else {
         setPosts(allPosts);
       }
+      throwIfEmpty((commRes.communities || []).length === 0 && allPosts.length === 0);
+    } catch (error: unknown) {
+      setLoadError(error);
     } finally {
       setLoading(false);
     }
@@ -181,6 +189,7 @@ export default function SearchScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ padding: 14, gap: 16, paddingBottom: 36 }}>
+          {loadError ? <LoadError error={loadError} onRetry={() => runSearch(query.trim())} /> : null}
           {/* Recent Searches */}
           {!query.trim() && recent.length > 0 && tab === 'top' && (
             <View style={{ gap: 8 }}>
@@ -238,7 +247,7 @@ export default function SearchScreen() {
           )}
 
           {/* Communities */}
-          {(tab === 'top' || tab === 'communities') && (
+          {!loadError && (tab === 'top' || tab === 'communities') && (
             <View style={{ gap: 8 }}>
               <Text style={[styles.sectionLabel, { color: theme.colors.textSecondary }]}>COMMUNITIES</Text>
               {communities.length === 0 ? (
@@ -282,7 +291,7 @@ export default function SearchScreen() {
           )}
 
           {/* Posts */}
-          {(tab === 'top' || tab === 'posts') && (
+          {!loadError && (tab === 'top' || tab === 'posts') && (
             <View style={{ gap: 10 }}>
               <Text style={[styles.sectionLabel, { color: theme.colors.textSecondary }]}>POSTS</Text>
               {posts.length === 0 ? (

@@ -74,6 +74,8 @@ interface Props {
   currentUserId?: string;
   onClose: () => void;
   onDeleted?: (id: string) => void;
+  /** Called near the end of the list, to load older posts. */
+  onEndReached?: () => void;
   onToggleSave?: (id: string, saved: boolean) => void;
   onToggleRepost?: (id: string, reposted: boolean) => void;
   autoOpenComments?: boolean;
@@ -88,6 +90,7 @@ export function ProfilePostsFeedModal({
   currentUserId,
   onClose,
   onDeleted,
+  onEndReached,
   onToggleSave,
   onToggleRepost,
   autoOpenComments = false,
@@ -177,7 +180,9 @@ export function ProfilePostsFeedModal({
 
   useEffect(() => {
     if (!visible || posts.length === 0) return;
-    const ids = posts.map((p) => p.id).filter(Boolean);
+    // The server accepts at most 100 ids per request, so ask for the posts around the opened one.
+    const start = Math.max(0, initialIndex - 50);
+    const ids = posts.slice(start, start + 100).map((p) => p.id).filter(Boolean);
     if (!ids.length) return;
     const fetchMetrics = () => {
       engagementV2Api
@@ -201,11 +206,15 @@ export function ProfilePostsFeedModal({
       clearInterval(timer);
       offLike();
     };
-  }, [visible, posts]);
+  }, [visible, posts, initialIndex]);
 
+  // Jump to the tapped post once per opening, not again each time older posts are added.
+  const didJumpRef = useRef(false);
   useEffect(() => {
-    if (!visible || initialIndex <= 0 || initialIndex >= posts.length) return;
+    if (!visible) didJumpRef.current = false;
+    if (!visible || didJumpRef.current || initialIndex <= 0 || initialIndex >= posts.length) return;
     const t = setTimeout(() => {
+      didJumpRef.current = true;
       listRef.current?.scrollToIndex({ index: initialIndex, animated: false });
     }, 60);
     return () => clearTimeout(t);
@@ -234,6 +243,8 @@ export function ProfilePostsFeedModal({
           onViewableItemsChanged={onViewableItemsChanged}
           removeClippedSubviews
           onScrollToIndexFailed={() => {}}
+          onEndReached={onEndReached}
+          onEndReachedThreshold={1.5}
           renderItem={({ item }) => {
             const m = metricsMap[item.id];
             const hydrated: ProfileFeedPost = m

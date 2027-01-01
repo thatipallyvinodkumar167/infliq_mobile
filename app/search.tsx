@@ -14,9 +14,11 @@ import {
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LoadError } from '../components/ui/LoadError';
 import { UserAvatar } from '../components/ui/UserAvatar';
 import { useAuth } from '../hooks/useAuth';
 import { feedV2Api, postsV2Api, searchV2Api, socialV2Api, usersV2Api } from '../services/infliqApi';
+import { trackFailures } from '../services/http';
 import { authFonts, fx } from '../theme';
 
 /* Search — Figma 4:23979 ("While_Search"). */
@@ -44,16 +46,21 @@ export default function SearchScreen() {
   const [posts, setPosts] = useState<SearchPost[]>([]);
   const [communities, setCommunities] = useState<SearchCommunity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [peopleError, setPeopleError] = useState<unknown>(null);
+  const [searchError, setSearchError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const shift = Math.max(insets.top, fx(TOP)) - fx(TOP);
 
   useEffect(() => {
     let mounted = true;
+    const { soft, throwIfEmpty } = trackFailures();
     setLoading(true);
+    setPeopleError(null);
     Promise.all([
-      feedV2Api.home().catch(() => null),
-      postsV2Api.list().catch(() => null),
-      user?.id ? socialV2Api.getFollowing(user.id).catch(() => null) : Promise.resolve(null),
-      user?.id ? socialV2Api.getFollowers(user.id).catch(() => null) : Promise.resolve(null),
+      soft(feedV2Api.home()),
+      soft(postsV2Api.list()),
+      user?.id ? soft(socialV2Api.getFollowing(user.id)) : Promise.resolve(null),
+      user?.id ? soft(socialV2Api.getFollowers(user.id)) : Promise.resolve(null),
     ])
       .then(([homeRes, postsRes, followingRes, followersRes]: any[]) => {
         if (!mounted) return;
@@ -82,6 +89,10 @@ export default function SearchScreen() {
         const list = Array.from(map.values());
         setDefaultPeople(list);
         setUsers(list);
+        throwIfEmpty(list.length === 0);
+      })
+      .catch((error: unknown) => {
+        if (mounted) setPeopleError(error);
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -89,10 +100,11 @@ export default function SearchScreen() {
     return () => {
       mounted = false;
     };
-  }, [user?.id]);
+  }, [user?.id, reloadKey]);
 
   useEffect(() => {
     const q = query.trim().replace(/^@/, '');
+    setSearchError(null);
     if (!q) {
       setUsers(defaultPeople);
       setPosts([]);
@@ -161,8 +173,9 @@ export default function SearchScreen() {
               })),
           );
         }
-      } catch {
+      } catch (error: unknown) {
         if (!cancelled) {
+          setSearchError(error);
           setUsers([]);
           setPosts([]);
           setCommunities([]);
@@ -176,7 +189,7 @@ export default function SearchScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, tab, defaultPeople]);
+  }, [query, tab, defaultPeople, reloadKey]);
 
   const submit = () => {
     const q = query.trim();
@@ -191,6 +204,7 @@ export default function SearchScreen() {
     }
   };
 
+  const loadError = query.trim() ? searchError : peopleError;
   const hasResults = users.length > 0 || posts.length > 0 || communities.length > 0;
 
   return (
@@ -225,6 +239,8 @@ export default function SearchScreen() {
           <View style={{ paddingTop: fx(24), alignItems: 'center' }}>
             <ActivityIndicator size="small" color="#5F03FF" />
           </View>
+        ) : !hasResults && loadError ? (
+          <LoadError error={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : !hasResults ? (
           <Text style={[styles.emptyText]}>
             {query.trim() ? 'No matching results found.' : 'User not found'}

@@ -9,6 +9,10 @@ import { appStore } from '../store';
 import { otpService } from '../services/otpService';
 import type { LoginResponse, RegisterResponse } from '../types';
 
+/** Stands in for the signed-in user's id when the server could not be reached at start. */
+export const PLACEHOLDER_USER_ID = 'session';
+const USER_RETRY_MS = 20_000;
+
 interface User {
   id: string;
   username: string;
@@ -107,7 +111,7 @@ function useAuthState() {
           }
           setAuthState({
             user: {
-              id: 'session',
+              id: PLACEHOLDER_USER_ID,
               username: 'infliq_user',
               email: '',
               name: 'INFLIQ User',
@@ -573,6 +577,14 @@ function useAuthState() {
       };
     }
   }, []);
+
+  // No request for "my" content can work with the placeholder id, so keep asking for the real user.
+  const hasPlaceholderUser = authState.user?.id === PLACEHOLDER_USER_ID;
+  useEffect(() => {
+    if (!hasPlaceholderUser) return;
+    const timer = setInterval(checkAuthStatus, USER_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [hasPlaceholderUser, checkAuthStatus]);
 
   const hasOTPSession = useCallback(async () => {
     return await otpService.hasOTPSession();

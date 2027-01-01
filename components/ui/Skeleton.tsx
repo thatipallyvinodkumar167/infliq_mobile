@@ -17,10 +17,11 @@ export function SkeletonBox({
   const pulse = useRef(new Animated.Value(0.45)).current;
 
   useEffect(() => {
+    // isInteraction: false, because on web a list waits for running interactions before it draws more rows.
     const anim = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulse, { toValue: 0.9, duration: 750, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.45, duration: 750, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.9, duration: 750, useNativeDriver: true, isInteraction: false }),
+        Animated.timing(pulse, { toValue: 0.45, duration: 750, useNativeDriver: true, isInteraction: false }),
       ]),
     );
     anim.start();

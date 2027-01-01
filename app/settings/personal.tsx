@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -7,6 +7,7 @@ import { authV2Api, type OtpChannel, usersV2Api } from '../../services/infliqApi
 import { validateProfileUpdate } from '../../services/validation';
 import { fx, infliqFonts } from '../../theme';
 import { C, Field, Intro, PrimaryButton, SettingsPage } from '../../components/ui/SettingsKit';
+import { LoadError } from '../../components/ui/LoadError';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 
 export default function PersonalInformation() {
@@ -21,6 +22,7 @@ export default function PersonalInformation() {
   const [location, setLocation] = useState(user?.location || '');
   const [photo, setPhoto] = useState<string | null>(user?.avatar || null);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
 
   // Contact OTP modal state
   const [otpModalOpen, setOtpModalOpen] = useState(false);
@@ -30,7 +32,8 @@ export default function PersonalInformation() {
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [pendingPayload, setPendingPayload] = useState<Record<string, string> | null>(null);
 
-  useEffect(() => {
+  const loadMe = useCallback(() => {
+    setLoadError(null);
     usersV2Api
       .getMe()
       .then((res: any) => {
@@ -50,8 +53,12 @@ export default function PersonalInformation() {
         if (u.location !== undefined) setLocation(u.location || '');
         if (u.avatar) setPhoto(u.avatar);
       })
-      .catch(() => {});
+      .catch(setLoadError);
   }, []);
+
+  useEffect(() => {
+    loadMe();
+  }, [loadMe]);
 
   const pickPhoto = async () => {
     const res = await ImagePicker.launchImageLibraryAsync({
@@ -192,6 +199,7 @@ export default function PersonalInformation() {
       </View>
 
       <Intro heading="Your account details" text="Keep your information up to date so we can keep your account secure." />
+      {loadError ? <LoadError compact error={loadError} onRetry={loadMe} /> : null}
 
       <View style={{ gap: fx(16) }}>
         <Field label="Full name" value={fullName} onChangeText={setFullName} placeholder="Your full name" />

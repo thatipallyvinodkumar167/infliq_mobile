@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { ChevronDown, ChevronUp, HelpCircle, LifeBuoy } from 'lucide-react-native';
 import { fx, infliqFonts, useTheme } from '../../theme';
 import { Group, Intro, PrimaryButton, SearchBox, SettingsPage } from '../../components/ui/SettingsKit';
+import { LoadError } from '../../components/ui/LoadError';
 import { contentV2Api } from '../../services/infliqApi';
 import { getCachedSettingsBundle, loadSettingsBundle } from '../../services/content/settingsContentCache';
 
@@ -114,6 +115,8 @@ export default function Faq() {
   const [openQ, setOpenQ] = useState<string | null>(initialFaqs[0]?.q ?? null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [query, setQuery] = useState('');
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -123,6 +126,7 @@ export default function Faq() {
     } else if (faqs.length === 0) {
       setLoading(true);
     }
+    setLoadError(null);
     const req = trimmed
       ? contentV2Api.getFaqs({ q: trimmed })
       : loadSettingsBundle().then((b) => (b?.faqs?.length ? { faqs: b.faqs } : contentV2Api.getFaqs()));
@@ -139,14 +143,16 @@ export default function Faq() {
         setFaqs(mapped);
         if (mapped.length > 0 && !openQ) setOpenQ(mapped[0].q);
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        if (active) setLoadError(error);
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [query]);
+  }, [query, reloadKey]);
 
   const categories = useMemo(() => {
     const uniq = Array.from(new Set(faqs.map((f) => f.category).filter(Boolean)));
@@ -216,10 +222,16 @@ export default function Faq() {
         </ScrollView>
       ) : null}
 
+      {loadError && faqs.length > 0 ? (
+        <LoadError compact error={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
+      ) : null}
+
       {loading && faqs.length === 0 ? (
         <View style={{ paddingVertical: fx(28), alignItems: 'center' }}>
           <ActivityIndicator size="small" color="#5F03FF" />
         </View>
+      ) : loadError && faqs.length === 0 ? (
+        <LoadError error={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
       ) : visibleFaqs.length === 0 ? (
         <View
           style={{

@@ -13,6 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme';
+import { LoadError } from '../components/ui/LoadError';
 import { feedApi } from '../services/api';
 import { FigmaPostCard, type FeedPostItem } from '../components/ui/FigmaPostCard';
 
@@ -24,13 +25,16 @@ export default function MapFeedScreen() {
   const [city, setCity] = useState('All Nearby');
   const [posts, setPosts] = useState<FeedPostItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await feedApi.getGlobalPulse(30, 0);
       setPosts((res.posts || []) as unknown as FeedPostItem[]);
-    } catch {
+    } catch (error: unknown) {
+      setLoadError(error);
       setPosts([]);
     } finally {
       setLoading(false);
@@ -109,6 +113,8 @@ export default function MapFeedScreen() {
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
+      ) : loadError ? (
+        <LoadError error={loadError} onRetry={load} />
       ) : (
         <FlatList
           data={visiblePosts}

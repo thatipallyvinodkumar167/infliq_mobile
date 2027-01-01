@@ -32,7 +32,9 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import { ShortsSkeleton } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import { useFollowing } from '../../hooks/useFollowing';
-import { engagementV2Api, feedV2Api, postsV2Api, visionV2Api } from '../../services/infliqApi';
+import { trackFailures } from '../../services/http';
+import { LoadError, LoadMoreFooter } from '../../components/ui/LoadError';
+import { engagementV2Api, feedV2Api, POSTS_PAGE_SIZE, postsV2Api, visionV2Api } from '../../services/infliqApi';
 import { appStore, useAppStore } from '../../store';
 import { authFonts, fx, infliqFonts } from '../../theme';
 
@@ -114,6 +116,79 @@ export default function VideosScreen() {
 
 /* ─────────────────────────────── Shorts ─────────────────────────────── */
 
+const shortRowsOf = (res: any): any[] =>
+  Array.isArray(res?.shorts)
+    ? res.shorts
+    : Array.isArray(res?.posts)
+      ? res.posts
+      : Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+async function toShorts(raw: any[]): Promise<Short[]> {
+  const ids = raw.map((s) => s?.id).filter(Boolean);
+  let metricsMap: Record<string, any> = {};
+  if (ids.length > 0) {
+    const mRes: any = await engagementV2Api.batchMetrics(ids.slice(0, 100)).catch(() => null);
+    if (mRes?.metrics && typeof mRes.metrics === 'object') {
+      metricsMap = mRes.metrics;
+      appStore.getState().syncPostMetrics(metricsMap);
+    }
+  }
+  return raw.map((s) => {
+    const m = s?.media?.[0];
+    const met = metricsMap[s.id] || {};
+    const isVideo = m?.kind === 'video' || (m?.mime_type || '').startsWith('video/') || !!m?.hls_url;
+    const uri = m?.cdn_url || m?.url || m?.hls_url;
+    const thumb = m?.thumbnail_url || m?.cdn_url || m?.url;
+    const firstTag = Array.isArray(s.hashtags) && s.hashtags[0] ? String(s.hashtags[0]) : '#Shorts';
+    const rawViewerLiked = met.viewerLiked ?? met.isLiked ?? met.liked ?? s.viewer_liked ?? s.is_liked;
+    const viewerLiked = Boolean(rawViewerLiked);
+    if (typeof rawViewerLiked === 'boolean') {
+      appStore.getState().setPostLiked(String(s.id), rawViewerLiked);
+    }
+    const rawSaved = met.viewerSaved ?? met.isSaved ?? met.saved ?? s.viewer_saved ?? s.is_saved;
+    if (typeof rawSaved === 'boolean') {
+      appStore.getState().setPostSaved(String(s.id), rawSaved);
+    }
+    const rawHL = s.hideLikeCount ?? s.hide_like_count;
+    if (typeof rawHL === 'boolean') appStore.getState().setPostHideLikes(String(s.id), rawHL);
+    const rawHS = s.hideShareCount ?? s.hide_share_count;
+    if (typeof rawHS === 'boolean') appStore.getState().setPostHideShares(String(s.id), rawHS);
+    const rawCD = s.commentsDisabled ?? s.comments_disabled;
+    if (typeof rawCD === 'boolean') appStore.getState().setPostCommentsDisabled(String(s.id), rawCD);
+    const rawReposted = met.viewerReposted ?? met.isReposted ?? met.reposted ?? s.viewer_reposted ?? s.is_reposted;
+    const viewerReposted = Boolean(rawReposted);
+    if (typeof rawReposted === 'boolean') {
+      appStore.getState().setPostReposted(String(s.id), rawReposted);
+    }
+    const repCnt = Number(met.repostsCount ?? s.reposts_count ?? 0);
+    appStore.getState().setPostRepostCount(String(s.id), repCnt);
+    return {
+      id: String(s.id),
+      authorId: String(s.author?.id || s.author_id || ''),
+      authorName: String(s.author?.name || s.author?.username || 'Creator'),
+      authorUsername: String(s.author?.username || 'creator'),
+      authorAvatar: s.author?.avatar ? String(s.author.avatar) : null,
+      isVerified: Boolean(
+        s.author?.isVerified ?? s.author?.is_verified ?? s.author?.verified ?? s.author?.membershipTier,
+      ),
+      videoUri: isVideo && uri ? String(uri) : undefined,
+      posterUri: thumb ? String(thumb) : undefined,
+      caption: String(s.caption || s.title || ''),
+      tag: firstTag.startsWith('#') ? firstTag : `#${firstTag}`,
+      likesCount: Number(met.likesCount ?? s.likes_count ?? 0),
+      viewerLiked,
+      commentsCount: Number(met.commentsCount ?? s.comments_count ?? 0),
+      repostsCount: repCnt,
+      viewerReposted,
+      sharesCount: Number(met.sharesCount ?? s.shares_count ?? 0),
+    };
+  });
+}
+
 function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: string }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -125,7 +200,15 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
   const [pausedByNav, setPausedByNav] = useState(false);
   const [shorts, setShorts] = useState<Short[]>([]);
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
+  const loadingMoreRef = useRef(false);
+  const loadIdRef = useRef(0);
+  const shortsRef = useRef(shorts);
+  shortsRef.current = shorts;
+  /** Next page of each list; false once that list has ended. */
+  const nextRef = useRef<{ feed: number | false; list: number | false }>({ feed: false, list: false });
   const listRef = useRef<FlatList<Short>>(null);
   const activeRef = useRef(0);
   const shortsLenRef = useRef(0);
@@ -195,99 +278,52 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
     [goHome],
   );
 
+  /** One page from both lists. A list that failed keeps its position and is asked again next time. */
+  const fetchPage = useCallback(
+    async (next: { feed: number | false; list: number | false }) => {
+      const { soft, throwIfEmpty } = trackFailures();
+      const [feedRes, listRes]: any[] = await Promise.all([
+        next.feed === false ? null : soft(feedV2Api.shorts(next.feed)),
+        next.list === false
+          ? null
+          : soft(
+              postsV2Api.list({
+                type: 'short',
+                offset: next.list,
+                ...(filterAuthorId ? { authorId: filterAuthorId } : {}),
+              }),
+            ),
+      ]);
+      const advance = (offset: number | false, res: any, minRows: number) =>
+        offset === false || !res ? offset : shortRowsOf(res).length < minRows ? (false as const) : offset + POSTS_PAGE_SIZE;
+      const rows = [...shortRowsOf(feedRes), ...shortRowsOf(listRes)].filter(
+        (s) => s?.id && (!filterAuthorId || String(s?.author?.id || s?.author_id || '') === filterAuthorId),
+      );
+      throwIfEmpty(rows.length === 0);
+      return {
+        rows,
+        // The feed drops blocked authors from a page, so only an empty page means the end.
+        next: { feed: advance(next.feed, feedRes, 1), list: advance(next.list, listRes, POSTS_PAGE_SIZE) },
+      };
+    },
+    [filterAuthorId],
+  );
+
   const loadShorts = useCallback(async () => {
+    const loadId = ++loadIdRef.current;
     setLoading(true);
-    setErrorMsg(null);
+    setLoadError(null);
+    setMoreError(null);
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     try {
-      let rawAll: any[] = [];
-      if (filterAuthorId) {
-        const res: any = await postsV2Api.list({ type: 'short', authorId: filterAuthorId });
-        rawAll = Array.isArray(res?.shorts)
-          ? res.shorts
-          : Array.isArray(res?.posts)
-            ? res.posts
-            : Array.isArray(res?.data)
-              ? res.data
-              : Array.isArray(res)
-                ? res
-                : [];
-      } else {
-        const [feedRes, listRes]: any[] = await Promise.all([
-          feedV2Api.shorts().catch(() => null),
-          postsV2Api.list({ type: 'short' }).catch(() => null),
-        ]);
-        const fromFeed = Array.isArray(feedRes?.shorts) ? feedRes.shorts : Array.isArray(feedRes?.posts) ? feedRes.posts : [];
-        const fromList = Array.isArray(listRes?.posts) ? listRes.posts : Array.isArray(listRes?.shorts) ? listRes.shorts : [];
-        const seen = new Set<string>();
-        for (const s of [...fromFeed, ...fromList]) {
-          const sid = String(s?.id || '');
-          if (!sid || seen.has(sid)) continue;
-          seen.add(sid);
-          rawAll.push(s);
-        }
-      }
-      const raw = filterAuthorId
-        ? rawAll.filter((s) => String(s?.author?.id || s?.author_id || '') === filterAuthorId)
-        : rawAll;
-      const ids = raw.map((s) => s?.id).filter(Boolean);
-      let metricsMap: Record<string, any> = {};
-      if (ids.length > 0) {
-        const mRes: any = await engagementV2Api.batchMetrics(ids).catch(() => null);
-        if (mRes?.metrics && typeof mRes.metrics === 'object') {
-          metricsMap = mRes.metrics;
-          appStore.getState().syncPostMetrics(metricsMap);
-        }
-      }
-      const mapped: Short[] = raw.map((s) => {
-        const m = s?.media?.[0];
-        const met = metricsMap[s.id] || {};
-        const isVideo = m?.kind === 'video' || (m?.mime_type || '').startsWith('video/') || !!m?.hls_url;
-        const uri = m?.cdn_url || m?.url || m?.hls_url;
-        const thumb = m?.thumbnail_url || m?.cdn_url || m?.url;
-        const firstTag = Array.isArray(s.hashtags) && s.hashtags[0] ? String(s.hashtags[0]) : '#Shorts';
-        const rawViewerLiked = met.viewerLiked ?? met.isLiked ?? met.liked ?? s.viewer_liked ?? s.is_liked;
-        const viewerLiked = Boolean(rawViewerLiked);
-        if (typeof rawViewerLiked === 'boolean') {
-          appStore.getState().setPostLiked(String(s.id), rawViewerLiked);
-        }
-        const rawSaved = met.viewerSaved ?? met.isSaved ?? met.saved ?? s.viewer_saved ?? s.is_saved;
-        if (typeof rawSaved === 'boolean') {
-          appStore.getState().setPostSaved(String(s.id), rawSaved);
-        }
-        const rawHL = s.hideLikeCount ?? s.hide_like_count;
-        if (typeof rawHL === 'boolean') appStore.getState().setPostHideLikes(String(s.id), rawHL);
-        const rawHS = s.hideShareCount ?? s.hide_share_count;
-        if (typeof rawHS === 'boolean') appStore.getState().setPostHideShares(String(s.id), rawHS);
-        const rawCD = s.commentsDisabled ?? s.comments_disabled;
-        if (typeof rawCD === 'boolean') appStore.getState().setPostCommentsDisabled(String(s.id), rawCD);
-        const rawReposted = met.viewerReposted ?? met.isReposted ?? met.reposted ?? s.viewer_reposted ?? s.is_reposted;
-        const viewerReposted = Boolean(rawReposted);
-        if (typeof rawReposted === 'boolean') {
-          appStore.getState().setPostReposted(String(s.id), rawReposted);
-        }
-        const repCnt = Number(met.repostsCount ?? s.reposts_count ?? 0);
-        appStore.getState().setPostRepostCount(String(s.id), repCnt);
-        return {
-          id: String(s.id),
-          authorId: String(s.author?.id || s.author_id || ''),
-          authorName: String(s.author?.name || s.author?.username || 'Creator'),
-          authorUsername: String(s.author?.username || 'creator'),
-          authorAvatar: s.author?.avatar ? String(s.author.avatar) : null,
-          isVerified: Boolean(
-            s.author?.isVerified ?? s.author?.is_verified ?? s.author?.verified ?? s.author?.membershipTier,
-          ),
-          videoUri: isVideo && uri ? String(uri) : undefined,
-          posterUri: thumb ? String(thumb) : undefined,
-          caption: String(s.caption || s.title || ''),
-          tag: firstTag.startsWith('#') ? firstTag : `#${firstTag}`,
-          likesCount: Number(met.likesCount ?? s.likes_count ?? 0),
-          viewerLiked,
-          commentsCount: Number(met.commentsCount ?? s.comments_count ?? 0),
-          repostsCount: repCnt,
-          viewerReposted,
-          sharesCount: Number(met.sharesCount ?? s.shares_count ?? 0),
-        };
-      });
+      const page = await fetchPage({ feed: filterAuthorId ? false : 0, list: 0 });
+      if (loadId !== loadIdRef.current) return;
+      nextRef.current = page.next;
+      const seen = new Set<string>();
+      const raw = page.rows.filter((s) => !seen.has(String(s.id)) && seen.add(String(s.id)));
+      const mapped = await toShorts(raw);
+      if (loadId !== loadIdRef.current) return;
       if (initialShortId) {
         const idx = mapped.findIndex((s) => s.id === initialShortId);
         if (idx > 0) {
@@ -297,13 +333,45 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
       }
       setActive(0);
       setShorts(mapped);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to load Shorts.');
+    } catch (err: unknown) {
+      if (loadId !== loadIdRef.current) return;
+      setLoadError(err);
       setShorts([]);
     } finally {
-      setLoading(false);
+      if (loadId === loadIdRef.current) setLoading(false);
     }
-  }, [filterAuthorId, initialShortId]);
+  }, [fetchPage, filterAuthorId, initialShortId]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || shortsRef.current.length === 0) return;
+    const loadId = loadIdRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const shown = new Set(shortsRef.current.map((s) => s.id));
+      // If a page holds only shorts already shown, look a few pages further before stopping.
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        if (nextRef.current.feed === false && nextRef.current.list === false) return;
+        const page = await fetchPage(nextRef.current);
+        if (loadId !== loadIdRef.current) return;
+        nextRef.current = page.next;
+        const raw = page.rows.filter((s) => !shown.has(String(s.id)) && shown.add(String(s.id)));
+        if (raw.length === 0) continue;
+        const mapped = await toShorts(raw);
+        if (loadId === loadIdRef.current) setShorts((prev) => [...prev, ...mapped]);
+        return;
+      }
+      nextRef.current = { feed: false, list: false };
+    } catch (err: unknown) {
+      if (loadId === loadIdRef.current) setMoreError(err);
+    } finally {
+      if (loadId === loadIdRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [fetchPage]);
 
   useEffect(() => {
     return onPauseAllPlayback(() => setPausedByNav(true));
@@ -344,12 +412,9 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
       <StatusBar barStyle="light-content" />
       {loading ? (
         <ShortsSkeleton />
-      ) : errorMsg ? (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: fx(24), gap: fx(10) }}>
-          <Text style={{ color: '#FFFFFF', fontFamily: infliqFonts.semiBold, fontSize: fx(14) }}>{errorMsg}</Text>
-          <Pressable onPress={loadShorts} style={{ backgroundColor: '#5F03FF', paddingHorizontal: fx(18), paddingVertical: fx(8), borderRadius: fx(18) }}>
-            <Text style={{ color: '#FFFFFF', fontFamily: infliqFonts.semiBold, fontSize: fx(13) }}>Retry</Text>
-          </Pressable>
+      ) : loadError ? (
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <LoadError dark error={loadError} onRetry={loadShorts} />
         </View>
       ) : shorts.length === 0 ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -367,6 +432,9 @@ function ShortsView({ onVision, returnTo }: { onVision: () => void; returnTo?: s
             showsVerticalScrollIndicator={false}
             decelerationRate="fast"
             snapToInterval={pageH}
+            onEndReached={loadMore}
+            onEndReachedThreshold={3}
+            ListFooterComponent={<LoadMoreFooter dark loading={loadingMore} error={moreError} onRetry={loadMore} />}
             initialNumToRender={1}
             maxToRenderPerBatch={2}
             windowSize={3}
@@ -1585,6 +1653,7 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
   const [muted, setMuted] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const hasLoadedRef = useRef(false);
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const appliedInitialVisionRef = useRef<string | null>(null);
@@ -1715,11 +1784,12 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
     if (isRefresh) setRefreshing(true);
     else if (!silent) setLoading(true);
     try {
+      const { soft, throwIfEmpty } = trackFailures();
       const [res, listRes, vRes, cwRes]: any = await Promise.all([
-        feedV2Api.vision().catch(() => null),
-        postsV2Api.list({ type: 'vision' }).catch(() => null),
-        visionV2Api.list({ limit: 20 }).catch(() => null),
-        visionV2Api.continueWatching().catch(() => null),
+        soft(feedV2Api.vision()),
+        soft(postsV2Api.list({ type: 'vision' })),
+        soft(visionV2Api.list({ limit: 20 })),
+        soft(visionV2Api.continueWatching()),
       ]);
       const fromFeed: any[] = Array.isArray(res?.videos) ? res.videos : Array.isArray(res?.posts) ? res.posts : [];
       const fromList: any[] = Array.isArray(listRes?.posts)
@@ -1745,6 +1815,8 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
           if (mediaKey) seenMediaKeys.add(mediaKey);
         }
       }
+      throwIfEmpty(deduped.size === 0);
+      setLoadError(null);
       const mapped: VisionItem[] = Array.from(deduped.values()).map((v) => {
         const med = Array.isArray(v.media) ? v.media[0] : null;
         const vUrl = String(
@@ -1851,6 +1923,8 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
           }
         });
       }
+    } catch (err: unknown) {
+      setLoadError(err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -1944,6 +2018,8 @@ function VisionView({ onShorts, initialVisionId, returnTo }: { onShorts: () => v
         <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
           <ActivityIndicator size="small" color="#5F03FF" />
         </View>
+      ) : !activeVideo && loadError ? (
+        <LoadError error={loadError} onRetry={() => loadVisionFeed()} />
       ) : !activeVideo ? (
         <View style={{ paddingVertical: fx(80), alignItems: 'center' }}>
           <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085' }}>

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform } from 'react-native';
+import { withDeadline } from '../http';
 
 const ACCESS_TOKEN_KEY = 'infliq_access_token';
 const REFRESH_TOKEN_KEY = 'infliq_refresh_token';
@@ -295,17 +296,23 @@ export async function refreshAccessToken(failedAccessToken?: string): Promise<st
       const deviceId =
         Platform.OS === 'web' ? null : await SecureStore.getItemAsync('deviceId').catch(() => null);
 
-      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-device-type': Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
-        },
-        body: JSON.stringify({
-          refreshToken,
-          ...(deviceId ? { deviceId } : {}),
-        }),
-      });
+      // A refresh must not hang: every request waits for it. A timeout lands in the catch below,
+      // which keeps the stored tokens.
+      const res = await withDeadline(async (signal) => {
+        const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-device-type': Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+          },
+          body: JSON.stringify({
+            refreshToken,
+            ...(deviceId ? { deviceId } : {}),
+          }),
+        });
+        return { ok: response.ok, status: response.status, body: response.ok ? await response.json() : null };
+      }, 'POST');
 
       if (!res.ok) {
         // Only invalidate the session when the server explicitly rejects the refresh token (401/403).
@@ -317,7 +324,7 @@ export async function refreshAccessToken(failedAccessToken?: string): Promise<st
         return null;
       }
 
-      const data = (await res.json()) as {
+      const data = res.body as {
         accessToken?: string;
         token?: string;
         refreshToken?: string;

@@ -1,3 +1,4 @@
+import { withDeadline } from './http';
 import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { apiOrigin, getImageUrl } from './api';
@@ -83,8 +84,9 @@ export async function fetchVisionFeed(options: { q?: string; category?: string; 
   if (options.category && options.category !== 'All') params.set('category', options.category);
   params.set('offset', String(options.offset || 0));
   params.set('limit', String(options.limit || 12));
-  const response = await visionFetch(`${apiOrigin()}/api/vision/feed?${params}`);
-  const payload = await readJson(response);
+  const payload = await withDeadline(async (signal) =>
+    readJson(await visionFetch(`${apiOrigin()}/api/vision/feed?${params}`, { signal })),
+  );
   return {
     videos: (Array.isArray(payload.videos) ? payload.videos : []) as VisionVideo[],
     channels: Array.isArray(payload.channels) ? payload.channels : [],
@@ -93,18 +95,20 @@ export async function fetchVisionFeed(options: { q?: string; category?: string; 
 }
 
 export async function fetchVision(id: string): Promise<{ video: VisionVideo; comments: VisionComment[]; related: VisionVideo[] }> {
-  const response = await visionFetch(`${apiOrigin()}/api/vision/${id}`);
-  return readJson(response);
+  return withDeadline(async (signal) => readJson(await visionFetch(`${apiOrigin()}/api/vision/${id}`, { signal })));
 }
 
 async function postJson(path: string, body?: unknown) {
   await ensureGuestSession().catch(() => undefined);
-  const response = await visionFetch(`${apiOrigin()}/api${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  return readJson(response);
+  return withDeadline(async (signal) => {
+    const response = await visionFetch(`${apiOrigin()}/api${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+      signal,
+    });
+    return readJson(response);
+  }, 'POST');
 }
 
 export const reactToVision = (id: string, action: 'like' | 'dislike' | 'none') => postJson(`/vision/${id}/reaction`, { action });

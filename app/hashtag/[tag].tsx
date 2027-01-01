@@ -11,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../../theme';
+import { LoadError } from '../../components/ui/LoadError';
 import { feedApi } from '../../services/api';
 import { FigmaPostCard, type FeedPostItem } from '../../components/ui/FigmaPostCard';
 
@@ -23,9 +24,11 @@ export default function HashtagFeedScreen() {
   const [followingTag, setFollowingTag] = useState(false);
   const [posts, setPosts] = useState<FeedPostItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await feedApi.getExplore('all', undefined, 40, 0);
       const all = (res.posts || []) as unknown as FeedPostItem[];
@@ -36,7 +39,8 @@ export default function HashtagFeedScreen() {
           (p.caption || '').toLowerCase().includes(`#${lower}`)
       );
       setPosts(matched.length > 0 ? matched : all.slice(0, 10));
-    } catch {
+    } catch (error: unknown) {
+      setLoadError(error);
       setPosts([]);
     } finally {
       setLoading(false);
@@ -61,6 +65,8 @@ export default function HashtagFeedScreen() {
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
+      ) : loadError ? (
+        <LoadError error={loadError} onRetry={load} />
       ) : (
         <FlatList
           data={posts}

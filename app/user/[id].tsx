@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -24,6 +25,8 @@ import { ProfilePostsFeedModal, type ProfileFeedPost } from '../../components/pr
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../hooks/useAuth';
 import { useFollowing } from '../../hooks/useFollowing';
+import { isNearEnd, useAuthorPosts } from '../../hooks/useAuthorPosts';
+import { LoadError, LoadMoreFooter } from '../../components/ui/LoadError';
 import { useStories } from '../../hooks/useStories';
 import { engagementV2Api, postsV2Api, socialV2Api, usersV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts, useTheme } from '../../theme';
@@ -47,24 +50,14 @@ export default function CreatorProfileScreen() {
   const { orderedUsers } = useStories();
   const params = useLocalSearchParams<{ id: string; name?: string; username?: string }>();
 
-  const baseCreator = {
-    id: String(params.id || ''),
-    name: String(params.name || params.username || 'User'),
-    handle: String(params.username || params.name || '').replace(/^@/, ''),
-    verified: false,
-    bio: [] as string[],
-    avatar: null as { uri: string } | null,
-    stats: {
-      followers: '0',
-      following: '0',
-      posts: '0',
-      shorts: '0',
-    },
-  };
   const [liveUser, setLiveUser] = useState<any>(null);
   const [liveStats, setLiveStats] = useState<{ followers?: number; following?: number } | null>(null);
-  const [livePosts, setLivePosts] = useState<any[]>([]);
-  const [liveShorts, setLiveShorts] = useState<any[]>([]);
+  const author = useAuthorPosts();
+  const { posts: livePosts, shorts: liveShorts, refresh: refreshAuthorPosts } = author;
+  const [contentLoading, setContentLoading] = useState(true);
+  const [userError, setUserError] = useState<unknown>(null);
+  const [extraErrors, setExtraErrors] = useState<{ saved?: unknown; liked?: unknown; tagged?: unknown }>({});
+  const [reloadKey, setReloadKey] = useState(0);
   const [liveSaved, setLiveSaved] = useState<any[]>([]);
   const [liveLiked, setLiveLiked] = useState<any[]>([]);
   const [liveTagged, setLiveTagged] = useState<any[]>([]);
@@ -110,13 +103,23 @@ export default function CreatorProfileScreen() {
   useEffect(() => {
     const id = String(params.id || '');
     const unameParam = typeof params.username === 'string' ? params.username.trim() : '';
-    if (!id && !unameParam) return;
+    if (!id && !unameParam) {
+      setContentLoading(false);
+      return;
+    }
     let mounted = true;
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuid = uuidRegex.test(id);
+    setContentLoading(true);
+    setUserError(null);
+    setExtraErrors({});
 
     const loadForUuid = (resolvedId: string) => {
-      if (!mounted || !uuidRegex.test(resolvedId)) return;
+      if (!mounted) return;
+      if (!uuidRegex.test(resolvedId)) {
+        setContentLoading(false);
+        return;
+      }
       socialV2Api
         .getStats(resolvedId)
         .then((res: any) => {
@@ -128,42 +131,14 @@ export default function CreatorProfileScreen() {
         })
         .catch(() => {});
       Promise.all([
-        postsV2Api.list({ type: 'post', authorId: resolvedId }).catch(() => null),
-        postsV2Api.list({ type: 'vision', authorId: resolvedId }).catch(() => null),
-        postsV2Api.list({ type: 'short', authorId: resolvedId }).catch(() => null),
-        postsV2Api.list().catch(() => null),
-      ]).then(([pr, vr, sr, allRes]: any) => {
-        if (!mounted) return;
-        const rawPosts: any[] = Array.isArray(pr?.posts)
-          ? pr.posts
-          : Array.isArray(pr?.data)
-            ? pr.data
-            : Array.isArray(pr)
-              ? pr
-              : [];
-        const rawVision: any[] = Array.isArray(vr?.posts)
-          ? vr.posts
-          : Array.isArray(vr?.data)
-            ? vr.data
-            : Array.isArray(vr)
-              ? vr
-              : [];
-        const postMap = new Map<string, any>();
-        for (const p of [...rawPosts, ...rawVision]) {
-          if (p?.id && p?.type !== 'short' && p?.type !== 'story' && !postMap.has(String(p.id))) {
-            postMap.set(String(p.id), p);
-          }
-        }
-        const postsOnly: any[] = Array.from(postMap.values());
-        const shortsOnly: any[] = Array.isArray(sr?.posts)
-          ? sr.posts
-          : Array.isArray(sr?.shorts)
-            ? sr.shorts
-            : Array.isArray(sr?.data)
-              ? sr.data
-              : Array.isArray(sr)
-                ? sr
-                : [];
+        refreshAuthorPosts(resolvedId),
+        postsV2Api.list().catch((error: unknown) => {
+          if (mounted) setExtraErrors((prev) => ({ ...prev, tagged: error }));
+          return null;
+        }),
+      ]).then(([content, allRes]: any) => {
+        if (!mounted || !content) return;
+        setContentLoading(false);
         const allPosts: any[] = Array.isArray(allRes?.posts)
           ? allRes.posts
           : Array.isArray(allRes?.data)
@@ -171,9 +146,6 @@ export default function CreatorProfileScreen() {
             : Array.isArray(allRes)
               ? allRes
               : [];
-        setLivePosts(postsOnly);
-        setLiveShorts(shortsOnly);
-
         const unameHint = String(params.name || unameParam || '').trim().toLowerCase();
         const taggedArr = allPosts.filter((p) => {
           const ids: any[] = Array.isArray(p?.tagged_user_ids) ? p.tagged_user_ids : [];
@@ -200,9 +172,16 @@ export default function CreatorProfileScreen() {
         if (u && (u.name || u.username)) setLiveUser(u);
         if (!isUuid && u?.id) {
           loadForUuid(String(u.id));
+        } else if (!isUuid) {
+          setContentLoading(false);
         }
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!mounted) return;
+        setUserError(error);
+        // Without a user id there is nothing else to wait for.
+        if (!isUuid) setContentLoading(false);
+      });
 
     if (isUuid) {
       loadForUuid(id);
@@ -210,8 +189,14 @@ export default function CreatorProfileScreen() {
 
     if (authUser?.id && String(authUser.id) === id) {
       Promise.all([
-        engagementV2Api.getSaved().catch(() => null),
-        engagementV2Api.getActivity().catch(() => null),
+        engagementV2Api.getSaved().catch((error: unknown) => {
+          if (mounted) setExtraErrors((prev) => ({ ...prev, saved: error }));
+          return null;
+        }),
+        engagementV2Api.getActivity().catch((error: unknown) => {
+          if (mounted) setExtraErrors((prev) => ({ ...prev, liked: error }));
+          return null;
+        }),
       ]).then(([sv, act]: any) => {
         if (!mounted) return;
         const rawSaved: any[] = Array.isArray(sv?.saved)
@@ -291,7 +276,23 @@ export default function CreatorProfileScreen() {
     return () => {
       mounted = false;
     };
-  }, [params.id]);
+  }, [params.id, reloadKey, refreshAuthorPosts]);
+
+  const baseCreator = {
+    id: String(params.id || ''),
+    name: String(params.name || params.username || 'User'),
+    handle: String(params.username || params.name || '').replace(/^@/, ''),
+    verified: false,
+    bio: [] as string[],
+    avatar: null as { uri: string } | null,
+    stats: {
+      // A dash means "not known yet" or "couldn't load"; 0 would look like a real count.
+      followers: typeof liveStats?.followers === 'number' ? String(liveStats.followers) : '–',
+      following: typeof liveStats?.following === 'number' ? String(liveStats.following) : '–',
+      posts: contentLoading ? '–' : author.postsCount,
+      shorts: contentLoading ? '–' : author.shortsCount,
+    },
+  };
 
   const creator = liveUser
     ? {
@@ -300,15 +301,6 @@ export default function CreatorProfileScreen() {
         verified: typeof liveUser.isVerified === 'boolean' ? liveUser.isVerified : baseCreator.verified,
         bio: liveUser.bio ? [liveUser.bio] : baseCreator.bio,
         avatar: liveUser.avatar ? { uri: liveUser.avatar } : baseCreator.avatar,
-        stats: {
-          ...baseCreator.stats,
-          followers:
-            typeof liveStats?.followers === 'number' ? String(liveStats.followers) : '0',
-          following:
-            typeof liveStats?.following === 'number' ? String(liveStats.following) : '0',
-          posts: String(livePosts.length),
-          shorts: String(liveShorts.length),
-        },
       }
     : baseCreator;
   const isOwnProfile = Boolean(
@@ -318,6 +310,10 @@ export default function CreatorProfileScreen() {
   );
   const following = isFollowing(creator.id);
   const [tab, setTab] = useState<'grid' | 'shorts' | 'saved' | 'liked' | 'tagged'>('grid');
+  const pagedTab = tab === 'grid' ? 'posts' : tab === 'shorts' ? 'shorts' : null;
+  const tabItems = { grid: livePosts, shorts: liveShorts, saved: liveSaved, liked: liveLiked, tagged: liveTagged }[tab];
+  const tabError =
+    userError ?? (tab === 'grid' ? author.postsError : tab === 'shorts' ? author.shortsError : extraErrors[tab]);
   const scrollRef = useRef<ScrollView>(null);
   const tabsYRef = useRef(0);
 
@@ -421,6 +417,10 @@ export default function CreatorProfileScreen() {
           paddingBottom: insets.bottom + fx(36),
         }}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={100}
+        onScroll={(e) => {
+          if (pagedTab && isNearEnd(e)) author.loadMore(pagedTab);
+        }}
       >
         {/* Avatar + Stats */}
         <View style={styles.topRow}>
@@ -549,7 +549,11 @@ export default function CreatorProfileScreen() {
         </View>
 
         {/* 2-Column Aligned Grid: Posts, Shorts, Saved, Liked, Tagged */}
-        {tab === 'shorts' ? (
+        {contentLoading && tabItems.length === 0 ? (
+          <ActivityIndicator color="#5F03FF" style={{ paddingVertical: fx(48) }} />
+        ) : tabItems.length === 0 && tabError ? (
+          <LoadError error={tabError} onRetry={() => setReloadKey((k) => k + 1)} />
+        ) : tab === 'shorts' ? (
           liveShorts.length === 0 ? (
             <View style={{ paddingVertical: fx(48), alignItems: 'center' }}>
               <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: textSecondary }}>
@@ -695,6 +699,13 @@ export default function CreatorProfileScreen() {
             </View>
           );
         })()}
+        {pagedTab ? (
+          <LoadMoreFooter
+            loading={author.loadingMore === pagedTab}
+            error={author.moreError?.tab === pagedTab ? author.moreError.error : null}
+            onRetry={() => author.loadMore(pagedTab)}
+          />
+        ) : null}
       </ScrollView>
 
       {/* Two-option sheet when user has an active story */}
@@ -929,6 +940,9 @@ export default function CreatorProfileScreen() {
           };
         })}
         initialIndex={postsFeedIndex ?? 0}
+        currentUserId={authUser?.id}
+        onDeleted={author.removePost}
+        onEndReached={() => author.loadMore('posts')}
         onClose={() => setPostsFeedIndex(null)}
       />
       <Modal
