@@ -21,6 +21,7 @@ ios/Pods/
 *.orig.*
 *.jks
 *.keystore
+keystore.properties
 *.p8
 *.p12
 *.key
