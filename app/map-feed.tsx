@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { backIcon } from '../components/ui/arrows';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme';
 import { LoadError } from '../components/ui/LoadError';
@@ -22,7 +23,7 @@ const CITIES = ['All Nearby', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Delhi', 'New 
 export default function MapFeedScreen() {
   const { theme } = useTheme();
   const router = useRouter();
-  const [city, setCity] = useState('All Nearby');
+  const [city, setCity] = useState(CITIES[0]);
   const [posts, setPosts] = useState<FeedPostItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -46,7 +47,7 @@ export default function MapFeedScreen() {
   }, [load]);
 
   const visiblePosts =
-    city === 'All Nearby'
+    city === CITIES[0]
       ? posts
       : posts.filter((p) => (p.location || '').toLowerCase().includes(city.toLowerCase()));
 
@@ -54,7 +55,7 @@ export default function MapFeedScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+          <Ionicons name={backIcon} size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Global Map Pulse</Text>
         <View style={{ width: 36 }} />

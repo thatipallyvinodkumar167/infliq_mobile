@@ -14,21 +14,8 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import {
-  Bell,
-  ChevronRight,
-  Eye,
-  EyeOff,
-  KeyRound,
-  LogOut,
-  Mail,
-  Monitor,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Smartphone,
-  X,
-} from 'lucide-react-native';
+import { Bell, Eye, EyeOff, KeyRound, LogOut, Mail, Monitor, RefreshCw, ShieldAlert, ShieldCheck, Smartphone, X } from 'lucide-react-native';
+import { ChevronRight } from '../../components/ui/arrows';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { useAndroidKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import { authV2Api, usersV2Api } from '../../services/infliqApi';

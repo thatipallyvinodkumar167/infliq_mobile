@@ -9,7 +9,8 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Calendar, ChevronLeft, ChevronRight, FileText, ShieldCheck } from 'lucide-react-native';
+import { Calendar, FileText, ShieldCheck } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from '../../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { contentV2Api } from '../../services/infliqApi';
 import {
@@ -19,6 +20,7 @@ import {
   type SettingsPolicy,
 } from '../../services/content/settingsContentCache';
 import { fx, infliqFonts, useTheme } from '../../theme';
+import { tr } from '../../i18n/app';
 
 export default function TermsAndConditions() {
   const router = useRouter();
@@ -162,7 +164,7 @@ export default function TermsAndConditions() {
                     ]}
                     numberOfLines={1}
                   >
-                    {p.title}
+                    {tr(p.title)}
                   </Text>
                 </Pressable>
               );
@@ -246,11 +248,11 @@ export default function TermsAndConditions() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.rowTitle, { color: active ? '#5F03FF' : colors.text }]} numberOfLines={1}>
-                          {p.title}
+                          {tr(p.title)}
                         </Text>
                         {p.subtitle ? (
                           <Text style={[styles.rowSub, { color: colors.muted }]} numberOfLines={1}>
-                            {p.subtitle}
+                            {tr(p.subtitle)}
                           </Text>
                         ) : null}
                       </View>

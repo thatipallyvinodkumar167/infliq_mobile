@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/app';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -1011,11 +1012,11 @@ export function StoryViewer({ visible, initialUserId, initialStoryId, customUser
                       const diffMs = Date.now() - new Date(v.viewedAt).getTime();
                       if (!Number.isFinite(diffMs) || diffMs < 60000) return 'just now';
                       const mins = Math.floor(diffMs / 60000);
-                      if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+                      if (mins < 60) return tr(mins === 1 ? '{0} minute ago' : '{0} minutes ago', [mins]);
                       const hrs = Math.floor(mins / 60);
-                      if (hrs < 24) return `about ${hrs} ${hrs === 1 ? 'hour' : 'hours'} ago`;
+                      if (hrs < 24) return tr(hrs === 1 ? 'about {0} hour ago' : 'about {0} hours ago', [hrs]);
                       const days = Math.floor(hrs / 24);
-                      return `${days}d ago`;
+                      return tr('{0}d ago', [days]);
                     })();
                     return (
                       <Pressable

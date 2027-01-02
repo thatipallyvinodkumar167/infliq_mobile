@@ -1,3 +1,4 @@
+import { tr } from '../i18n/app';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
@@ -42,14 +43,14 @@ const StoriesContext: React.Context<StoriesContextValue | null> =
   (((globalThis as Record<string, unknown>)[STORIES_CONTEXT_KEY] = createContext<StoriesContextValue | null>(null)) as React.Context<StoriesContextValue | null>);
 
 function formatStoryTime(raw?: string): string {
-  if (!raw) return 'now';
+  if (!raw) return tr('now');
   const diffMs = Date.now() - new Date(raw).getTime();
-  if (!Number.isFinite(diffMs) || diffMs < 60000) return 'now';
+  if (!Number.isFinite(diffMs) || diffMs < 60000) return tr('now');
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) return tr('{0}m ago', [mins]);
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
+  if (hrs < 24) return tr('{0}h ago', [hrs]);
+  return tr('{0}d ago', [Math.floor(hrs / 24)]);
 }
 
 export function StoriesProvider({ children }: { children: React.ReactNode }) {

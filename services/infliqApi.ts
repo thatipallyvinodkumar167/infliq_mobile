@@ -1,3 +1,4 @@
+import { localize } from '../i18n/app';
 import { apiClient, apiOrigin } from './api';
 
 /** Page size the server uses for posts, shorts and home when no limit is sent. */
@@ -504,19 +505,19 @@ export const contentV2Api = {
   getBanners: (platform: 'mobile' | 'web' = 'mobile') =>
     apiClient.get(`/content/banners?platform=${encodeURIComponent(platform)}`),
   getSettingsBundle: () => apiClient.get('/content/settings'),
-  getPolicies: () => apiClient.get('/content/policies'),
-  getPolicy: (slug: string) => apiClient.get(`/content/policies/${encodeURIComponent(slug)}`),
+  getPolicies: () => apiClient.get('/content/policies').then(localize),
+  getPolicy: (slug: string) => apiClient.get(`/content/policies/${encodeURIComponent(slug)}`).then(localize),
   getFaqs: (params?: { q?: string; category?: string }) => {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.category) qs.set('category', params.category);
     const s = qs.toString();
-    return apiClient.get(`/content/faqs${s ? `?${s}` : ''}`);
+    return apiClient.get(`/content/faqs${s ? `?${s}` : ''}`).then(localize);
   },
   getHelpTopics: (q?: string) =>
-    apiClient.get(`/content/help-topics${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  getHelpTopic: (slug: string) => apiClient.get(`/content/help-topics/${encodeURIComponent(slug)}`),
-  getAbout: () => apiClient.get('/content/about'),
+    apiClient.get(`/content/help-topics${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(localize),
+  getHelpTopic: (slug: string) => apiClient.get(`/content/help-topics/${encodeURIComponent(slug)}`).then(localize),
+  getAbout: () => apiClient.get('/content/about').then(localize),
   legalUrl: (slug?: string) => `https://16.112.220.169.sslip.io/legal${slug ? `/${encodeURIComponent(slug)}` : ''}`,
   deleteAccountWebUrl: () => 'https://16.112.220.169.sslip.io/delete-account',
 };

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { backIcon, nextIcon } from '../components/ui/arrows';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme';
 import { feedApi, socialApi } from '../services/api';
@@ -115,7 +116,7 @@ export default function SearchScreen() {
       {/* Search Bar Header */}
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+          <Ionicons name={backIcon} size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <View
           style={[
@@ -240,7 +241,7 @@ export default function SearchScreen() {
                     <Text style={[styles.name, { color: theme.colors.textPrimary }]}>#{item.tag}</Text>
                     <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>{item.count}</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+                  <Ionicons name={nextIcon} size={18} color={theme.colors.textMuted} />
                 </TouchableOpacity>
               ))}
             </View>

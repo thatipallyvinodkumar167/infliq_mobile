@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
-import { ChevronRight, Clock, ExternalLink, Mail, ShieldAlert, UserCheck } from 'lucide-react-native';
+import { Clock, ExternalLink, Mail, ShieldAlert, UserCheck } from 'lucide-react-native';
+import { ChevronRight } from '../../components/ui/arrows';
 import { useAuth } from '../../hooks/useAuth';
 import { ReportModal } from '../../components/safety/ReportModal';
 import { Group, Intro, PrimaryButton, SettingsPage } from '../../components/ui/SettingsKit';

@@ -9,6 +9,7 @@ const mockReads: number[] = [];
 const MOCK_SIZE = 23 * 1024 * 1024;
 const PART = 5 * 1024 * 1024;
 
+jest.mock('../../i18n/app', () => ({ tr: (s: string) => s, locale: undefined }));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {

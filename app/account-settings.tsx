@@ -10,34 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import {
-  BadgeCheck,
-  Bell,
-  BellOff,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  FileText,
-  Globe,
-  Heart,
-  HelpCircle,
-  Info,
-  LifeBuoy,
-  Lock,
-  LogOut,
-  MessageCircle,
-  Moon,
-  Repeat2,
-  Search,
-  ShieldCheck,
-  Tag,
-  Trash2,
-  User,
-  UserPlus,
-  Users,
-  Wrench,
-  X,
-} from 'lucide-react-native';
+import { BadgeCheck, Bell, BellOff, Eye, FileText, Globe, Heart, HelpCircle, Info, LifeBuoy, Lock, LogOut, MessageCircle, Moon, Repeat2, Search, ShieldCheck, Tag, Trash2, User, UserPlus, Users, Wrench, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from '../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
 import { LogoutConfirmModal } from '../components/ui/LogoutConfirmModal';

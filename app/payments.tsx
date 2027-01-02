@@ -13,7 +13,8 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, CreditCard, RefreshCw } from 'lucide-react-native';
+import { CreditCard, RefreshCw } from 'lucide-react-native';
+import { ChevronLeft } from '../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
 import { paymentsV2Api } from '../services/infliqApi';

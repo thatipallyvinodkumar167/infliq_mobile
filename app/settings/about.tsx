@@ -11,14 +11,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import {
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  Globe,
-  Mail,
-  Sparkles,
-} from 'lucide-react-native';
+import { FileText, Globe, Mail, Sparkles } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from '../../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { contentV2Api } from '../../services/infliqApi';
 import {

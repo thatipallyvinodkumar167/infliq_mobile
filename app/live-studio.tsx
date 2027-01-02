@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { backIcon } from '../components/ui/arrows';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
@@ -106,7 +107,7 @@ export default function LiveStreamingScreen() {
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+          <Ionicons name={backIcon} size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <View style={[styles.segmented, { backgroundColor: theme.colors.surfaceSubtle }]}>
           {(['watch', 'broadcast'] as const).map((m) => (

@@ -1,3 +1,4 @@
+import { localize } from '../i18n/app';
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../services/api/client';
 
@@ -26,6 +27,7 @@ export function useContent<D>(path: string) {
     let live = true;
     setResult({ path });
     apiRequest<D>(path, { auth: false })
+      .then(localize)
       .then((data) => {
         cache.set(path, { at: Date.now(), data });
         if (live) setResult({ path, data });

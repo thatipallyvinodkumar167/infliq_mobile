@@ -4,7 +4,7 @@ import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, Scrol
 import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { ArrowLeft } from 'lucide-react-native';
+import { ArrowLeft } from '../ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAndroidKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import { infliqFonts } from '../../theme';

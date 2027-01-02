@@ -1,3 +1,4 @@
+import { tr } from '../i18n/app';
 /** Shared request deadline and error helpers. */
 
 export const READ_TIMEOUT_MS = 15_000;
@@ -68,15 +69,15 @@ export function plainNetworkError(error: unknown): unknown {
 export function friendlyError(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
   const e = error as { message?: string; status?: number; isTimeout?: boolean } | null | undefined;
   const message = String(e?.message ?? '');
-  if (e?.isTimeout) return message;
+  if (e?.isTimeout) return tr(message);
   if (/Network request failed|Failed to fetch|fetch failed|Could not connect|offline|aborted/i.test(message)) {
-    return "Can't reach INFLIQ. Check your internet connection and try again.";
+    return tr("Can't reach INFLIQ. Check your internet connection and try again.");
   }
   if ((e?.status ?? 0) >= 500 || /^HTTP 5\d\d|internal server error/i.test(message)) {
-    return 'Our server has a problem right now. Please try again in a moment.';
+    return tr('Our server has a problem right now. Please try again in a moment.');
   }
-  if (e?.status === 429) return 'Too many requests. Please wait a moment and try again.';
-  return message.replace(/^HTTP \d+:?\s*/, '') || fallback;
+  if (e?.status === 429) return tr('Too many requests. Please wait a moment and try again.');
+  return tr(message.replace(/^HTTP \d+:?\s*/, '') || fallback);
 }
 
 /**

@@ -11,19 +11,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
-import {
-  ArrowLeft,
-  Mic,
-  MicOff,
-  Video,
-  VideoOff,
-  Users,
-  MessageCircle,
-  BarChart3,
-  HelpCircle,
-  Hand,
-  X,
-} from 'lucide-react-native';
+import { Mic, MicOff, Video, VideoOff, Users, MessageCircle, BarChart3, HelpCircle, Hand, X } from 'lucide-react-native';
+import { ArrowLeft } from './ui/arrows';
 import { useRouter } from 'expo-router';
 import { useDebate } from '../hooks/useDebate';
 import { useAuth } from '../hooks/useAuth';

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, Plus } from 'lucide-react-native';
+import { Plus } from 'lucide-react-native';
+import { ChevronLeft } from '../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommunitiesView } from '../components/chat/CommunitiesView';
 import { fx, infliqFonts, useTheme } from '../theme';

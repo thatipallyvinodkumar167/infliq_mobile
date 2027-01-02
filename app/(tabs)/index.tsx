@@ -330,7 +330,7 @@ export default function HomeScreen() {
             onPress={() => setTab(t.key)}
             style={{ position: 'absolute', left: fx(t.x), top: y(139), width: fx(t.w) }}
           >
-            <Text style={[styles.tabText, on ? { color: '#5F03FF' } : { color: '#000000', opacity: dim }]}>{t.label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.55} style={[styles.tabText, on ? { color: '#5F03FF' } : { color: '#000000', opacity: dim }]}>{t.label}</Text>
           </TouchableOpacity>
         );
       })}

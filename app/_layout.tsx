@@ -35,8 +35,8 @@ import { realtime } from '../services/realtimeClient';
 import { registerPush, addNotificationOpenedListener } from '../services/pushRegistration';
 import CallService from '../services/callService';
 import CallManager from '../components/CallManager';
-import initI18n from '../i18n/config';
-import LanguageService from '../services/languageService';
+import { applyLanguage, chosen, matchLanguage } from '../i18n/app';
+import { usersV2Api } from '../services/infliqApi';
 import { preloadSettingsContent } from '../services/content/settingsContentCache';
 import * as ScreenOrientation from 'expo-screen-orientation';
 
@@ -115,20 +115,16 @@ function RootLayoutInner() {
   const { isAuthenticated, isLoading, user } = useAuth();
   const { theme } = useTheme();
   const router = useRouter();
-  const [i18nInitialized, setI18nInitialized] = useState(false);
-
+  // On a new phone, take the language saved in the account. A choice made on this phone always wins.
   useEffect(() => {
-    const initializeI18n = async () => {
-      try {
-        await initI18n();
-        await LanguageService.initialize();
-        setI18nInitialized(true);
-      } catch {
-        setI18nInitialized(true);
-      }
-    };
-    initializeI18n();
-  }, []);
+    if (!isAuthenticated || isLoading || chosen()) return;
+    usersV2Api
+      .getPreferences()
+      .then((res: any) => {
+        if (!chosen()) void applyLanguage(matchLanguage(res?.preferences?.language?.appLanguage) ?? 'en').catch(() => undefined);
+      })
+      .catch(() => undefined);
+  }, [isAuthenticated, isLoading]);
 
   const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,

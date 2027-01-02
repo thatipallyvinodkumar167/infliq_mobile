@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/app';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -22,7 +23,8 @@ import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { openComments } from '../../components/comments/CommentsHost';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Heart, Maximize2, MessageCircle, Minimize2, MoreHorizontal, MoreVertical, Pause, Play, PlayCircle, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
+import { Bookmark, BookmarkCheck, Heart, Maximize2, MessageCircle, Minimize2, MoreHorizontal, MoreVertical, Pause, Play, PlayCircle, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from '../../components/ui/arrows';
 import { Video as ExpoVideo, posterFor, type VideoHandle } from '../../components/media/ExpoVideo';
 import { RefreshShine, useSettle } from '../../components/ui/Motion';
 import { pickVideoUrl } from '../../services/media/videoSource';
@@ -960,17 +962,17 @@ function formatVisionTimeAgo(iso?: unknown): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) return 'Just now';
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) return tr('{0}m ago', [mins]);
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24) return tr('{0}h ago', [hrs]);
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
+  if (days < 7) return tr(days === 1 ? '{0} day ago' : '{0} days ago', [days]);
   const weeks = Math.floor(days / 7);
-  if (weeks < 5) return `${weeks} week${weeks === 1 ? '' : 's'} ago`;
+  if (weeks < 5) return tr(weeks === 1 ? '{0} week ago' : '{0} weeks ago', [weeks]);
   const months = Math.floor(days / 30);
-  if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
+  if (months < 12) return tr(months === 1 ? '{0} month ago' : '{0} months ago', [months]);
   const years = Math.floor(days / 365);
-  return `${years} year${years === 1 ? '' : 's'} ago`;
+  return tr(years === 1 ? '{0} year ago' : '{0} years ago', [years]);
 }
 
 function formatDurationLabel(sec?: number | null): string | null {

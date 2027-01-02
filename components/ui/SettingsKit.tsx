@@ -1,4 +1,5 @@
 // Modern social-media SettingsKit shared across all INFLIQ settings sub-pages.
+import { tr } from '../../i18n/app';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -14,7 +15,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react-native';
+import { Search } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, rtl } from './arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
@@ -191,7 +193,7 @@ export function Row({ icon, label, detail, value, chevron, toggle, right, onPres
         <Switch value={toggle.value} onChange={toggle.onChange} />
       ) : value || chevron ? (
         <View style={s.value}>
-          {value ? <Text style={[s.rowValue, { color: pal.muted }]}>{value}</Text> : null}
+          {value ? <Text style={[s.rowValue, { color: pal.muted }]}>{typeof value === 'string' ? tr(value) : value}</Text> : null}
           {chevron ? <ChevronRight size={fx(18)} color={pal.muted} /> : null}
         </View>
       ) : null}
@@ -210,7 +212,7 @@ export function Switch({ value, onChange }: { value: boolean; onChange: (v: bool
       <Animated.View
         style={[s.track, { backgroundColor: anim.interpolate({ inputRange: [0, 1], outputRange: ['#D0D5DD', C.action] }) }]}
       >
-        <Animated.View style={[s.knob, { transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [0, travel] }) }] }]} />
+        <Animated.View style={[s.knob, { transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [0, rtl ? -travel : travel] }) }] }]} />
       </Animated.View>
     </Pressable>
   );

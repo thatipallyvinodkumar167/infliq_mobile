@@ -9,16 +9,8 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import {
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  FileText,
-  Lock,
-  ShieldCheck,
-  Users,
-} from 'lucide-react-native';
+import { Calendar, Download, FileText, Lock, ShieldCheck, Users } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from '../../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { contentV2Api } from '../../services/infliqApi';
 import {
@@ -28,6 +20,7 @@ import {
   type SettingsPolicy,
 } from '../../services/content/settingsContentCache';
 import { fx, infliqFonts, useTheme } from '../../theme';
+import { tr } from '../../i18n/app';
 
 export default function PrivacyPolicy() {
   const router = useRouter();
@@ -254,11 +247,11 @@ export default function PrivacyPolicy() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
-                          {p.title}
+                          {tr(p.title)}
                         </Text>
                         {p.subtitle ? (
                           <Text style={[styles.rowSub, { color: colors.muted }]} numberOfLines={1}>
-                            {p.subtitle}
+                            {tr(p.subtitle)}
                           </Text>
                         ) : null}
                       </View>

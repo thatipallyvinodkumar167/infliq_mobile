@@ -15,12 +15,8 @@ import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Video as ExpoVideo } from '../media/ExpoVideo';
 import { pauseAllPlayback } from '../../services/media/playbackManager';
-import {
-  ChevronLeft,
-  MoreHorizontal,
-  Volume2,
-  VolumeX,
-} from 'lucide-react-native';
+import { MoreHorizontal, Volume2, VolumeX } from 'lucide-react-native';
+import { ChevronLeft } from '../ui/arrows';
 
 const FEED_ICONS = {
   like: require('../../assets/figma/feed/like.svg'),

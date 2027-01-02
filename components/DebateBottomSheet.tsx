@@ -2,7 +2,8 @@ import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, Dimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { BottomSheetModal, BottomSheetBackdrop, BottomSheetBackdropProps } from '@gorhom/bottom-sheet';
-import { Zap, Users, MessageCircle, Share2, ArrowRight, ThumbsUp, Clock } from 'lucide-react-native';
+import { Zap, Users, MessageCircle, Share2, ThumbsUp, Clock } from 'lucide-react-native';
+import { ArrowRight } from './ui/arrows';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 

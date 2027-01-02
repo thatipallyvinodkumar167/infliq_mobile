@@ -2,7 +2,8 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Calendar, ChevronRight, MapPin } from 'lucide-react-native';
+import { Calendar, MapPin } from 'lucide-react-native';
+import { ChevronRight } from '../ui/arrows';
 import type { EventItem } from '../../data/events';
 import { infliqFonts } from '../../theme';
 

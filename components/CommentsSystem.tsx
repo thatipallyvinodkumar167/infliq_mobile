@@ -1,3 +1,4 @@
+import { tr } from '../i18n/app';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { 
   View, 
@@ -82,10 +83,10 @@ const CommentsSystem: React.FC<CommentsSystemProps> = ({
     const now = new Date();
     const diffInMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60));
     
-    if (diffInMinutes < 1) return 'now';
-    if (diffInMinutes < 60) return `${diffInMinutes}m`;
-    if (diffInMinutes < 1440) return `${Math.floor(diffInMinutes / 60)}h`;
-    if (diffInMinutes < 10080) return `${Math.floor(diffInMinutes / 1440)}d`;
+    if (diffInMinutes < 1) return tr('now');
+    if (diffInMinutes < 60) return tr('{0}m', [diffInMinutes]);
+    if (diffInMinutes < 1440) return tr('{0}h', [Math.floor(diffInMinutes / 60)]);
+    if (diffInMinutes < 10080) return tr('{0}d', [Math.floor(diffInMinutes / 1440)]);
     return date.toLocaleDateString();
   };
 

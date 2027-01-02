@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/app';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -34,11 +35,11 @@ function clock(seconds: number | null) {
 function when(iso: string) {
   const elapsed = Date.now() - new Date(iso).getTime();
   const minutes = Math.max(1, Math.round(elapsed / 60000));
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) return tr('{0}m ago', [minutes]);
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours}h ago`;
+  if (hours < 48) return tr('{0}h ago', [hours]);
   const days = Math.round(hours / 24);
-  return `${days}d ago`;
+  return tr('{0}d ago', [days]);
 }
 
 function Card({ video, onOpen, onShare, compact }: { video: VisionVideo; onOpen: (id: string) => void; onShare: (v: VisionVideo) => void; compact?: boolean }) {

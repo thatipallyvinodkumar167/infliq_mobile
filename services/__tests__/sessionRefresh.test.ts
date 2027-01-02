@@ -2,6 +2,7 @@
 const mockStore = new Map<string, string>();
 const mockAsyncStore = new Map<string, string>();
 
+jest.mock('../../i18n/app', () => ({ tr: (s: string) => s, locale: undefined }));
 jest.mock('expo/virtual/env', () => ({ env: process.env }), { virtual: true });
 
 jest.mock('expo-secure-store', () => ({

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { rtl } from '../ui/arrows';
 
 export type VideoSection = 'shorts' | 'vision';
 
@@ -35,7 +36,7 @@ export function VideoSectionTabs({
             styles.indicator,
             {
               backgroundColor: tone === 'dark' ? '#FFFFFF' : '#2563EB',
-              transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [28, 118] }) }],
+              transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: rtl ? [-28, -118] : [28, 118] }) }],
             },
           ]}
         />

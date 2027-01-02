@@ -16,7 +16,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, Eye, EyeOff, Search, X } from 'lucide-react-native';
+import { Check, ChevronDown, CircleAlert, Eye, EyeOff, Search, X } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight } from '../ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { friendlyError } from '../../services/http';
 import { infliqFonts, useTheme } from '../../theme';

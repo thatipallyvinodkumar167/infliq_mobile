@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/app';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -207,7 +208,7 @@ export function PostSocialFooter({
                 Liked by <Text style={styles.bold}>{leadLiker.username}</Text>
                 {otherCount > 0 ? (
                   <>
-                    {' '}and <Text style={styles.bold}>{otherCount === 1 ? '1 other' : 'others'}</Text>
+                    {' '}and <Text style={styles.bold}>{otherCount === 1 ? tr('1 other') : tr('others')}</Text>
                   </>
                 ) : null}
               </>

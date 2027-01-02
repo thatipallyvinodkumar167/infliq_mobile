@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { backIcon } from '../../components/ui/arrows';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../../theme';
 import { LoadError } from '../../components/ui/LoadError';
@@ -55,7 +56,7 @@ export default function HashtagFeedScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+          <Ionicons name={backIcon} size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>#{tag}</Text>
         <View style={{ width: 36 }} />

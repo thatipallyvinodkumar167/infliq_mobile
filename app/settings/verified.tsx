@@ -439,7 +439,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   planNameLine: {
-    flexDirection: 'row',
+    flexDirection: 'row', flexWrap: 'wrap',
     alignItems: 'center',
     gap: fx(8),
   },

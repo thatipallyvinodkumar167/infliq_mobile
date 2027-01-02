@@ -1,53 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
 import { CheckCircle2, Globe } from 'lucide-react-native';
 import { usersV2Api } from '../../services/infliqApi';
-import { showInfliqToast } from '../../components/ui/InfliqToast';
+import { applyLanguage, language, LANGUAGES } from '../../i18n/app';
 import { fx, infliqFonts, useTheme } from '../../theme';
 import { C, Group, Intro, SearchBox, SettingsPage } from '../../components/ui/SettingsKit';
 
 type Lang = { code: string; short: string; name: string; detail: string };
-const ALL: Lang[] = [
-  { code: 'en-US', short: 'EN', name: 'English (US)', detail: 'English · United States' },
-  { code: 'es', short: 'ES', name: 'Español', detail: 'Spanish' },
-  { code: 'fr', short: 'FR', name: 'Français', detail: 'French' },
-  { code: 'de', short: 'DE', name: 'Deutsch', detail: 'German' },
-  { code: 'pt-BR', short: 'PT', name: 'Português (Brasil)', detail: 'Portuguese · Brazil' },
-  { code: 'hi', short: 'HI', name: 'हिन्दी', detail: 'Hindi' },
-  { code: 'ja', short: 'JA', name: '日本語', detail: 'Japanese' },
-];
+const ALL: Lang[] = LANGUAGES.map((l) => ({ code: l.code, short: l.code.toUpperCase(), name: l.name, detail: l.english }));
 
 export default function Language() {
   const { theme } = useTheme();
   const isDark = theme.isDark;
-  const [currentCode, setCurrentCode] = useState('en-US');
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
   const [savingCode, setSavingCode] = useState<string | null>(null);
 
-  useEffect(() => {
-    let mounted = true;
-    usersV2Api
-      .getPreferences()
-      .then((res: any) => {
-        if (!mounted) return;
-        const code = res?.preferences?.language?.appLanguage;
-        if (typeof code === 'string' && code.trim()) {
-          setCurrentCode(code.trim());
-        }
-      })
-      .catch((err: any) => {
-        if (mounted) Alert.alert('Load Failed', err?.message || 'Unable to load language preference.');
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  const cur = ALL.find((l) => l.code === currentCode || l.name === currentCode) ?? ALL[0];
+  const cur = ALL.find((l) => l.code === language) ?? ALL[0];
   const others = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ALL.filter(
@@ -57,21 +25,14 @@ export default function Language() {
 
   const selectLanguage = async (lang: Lang) => {
     if (savingCode) return;
-    const prev = currentCode;
-    setCurrentCode(lang.code);
     setSavingCode(lang.code);
+    // The choice works on this phone even when the account cannot be reached.
+    await Promise.race([usersV2Api.updateLanguage(lang.code).catch(() => undefined), new Promise((r) => setTimeout(() => r(undefined), 4000))]);
     try {
-      await usersV2Api.updateLanguage(lang.code);
-      showInfliqToast({
-        title: 'Language Updated',
-        message: `App language set to ${lang.name}.`,
-        kind: 'info',
-      });
-    } catch (err: any) {
-      setCurrentCode(prev);
-      Alert.alert('Update Failed', err?.message || 'Unable to update app language.');
-    } finally {
+      await applyLanguage(lang.code);
+    } catch {
       setSavingCode(null);
+      Alert.alert('Update Failed', 'Close INFLIQ and open it again to see the new language.');
     }
   };
 
@@ -79,14 +40,8 @@ export default function Language() {
   const textMuted = isDark ? '#98A2B3' : '#667085';
 
   return (
-    <SettingsPage title="Language" section="Preferences" note="Language changes apply across your account.">
-      <Intro heading="Speak your language" text="Choose the language you feel most at home in." />
-
-      {loading ? (
-        <View style={{ paddingVertical: fx(8), alignItems: 'center' }}>
-          <ActivityIndicator size="small" color={C.action} />
-        </View>
-      ) : null}
+    <SettingsPage title="Language" section="Preferences" note="The app restarts to show the new language.">
+      <Intro heading="Speak your language" text="Pick a language and all of INFLIQ changes to it." />
 
       <SearchBox placeholder="Search languages..." value={query} onChangeText={setQuery} />
 

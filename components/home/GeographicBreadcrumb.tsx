@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, Globe } from 'lucide-react-native';
+import { Globe } from 'lucide-react-native';
+import { ChevronRight } from '../ui/arrows';
 import { fx, infliqFonts, useTheme } from '../../theme';
 
 export interface BreadcrumbCrumb {

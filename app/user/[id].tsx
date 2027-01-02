@@ -1,3 +1,4 @@
+import { language } from '../../i18n/app';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,7 +18,8 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { pickVideoUrl } from '../../services/media/videoSource';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { BadgeCheck, ChevronLeft, Eye, Image as ImageIcon, Link2, MoreVertical, Play, QrCode, Share2, X } from 'lucide-react-native';
+import { BadgeCheck, Eye, Image as ImageIcon, Link2, MoreVertical, Play, QrCode, Share2, X } from 'lucide-react-native';
+import { ChevronLeft } from '../../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ReportModal } from '../../components/safety/ReportModal';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
@@ -462,10 +464,10 @@ export default function CreatorProfileScreen() {
                     });
                   }
                 }}
-                style={styles.statCol}
+                style={[styles.statCol, language !== 'en' && { flex: 1 }]}
               >
                 <Text style={[styles.statNum, { color: textPrimary }]}>{s.value}</Text>
-                <Text style={styles.statLabel}>{s.label}</Text>
+                <Text style={[styles.statLabel, language !== 'en' && styles.statLabelFit]} {...(language !== 'en' ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.55 } : {})}>{s.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -1026,6 +1028,8 @@ const styles = StyleSheet.create({
     fontFamily: infliqFonts.bold,
     fontSize: fx(18),
   },
+  /** Long words in other languages use the whole column and shrink to fit. */
+  statLabelFit: { alignSelf: 'stretch', textAlign: 'center', paddingHorizontal: 1 },
   statLabel: {
     fontFamily: infliqFonts.medium,
     fontSize: fx(11.5),

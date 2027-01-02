@@ -1,3 +1,4 @@
+import { language, tr } from '../../i18n/app';
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -716,7 +717,7 @@ export default function ProfileScreen() {
                   if (s.route) router.push(s.route as never);
                   else if (s.tab) setActiveTab(s.tab);
                 }}
-                style={styles.statCol}
+                style={[styles.statCol, language !== 'en' && { flex: 1 }]}
               >
                 <Text style={[styles.statNum, { color: textPrimary }]}>
                   {s.label === 'Following'
@@ -729,7 +730,7 @@ export default function ProfileScreen() {
                           ? author.postsCount
                           : author.shortsCount}
                 </Text>
-                <Text style={styles.statLabel} allowFontScaling={false}>{s.label}</Text>
+                <Text style={[styles.statLabel, language !== 'en' && styles.statLabelFit]} {...(language !== 'en' ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.55 } : {})} allowFontScaling={false}>{s.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -809,15 +810,15 @@ export default function ProfileScreen() {
                   const formatRelTime = (v?: string): string => {
                     if (!v) return '';
                     const ms = Date.now() - new Date(v).getTime();
-                    if (!Number.isFinite(ms) || ms < 60000) return 'now';
+                    if (!Number.isFinite(ms) || ms < 60000) return tr('now');
                     const mins = Math.floor(ms / 60000);
-                    if (mins < 60) return `${mins}m ago`;
+                    if (mins < 60) return tr('{0}m ago', [mins]);
                     const hrs = Math.floor(mins / 60);
-                    if (hrs <= 24) return `${hrs}h ago`;
+                    if (hrs <= 24) return tr('{0}h ago', [hrs]);
                     const days = Math.floor(hrs / 24);
-                    if (days < 7) return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+                    if (days < 7) return tr(days === 1 ? '{0} day ago' : '{0} days ago', [days]);
                     const weeks = Math.floor(days / 7);
-                    return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`;
+                    return tr(weeks === 1 ? '{0} week ago' : '{0} weeks ago', [weeks]);
                   };
                   return {
                     id: String(st?.id || hl.id),
@@ -899,7 +900,7 @@ export default function ProfileScreen() {
           {TABS.map((t) => (
             <TouchableOpacity
               key={t.key}
-              accessibilityLabel={t.key}
+              accessibilityLabel={tr({ grid: 'Posts', shorts: 'Shorts', reposts: 'Reposts', saved: 'Saved', tagged: 'Tagged' }[t.key as string] ?? t.key)}
               onPress={() => setActiveTab(t.key)}
               style={[styles.tabHit, { left: fx(t.cx - 24) }]}
             >
@@ -1795,6 +1796,8 @@ const styles = StyleSheet.create({
   },
   statCol: { alignItems: 'center', paddingHorizontal: fx(2) },
   statNum: { fontFamily: infliqFonts.bold, fontSize: fx(20), lineHeight: fx(26) },
+  /** Long words in other languages use the whole column and shrink to fit. */
+  statLabelFit: { alignSelf: 'stretch', textAlign: 'center', paddingHorizontal: 1 },
   statLabel: { fontFamily: infliqFonts.medium, fontSize: fx(12), lineHeight: fx(16), color: '#939393', textAlign: 'center', paddingHorizontal: fx(4), includeFontPadding: false },
   bioBlock: { paddingHorizontal: fx(23), marginTop: fx(12) },
   bioTitle: { fontFamily: infliqFonts.semiBold, fontSize: fx(18), lineHeight: fx(23), marginBottom: fx(3) },

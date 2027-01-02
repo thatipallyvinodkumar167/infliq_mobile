@@ -12,18 +12,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
-import {
-  ArrowLeft,
-  Zap,
-  Users,
-  MessageCircle,
-  Share2,
-  ThumbsUp,
-  Clock,
-  MapPin,
-  Send,
-  User,
-} from 'lucide-react-native';
+import { Zap, Users, MessageCircle, Share2, ThumbsUp, Clock, MapPin, Send, User } from 'lucide-react-native';
+import { ArrowLeft } from '../../components/ui/arrows';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { debatesAPI } from '../../services/api';

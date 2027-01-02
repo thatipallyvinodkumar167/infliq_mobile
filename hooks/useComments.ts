@@ -1,3 +1,4 @@
+import { tr } from '../i18n/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { COMMENTS_PAGE_SIZE, engagementV2Api } from '../services/infliqApi';
 import { appStore } from '../store';
@@ -23,10 +24,10 @@ type Me = { id?: string; name?: string; username?: string; avatar?: string | nul
 /** Short age, like "5m", "3h" or "12w". */
 export function shortAge(at: number, now = Date.now()): string {
   const mins = Math.floor((now - at) / 60000);
-  if (!Number.isFinite(mins) || mins < 1) return 'now';
-  if (mins < 60) return `${mins}m`;
+  if (!Number.isFinite(mins) || mins < 1) return tr('now');
+  if (mins < 60) return tr('{0}m', [mins]);
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) return tr('{0}h', [hours]);
   const days = Math.floor(hours / 24);
   return days < 7 ? `${days}d` : `${Math.floor(days / 7)}w`;
 }

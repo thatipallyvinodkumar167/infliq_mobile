@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
-import { ChevronRight } from 'lucide-react-native';
+import { ChevronRight } from './ui/arrows';
 import { Group } from '../data/groups';
 import { formatMemberCount } from '../data/groups';
 

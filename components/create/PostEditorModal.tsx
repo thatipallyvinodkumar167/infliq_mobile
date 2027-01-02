@@ -19,28 +19,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { pickMediaSafely } from '../../services/media/uploadService';
-import {
-  Bookmark,
-  ChevronLeft,
-  Eye,
-  Hash,
-  Heart,
-  Image as ImageIcon,
-  MapPin,
-  Maximize2,
-  MessageCircle,
-  Music,
-  Plus,
-  RotateCcw,
-  RotateCw,
-  Share2,
-  SlidersHorizontal,
-  Sparkles,
-  Trash2,
-  Type,
-  Users,
-  X,
-} from 'lucide-react-native';
+import { Bookmark, Eye, Hash, Heart, Image as ImageIcon, MapPin, Maximize2, MessageCircle, Music, Plus, RotateCcw, RotateCw, Share2, SlidersHorizontal, Sparkles, Trash2, Type, Users, X } from 'lucide-react-native';
+import { ChevronLeft } from '../ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Video as ExpoVideo } from '../media/ExpoVideo';
 import { AUDIO_TRACKS, AudioPickerModal, type AudioTrack } from './AudioPickerModal';

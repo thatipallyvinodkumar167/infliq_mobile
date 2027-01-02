@@ -1,3 +1,4 @@
+import { tr } from '../i18n/app';
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Pressable, Animated, AppState } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -74,8 +75,8 @@ export const GhostNoteCard: React.FC<GhostNoteCardProps> = ({
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
     
-    if (hours > 0) return `${hours}h`;
-    if (minutes > 0) return `${minutes}m`;
+    if (hours > 0) return tr('{0}h', [hours]);
+    if (minutes > 0) return tr('{0}m', [minutes]);
     return 'Expiring soon';
   };
 

@@ -11,6 +11,7 @@ const mockPresign = jest.fn();
 const mockComplete = jest.fn();
 const mockGetStatus = jest.fn();
 
+jest.mock('../../i18n/app', () => ({ tr: (s: string) => s, locale: undefined }));
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' },
   Image: { getSize: (_uri: string, ok: (w: number, h: number) => void) => ok(4000, 3000) },

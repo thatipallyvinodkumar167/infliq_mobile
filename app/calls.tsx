@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { backIcon } from '../components/ui/arrows';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import FigmaVideoCall from '../components/FigmaVideoCall';
 import { useWebRTCCall } from '../hooks/useWebRTCCall';
@@ -158,7 +159,7 @@ export default function CallsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.surfaceDefault }]}>
       <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.textPrimary} />
+          <Ionicons name={backIcon} size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Calls</Text>

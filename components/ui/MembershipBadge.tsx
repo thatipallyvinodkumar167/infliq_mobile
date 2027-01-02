@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { tr } from '../../i18n/app';
 
 export type MembershipTier = 'blue' | 'purple' | 'gold';
 
@@ -22,16 +23,16 @@ export interface MembershipPlanConfig {
 export const MEMBERSHIP_PLANS: MembershipPlanConfig[] = [
   {
     tier: 'blue',
-    name: 'Blue Badge',
+    name: tr('Blue Badge'),
     label: 'Blue',
     subtitle: 'Entry-level verified membership',
     color: '#1D9BF0',
     bgSoft: '#EFF6FF',
     borderColor: '#93C5FD',
     icon: 'checkmark-circle',
-    billingPeriod: 'Monthly',
+    billingPeriod: tr('Monthly'),
     amountMinor: 9900,
-    priceDisplay: '₹99 / mo',
+    priceDisplay: `₹99 ${tr('/ mo')}`,
     benefits: [
       'Official Blue verified badge on profile & posts',
       'Priority comment visibility',
@@ -40,16 +41,16 @@ export const MEMBERSHIP_PLANS: MembershipPlanConfig[] = [
   },
   {
     tier: 'purple',
-    name: 'Purple Badge',
+    name: tr('Purple Badge'),
     label: 'Purple',
     subtitle: 'Mid-level creator membership',
     color: '#7D3CF8',
     bgSoft: '#F5F3FF',
     borderColor: '#C4B5FD',
     icon: 'diamond',
-    billingPeriod: 'Monthly',
+    billingPeriod: tr('Monthly'),
     amountMinor: 29900,
-    priceDisplay: '₹299 / mo',
+    priceDisplay: `₹299 ${tr('/ mo')}`,
     benefits: [
       'Distinctive Purple creator badge across INFLIQ',
       'Enhanced discovery boost in Explore & Shorts',
@@ -58,16 +59,16 @@ export const MEMBERSHIP_PLANS: MembershipPlanConfig[] = [
   },
   {
     tier: 'gold',
-    name: 'Gold Badge',
+    name: tr('Gold Badge'),
     label: 'Gold',
     subtitle: 'Premium VIP membership',
     color: '#D97706',
     bgSoft: '#FFFBEB',
     borderColor: '#FCD34D',
     icon: 'ribbon',
-    billingPeriod: 'Monthly',
+    billingPeriod: tr('Monthly'),
     amountMinor: 59900,
-    priceDisplay: '₹599 / mo',
+    priceDisplay: `₹599 ${tr('/ mo')}`,
     benefits: [
       'Luxurious Gold badge on profile, posts & Live',
       'Maximum reach boost & priority verification',

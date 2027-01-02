@@ -10,20 +10,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import {
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  DoorOpen,
-  Globe,
-  Info,
-  MapPin,
-  PawPrint,
-  Smile,
-  Ticket,
-  Users,
-  X,
-} from 'lucide-react-native';
+import { ChevronDown, Clock, DoorOpen, Globe, Info, MapPin, PawPrint, Smile, Ticket, Users, X } from 'lucide-react-native';
+import { ChevronRight } from '../ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEventsBooking } from '../../hooks/useEventsBooking';
 import { infliqFonts, useTheme } from '../../theme';

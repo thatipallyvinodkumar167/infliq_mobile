@@ -1,3 +1,4 @@
+import { tr, trNotice } from '../i18n/app';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -17,7 +18,8 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { openComments } from '../components/comments/CommentsHost';
-import { AtSign, Bell, CalendarCheck, Check, CheckCheck, ChevronLeft, CornerUpLeft, Ellipsis, MessageCircle, Play, Repeat2, Send, Trash2, User, UserPlus } from 'lucide-react-native';
+import { AtSign, Bell, CalendarCheck, Check, CheckCheck, CornerUpLeft, Ellipsis, MessageCircle, Play, Repeat2, Send, Trash2, User, UserPlus } from 'lucide-react-native';
+import { ChevronLeft } from '../components/ui/arrows';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventStack } from '../components/globe/EventStack';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../components/profile/ProfilePostsFeedModal';
@@ -69,14 +71,14 @@ interface NotificationItem {
 function formatNotifTime(raw?: string): string {
   if (!raw) return '';
   const diffMs = Date.now() - new Date(raw).getTime();
-  if (!Number.isFinite(diffMs) || diffMs < 60000) return 'now';
+  if (!Number.isFinite(diffMs) || diffMs < 60000) return tr('now');
   const mins = Math.floor(diffMs / 60000);
-  if (mins < 60) return `${mins}m`;
+  if (mins < 60) return tr('{0}m', [mins]);
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
+  if (hrs < 24) return tr('{0}h', [hrs]);
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d`;
-  return `${Math.floor(days / 7)}w`;
+  if (days < 7) return tr('{0}d', [days]);
+  return tr('{0}w', [Math.floor(days / 7)]);
 }
 
 /** The small round sign on the corner of the picture. A like uses the finger heart, so it has no icon here. */
@@ -111,13 +113,13 @@ function withPost(m: NotificationItem, p: any): NotificationItem {
   const pType = String(p.type || '').toLowerCase();
   const target: TargetKind =
     pType === 'story' || pType === 'short' || pType === 'vision' ? pType : m.targetType !== 'unknown' ? m.targetType : 'post';
-  let message = m.message;
-  if (target === 'story' && m.type === 'like') message = 'liked your story';
+  let words = m.message;
+  if (target === 'story' && m.type === 'like') words = 'liked your story';
   else if (target === 'story' && m.type === 'comment')
-    message = message.startsWith('commented: ') ? `replied to your story: ${message.slice(11)}` : message.startsWith('replied to your story') ? message : 'replied to your story';
+    words = words.startsWith('commented: ') ? `replied to your story: ${words.slice(11)}` : words.startsWith('replied to your story') ? words : 'replied to your story';
   return {
     ...m,
-    message,
+    message: words,
     isVideo,
     postThumb: thumb ? String(thumb) : null,
     targetType: target,
@@ -816,7 +818,7 @@ export default function NotificationsScreen() {
                     <View style={styles.rowCenter}>
                       <Text style={[styles.rowText, { color: textPrimary }]} numberOfLines={3}>
                         <Text style={styles.bold}>{item.actorUsername} </Text>
-                        {item.message}
+                        {trNotice(item.message)}
                       </Text>
                       <Text
                         style={[
