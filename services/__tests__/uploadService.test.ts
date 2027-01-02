@@ -107,6 +107,22 @@ describe('uploadService', () => {
     expect(nativeErr.message).toContain('Activity destroyed');
   });
 
+  test('pickMediaSafely returns one file by default and several, in order, up to the limit', async () => {
+    const files = ['a.jpg', 'b.mp4', 'c.jpg', 'd.jpg'].map((n) => ({ uri: `file:///${n}` }));
+    mockLaunchImageLibraryAsync.mockClear();
+    mockLaunchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: files });
+
+    const one = await pickMediaSafely({ mediaTypes: ['images'] });
+    expect(one.assets).toHaveLength(1);
+    expect(mockLaunchImageLibraryAsync.mock.calls[0][0]).not.toHaveProperty('allowsMultipleSelection');
+
+    const three = await pickMediaSafely({ mediaTypes: ['images', 'videos'], limit: 3 });
+    expect(three.assets?.map((x) => x.uri)).toEqual(['file:///a.jpg', 'file:///b.mp4', 'file:///c.jpg']);
+    expect(three.assets?.map((x) => x.type)).toEqual(['image', 'video', 'image']);
+    expect(three.asset).toBe(three.assets?.[0]);
+    expect(mockLaunchImageLibraryAsync.mock.calls[1][0]).toMatchObject({ allowsMultipleSelection: true, selectionLimit: 3 });
+  });
+
   test('withRetry retries transient errors and stops on AbortSignal', async () => {
     let calls = 0;
     const result = await withRetry(

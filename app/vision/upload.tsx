@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../theme';
 import { postsApi } from '../../services/api';
+import { celebrate } from '../../components/ui/Motion';
 import { friendlyError } from '../../services/http';
 import { clearFinishedUploads, pickMediaSafely, uploadMediaAsset, type PickedMediaAsset, type UploadProgress } from '../../services/media/uploadService';
 import { InfliqButton, InfliqInput } from '../../components/ui/InfliqAuthPrimitives';
@@ -78,6 +79,7 @@ export default function VisionUploadScreen() {
 
       clearFinishedUploads();
       Alert.alert('Published!', 'Your video is being prepared and will appear in Vision shortly.');
+      celebrate('published');
       router.back();
     } catch (err) {
       Alert.alert('Upload Failed', friendlyError(err, 'Could not publish video'));

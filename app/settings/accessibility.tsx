@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import { setReduceMotion } from '../../components/ui/Motion';
 import { Captions, Contrast, Image as ImageIcon, PlayCircle, Sparkles, Type } from 'lucide-react-native';
 import { usersV2Api } from '../../services/infliqApi';
 import { fx, infliqFonts, useTheme } from '../../theme';
@@ -104,6 +105,7 @@ export default function Accessibility() {
             imageDescriptions:
               typeof a.imageDescriptions === 'boolean' ? a.imageDescriptions : prev.imageDescriptions,
           }));
+          if (typeof a.reduceMotion === 'boolean') setReduceMotion(a.reduceMotion);
           if (a.textSize && SIZE_OPTIONS.some((s) => s.api === a.textSize)) {
             setSizeApi(a.textSize);
           }
@@ -127,6 +129,7 @@ export default function Accessibility() {
       setA11y((p) => ({ ...p, [key]: next }));
       try {
         await usersV2Api.updateAccessibility({ [key]: next });
+        if (key === 'reduceMotion') setReduceMotion(next);
       } catch (err: any) {
         setA11y((p) => ({ ...p, [key]: prev }));
         Alert.alert('Update Failed', err?.message || 'Unable to update accessibility setting.');

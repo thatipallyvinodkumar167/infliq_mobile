@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   ActivityIndicator,
   Alert,
   FlatList,
@@ -36,6 +37,7 @@ import { useStories } from '../../hooks/useStories';
 import { type FeedPostItem } from '../../data/feedPosts';
 import { useFollowing } from '../../hooks/useFollowing';
 import { usePostAudio } from '../../hooks/usePostAudio';
+import { RefreshShine, useSettle } from '../../components/ui/Motion';
 import { pollWhileActive } from '../../services/poll';
 import { pickVideoUrl } from '../../services/media/videoSource';
 import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
@@ -317,6 +319,7 @@ function FeedPost({
         <PostMediaCarousel
           images={post.images}
           videoUrl={(post as any).videoUrl}
+          videoUrls={(post as HomePost).videoUrls}
           isActive={isActive}
           music={post.music}
           muted={muted}
@@ -494,7 +497,7 @@ function diversifyPosts(list: any[]): any[] {
   return result;
 }
 
-type HomePost = FeedPostItem & { verified?: boolean; videoUrl?: string };
+type HomePost = FeedPostItem & { verified?: boolean; videoUrl?: string; videoUrls?: (string | undefined)[] };
 
 /** The server rejects a metrics request with more than 100 posts. */
 const METRICS_BATCH = 100;
@@ -535,10 +538,8 @@ function mapFeedRows(rows: any[]): HomePost[] {
     if (typeof hideShares === 'boolean') store.setPostHideShares(id, hideShares);
     const commentsOff = p.commentsDisabled ?? p.comments_disabled;
     if (typeof commentsOff === 'boolean') store.setPostCommentsDisabled(id, commentsOff);
-    const images = p.media
-      .map((med: any) => med?.thumbnail_url || med?.cdn_url || med?.url)
-      .filter(Boolean)
-      .map((uri: string) => ({ uri }));
+    const shown = p.media.filter((med: any) => med?.thumbnail_url || med?.cdn_url || med?.url);
+    const images = shown.map((med: any) => ({ uri: med.thumbnail_url || med.cdn_url || med.url }));
     const firstMed = p.media[0];
     const isVideoPost =
       p.type === 'vision' ||
@@ -558,6 +559,9 @@ function mapFeedRows(rows: any[]): HomePost[] {
       ),
       images,
       ...(videoUrl ? { videoUrl } : {}),
+      ...(shown.length > 1
+        ? { videoUrls: shown.map((med: any) => (med === firstMed ? videoUrl : med.kind === 'video' ? pickVideoUrl(med) : undefined)) }
+        : {}),
       postType: String(p.type || p.postType || (isVideoPost ? 'vision' : 'post')).toLowerCase(),
       music: null,
       caption: /^shared (via infliq|a new post on infliq)/i.test(rawCaption) ? '' : rawCaption,
@@ -583,6 +587,7 @@ export default function FeedScreen() {
   const [suggestedUsers, setSuggestedUsers] = useState<SuggestedUser[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const settle = useSettle(refreshing);
   const [feedError, setFeedError] = useState<unknown>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<unknown>(null);
@@ -999,10 +1004,11 @@ export default function FeedScreen() {
           <Text style={{ fontFamily: infliqFonts.medium, fontSize: fx(14), color: '#667085', marginTop: fx(24) }}>No posts available yet.</Text>
         </View>
       ) : (
+        <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0 }, settle]}>
         <FlatList
           data={feedPosts}
           keyExtractor={(item) => item.id}
-          style={{ position: 'absolute', left: 0, right: 0, top: y(104), bottom: 0 }}
+          style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: fx(120) + insets.bottom }}
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
@@ -1256,6 +1262,7 @@ export default function FeedScreen() {
             </View>
           )}
         />
+        </Animated.View>
       )}
 
       {/* Top fade: light grey in day mode, deep navy in dark mode */}
@@ -1269,6 +1276,8 @@ export default function FeedScreen() {
         locations={[0, y(36) / y(116), 1]}
         style={{ position: 'absolute', left: 0, right: 0, top: 0, height: y(116) }}
       />
+
+      <RefreshShine active={refreshing} top={y(104)} />
 
       {/* Header */}
       <TouchableOpacity accessibilityLabel="Messages" onPress={() => router.push('/chat' as never)} style={abs(23, 41, 48, 48)}>

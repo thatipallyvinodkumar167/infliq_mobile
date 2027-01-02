@@ -13,7 +13,10 @@ import { PostMusicControl } from './PostMusicControl';
 
 interface Props {
   images: ImageSource[];
+  /** Video of the first item. */
   videoUrl?: string;
+  /** Video of each item, for posts with several; empty for photos. */
+  videoUrls?: (string | undefined)[];
   isActive?: boolean;
   music: PostMusic | null;
   muted: boolean;
@@ -26,7 +29,8 @@ interface Props {
 
 export function PostMediaCarousel({
   images,
-  videoUrl,
+  videoUrl: firstVideoUrl,
+  videoUrls,
   isActive = false,
   music,
   muted,
@@ -38,6 +42,9 @@ export function PostMediaCarousel({
 }: Props) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [burstKey, setBurstKey] = useState(0);
+  const videoAt = (i: number) => (videoUrls ? videoUrls[i] : i === 0 ? firstVideoUrl : undefined);
+  // Play, pause and sound belong to the item on screen.
+  const videoUrl = videoAt(activeIndex);
   const lastTapRef = useRef(0);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -88,9 +95,9 @@ export function PostMediaCarousel({
         {images.map((src, i) => {
           const rawUri = typeof src === 'object' && src && 'uri' in src ? String((src as any).uri || '') : '';
           const isVid =
-            (i === 0 && Boolean(videoUrl)) ||
+            Boolean(videoAt(i)) ||
             /\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(rawUri);
-          const vUri = i === 0 && videoUrl ? videoUrl : rawUri;
+          const vUri = videoAt(i) || rawUri;
           const posterUri = rawUri && rawUri !== vUri ? rawUri : posterFor(vUri);
           return (
             <Pressable key={i} onPress={handleImagePress} style={{ width, height, overflow: 'hidden', backgroundColor: isVid ? '#0D1117' : undefined }}>

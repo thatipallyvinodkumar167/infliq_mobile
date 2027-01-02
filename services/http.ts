@@ -52,6 +52,18 @@ export async function withDeadline<T>(
   }
 }
 
+/**
+ * The phone reports a lost connection in its own technical words ("fetch failed: java.net..."). Screens show
+ * error messages as they are, so the request clients swap it for a plain sentence. Everything else, including
+ * cancelled and timed-out requests, passes through unchanged.
+ */
+export function plainNetworkError(error: unknown): unknown {
+  const e = error as { name?: string; message?: string; isTimeout?: boolean } | null | undefined;
+  if (!e || e.isTimeout || e.name === 'AbortError' || /abort|cancel/i.test(String(e.message ?? ''))) return error;
+  if (!/Network request failed|Failed to fetch|fetch failed|Could not connect/i.test(String(e.message ?? ''))) return error;
+  return Object.assign(new Error("Can't reach INFLIQ. Check your internet connection and try again."), { isNetwork: true, cause: error });
+}
+
 /** Turns any thrown value into a sentence a user can act on. */
 export function friendlyError(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
   const e = error as { message?: string; status?: number; isTimeout?: boolean } | null | undefined;

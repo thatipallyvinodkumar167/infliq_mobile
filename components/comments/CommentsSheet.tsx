@@ -31,6 +31,7 @@ import { infliqFonts } from '../../theme';
 import { ReportModal } from '../safety/ReportModal';
 import { LoadError, LoadMoreFooter } from '../ui/LoadError';
 import { CommentsSkeleton } from '../ui/Skeleton';
+import { FreshComment, PopIn } from '../ui/Motion';
 import { UserAvatar } from '../ui/UserAvatar';
 import { T, useWebColors } from '../web/kit';
 
@@ -239,6 +240,7 @@ function Sheet({ target, onClose, onLeave }: SheetProps) {
     const threadId = thread?.id ?? item.id;
     const mention = item.text.match(/^@[\w.]+/)?.[0];
     return (
+      <FreshComment fresh={item.id === list.lastAddedRef.current} onPlayed={() => { list.lastAddedRef.current = null; }}>
       <View
         style={[
           styles.row,
@@ -280,6 +282,7 @@ function Sheet({ target, onClose, onLeave }: SheetProps) {
           {item.likes > 0 ? <T size={11} tone="secondary">{item.likes}</T> : null}
         </Pressable>
       </View>
+      </FreshComment>
     );
   };
 
@@ -449,6 +452,7 @@ function Sheet({ target, onClose, onLeave }: SheetProps) {
                       style={[styles.input, { color: c.text }]}
                     />
                     {draft.trim() ? (
+                      <PopIn>
                       <Pressable
                         onPress={send}
                         disabled={sending}
@@ -459,6 +463,7 @@ function Sheet({ target, onClose, onLeave }: SheetProps) {
                       >
                         {sending ? <ActivityIndicator size="small" color="#FFFFFF" /> : <ArrowUp size={18} color="#FFFFFF" strokeWidth={2.6} />}
                       </Pressable>
+                      </PopIn>
                     ) : null}
                   </View>
                 </View>

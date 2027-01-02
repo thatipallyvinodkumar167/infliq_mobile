@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { getValidAccessToken, refreshAccessToken, tokenStorage } from './auth/sessionManager';
-import { busyWaitMs, httpError, withDeadline } from './http';
+import { busyWaitMs, httpError, plainNetworkError, withDeadline } from './http';
 import type { LoginResponse, RegisterResponse } from '../types';
 import { messagePreview, messagingAPI, newClientMessageId, realtime, type RealtimeMessage } from './realtimeClient';
 
@@ -35,7 +35,7 @@ const SERVER_BASE_URL = BASE_URL.replace(/\/api\/?$/, '');
 // Helper function to check if error is network-related
 const isNetworkError = (error: any): boolean => {
   const message = String(error?.message || error || '');
-  return /Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out|aborted/i.test(message);
+  return /Can't reach INFLIQ|Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out|aborted/i.test(message);
 };
 
 export function apiRoot(): string {
@@ -190,7 +190,7 @@ class APIClient {
     } catch (error: any) {
       if (isNetworkError(error)) {
         console.warn('API unreachable:', url, error instanceof Error ? error.message : error);
-        throw error;
+        throw plainNetworkError(error);
       }
 
       const msg = error instanceof Error ? error.message : String(error ?? '');
@@ -297,7 +297,7 @@ class APIClient {
       return payload as T;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Upload failed';
-      const connectionFailed = /Network request failed|Failed to fetch|Could not connect|offline|timed out/i.test(message);
+      const connectionFailed = /Network request failed|Failed to fetch|fetch failed|Could not connect|offline|timed out/i.test(message);
       if (connectionFailed) {
         console.warn('Upload connection failed', { stage: 'connection', baseURL: this.baseURL, endpoint, message });
         throw new Error("Can't reach INFLIQ. Check your internet connection and try again.");

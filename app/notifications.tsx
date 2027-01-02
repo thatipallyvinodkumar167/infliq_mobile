@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,7 +17,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { openComments } from '../components/comments/CommentsHost';
-import { Bell, CalendarCheck, CheckCheck, ChevronLeft, Trash2 } from 'lucide-react-native';
+import { AtSign, Bell, CalendarCheck, Check, CheckCheck, ChevronLeft, CornerUpLeft, Ellipsis, MessageCircle, Play, Repeat2, Send, Trash2, User, UserPlus } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventStack } from '../components/globe/EventStack';
 import { ProfilePostsFeedModal, type ProfileFeedPost } from '../components/profile/ProfilePostsFeedModal';
@@ -29,12 +31,16 @@ import { usePulseEvents } from '../hooks/usePulseEvents';
 import { useStories } from '../hooks/useStories';
 import { notificationsV2Api, postsV2Api, socialV2Api } from '../services/infliqApi';
 import { friendlyError } from '../services/http';
+import { RefreshShine, RiseIn, useSettle } from '../components/ui/Motion';
 import { pollWhileActive } from '../services/poll';
 import { realtime } from '../services/realtimeClient';
 import { appStore } from '../store';
 import { fx, infliqFonts, useTheme } from '../theme';
 
-type NotifType = 'like' | 'comment' | 'reply' | 'comment_like' | 'follow' | 'follow_request' | 'booking' | 'other';
+const LIKE_ICON = require('../assets/figma/feed/like.svg');
+const PAGE = 30;
+
+type NotifType = 'like' | 'comment' | 'reply' | 'comment_like' | 'follow' | 'follow_request' | 'booking' | 'repost' | 'share' | 'mention' | 'other';
 type TargetKind = 'post' | 'story' | 'short' | 'vision' | 'comment' | 'user' | 'unknown';
 
 interface NotificationItem {
@@ -50,6 +56,7 @@ interface NotificationItem {
   shotId: string | null;
   commentId: string | null;
   postThumb: string | null;
+  isVideo?: boolean;
   postAuthorId: string | null;
   message: string;
   isRead: boolean;
@@ -71,6 +78,58 @@ function formatNotifTime(raw?: string): string {
   if (days < 7) return `${days}d`;
   return `${Math.floor(days / 7)}w`;
 }
+
+/** The small round sign on the corner of the picture. A like uses the finger heart, so it has no icon here. */
+function badgeOf(type: NotifType): { icon: typeof Bell | null; color: string } {
+  switch (type) {
+    case 'like':
+    case 'comment_like': return { icon: null, color: '#FF3B5C' };
+    case 'comment': return { icon: MessageCircle, color: '#5F03FF' };
+    case 'reply': return { icon: CornerUpLeft, color: '#5F03FF' };
+    case 'follow':
+    case 'follow_request': return { icon: UserPlus, color: '#5F03FF' };
+    case 'repost': return { icon: Repeat2, color: '#067647' };
+    case 'share': return { icon: Send, color: '#0B6E99' };
+    case 'mention': return { icon: AtSign, color: '#5F03FF' };
+    case 'booking': return { icon: Check, color: '#12B76A' };
+    default: return { icon: Bell, color: '#5F03FF' };
+  }
+}
+
+/** The server puts the person's name at the start of the text. The row already shows it in bold. */
+function withoutName(text: string, names: string[]): string {
+  for (const name of names) if (name && text.startsWith(`${name} `)) return text.slice(name.length + 1);
+  return text;
+}
+
+/** Adds the post's picture and kind to a row. */
+function withPost(m: NotificationItem, p: any): NotificationItem {
+  if (!p) return m;
+  const med = Array.isArray(p.media) ? p.media[0] : null;
+  const isVideo = med?.kind === 'video';
+  const thumb = med?.thumbnail_url || (isVideo ? null : med?.cdn_url || med?.url) || m.postThumb;
+  const pType = String(p.type || '').toLowerCase();
+  const target: TargetKind =
+    pType === 'story' || pType === 'short' || pType === 'vision' ? pType : m.targetType !== 'unknown' ? m.targetType : 'post';
+  let message = m.message;
+  if (target === 'story' && m.type === 'like') message = 'liked your story';
+  else if (target === 'story' && m.type === 'comment')
+    message = message.startsWith('commented: ') ? `replied to your story: ${message.slice(11)}` : message.startsWith('replied to your story') ? message : 'replied to your story';
+  return {
+    ...m,
+    message,
+    isVideo,
+    postThumb: thumb ? String(thumb) : null,
+    targetType: target,
+    postAuthorId: p.author?.id || p.authorId ? String(p.author?.id || p.authorId) : m.postAuthorId,
+    storyId: target === 'story' ? String(p.id) : m.storyId,
+    shotId: target === 'short' ? String(p.id) : m.shotId,
+  };
+}
+const postKey = (m: NotificationItem) => m.postId || m.storyId || m.shotId;
+
+const rowsOf = (res: any): any[] =>
+  Array.isArray(res?.notifications) ? res.notifications : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
 
 function getTimeBucket(raw?: string): 'Today' | 'Yesterday' | 'This Week' | 'Earlier' {
   if (!raw) return 'Today';
@@ -109,6 +168,9 @@ function normalizeNotification(n: any): NotificationItem | null {
   else if (rawType.includes('comment')) type = 'comment';
   else if (rawType.includes('request')) type = 'follow_request';
   else if (rawType.includes('follow')) type = 'follow';
+  else if (rawType.includes('repost')) type = 'repost';
+  else if (rawType.includes('share')) type = 'share';
+  else if (rawType.includes('mention') || rawType.includes('tag')) type = 'mention';
 
   const actorName = String(actor.name || actor.username || n.actorName || 'Someone');
   const actorUsername = String(actor.username || actor.name || n.actorUsername || 'user');
@@ -125,22 +187,24 @@ function normalizeNotification(n: any): NotificationItem | null {
 
   // The server sends the comment's id inside `data`.
   const commentId = n.data?.commentId || n.commentId || n.comment_id || n.replyId || n.reply_id;
-  const resolvedPostId = n.postId || n.post_id || post.id || n.targetId || n.target_id;
+  // For a comment or a person the target id is not a post's id.
+  const targetId = targetType === 'user' || rawTarget === 'comment' ? null : n.targetId || n.target_id;
+  const resolvedPostId = n.data?.postId || n.postId || n.post_id || post.id || targetId;
   const resolvedStoryId = n.storyId || n.story_id || (targetType === 'story' ? resolvedPostId : null);
   const resolvedShotId = n.shotId || n.shot_id || (targetType === 'short' ? resolvedPostId : null);
 
-  let fallbackMsg = 'interacted with you.';
-  if (type === 'comment_like') fallbackMsg = 'liked your comment.';
+  let fallbackMsg = 'interacted with you';
+  if (type === 'comment_like') fallbackMsg = 'liked your comment';
   else if (type === 'like') {
-    if (targetType === 'story') fallbackMsg = 'liked your story.';
-    else if (targetType === 'short') fallbackMsg = 'liked your Short.';
-    else fallbackMsg = 'liked your post.';
+    if (targetType === 'story') fallbackMsg = 'liked your story';
+    else if (targetType === 'short') fallbackMsg = 'liked your Short';
+    else fallbackMsg = 'liked your post';
   } else if (type === 'comment') {
-    if (targetType === 'story') fallbackMsg = n.commentPreview ? `replied to your story: ${n.commentPreview}` : 'commented on your story.';
-    else fallbackMsg = n.commentPreview ? `commented: ${n.commentPreview}` : 'commented on your post.';
-  } else if (type === 'reply') fallbackMsg = n.commentPreview ? `replied: ${n.commentPreview}` : 'replied to your comment.';
-  else if (type === 'follow') fallbackMsg = 'started following you.';
-  else if (type === 'follow_request') fallbackMsg = 'requested to follow you.';
+    if (targetType === 'story') fallbackMsg = n.commentPreview ? `replied to your story: ${n.commentPreview}` : 'commented on your story';
+    else fallbackMsg = n.commentPreview ? `commented: ${n.commentPreview}` : 'commented on your post';
+  } else if (type === 'reply') fallbackMsg = n.commentPreview ? `replied: ${n.commentPreview}` : 'replied to your comment';
+  else if (type === 'follow') fallbackMsg = 'started following you';
+  else if (type === 'follow_request') fallbackMsg = 'requested to follow you';
 
   return {
     id: String(n.id),
@@ -156,7 +220,8 @@ function normalizeNotification(n: any): NotificationItem | null {
     commentId: commentId ? String(commentId) : null,
     postThumb: postThumb ? String(postThumb) : null,
     postAuthorId: post.author?.id || post.authorId ? String(post.author?.id || post.authorId) : null,
-    message: String(n.message || n.body || fallbackMsg),
+    message: withoutName(String(n.message || n.body || fallbackMsg), [actorName, actorUsername, 'Someone']),
+    isVideo: firstMedia?.kind === 'video',
     isRead: Boolean(n.isRead ?? n.is_read ?? n.readAt),
     createdAt: String(n.createdAt || n.created_at || new Date().toISOString()),
   };
@@ -175,7 +240,9 @@ export default function NotificationsScreen() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const settle = useSettle(refreshing);
+  const [hasMore, setHasMore] = useState(false);
+  const [menuFor, setMenuFor] = useState<NotificationItem | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [acceptedReq, setAcceptedReq] = useState<Record<string, boolean>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -186,14 +253,39 @@ export default function NotificationsScreen() {
     commentId: null,
   });
   const postCacheRef = useRef<Map<string, any>>(new Map());
+  const failedRef = useRef<Set<string>>(new Set());
   const pagedRef = useRef(false);
 
   const textPrimary = theme.isDark ? theme.colors.textPrimary : '#101828';
   const textSecondary = theme.isDark ? theme.colors.textSecondary : '#667085';
   const cardBg = theme.isDark ? theme.colors.surfaceCard : '#FFFFFF';
-  const unreadBg = theme.isDark ? 'rgba(95, 3, 255, 0.14)' : 'rgba(95, 3, 255, 0.06)';
+  const unreadBg = theme.isDark ? '#241A4D' : '#F1EAFF';
+  const newColor = theme.isDark ? '#A98BFF' : '#5F03FF';
+  const emptyAvatarBg = theme.isDark ? '#2D2459' : '#EAE4FA';
   const circleBg = theme.isDark ? theme.colors.surfaceElevated : '#F3F4F6';
   const borderCol = theme.isDark ? theme.colors.borderSubtle : '#EAECF0';
+
+  /** Reads the posts behind these rows, a few at a time, then shows their pictures. */
+  const loadPosts = useCallback(async (list: NotificationItem[]) => {
+    const ids = Array.from(new Set(list.filter((m) => !m.postThumb || m.targetType === 'unknown').map(postKey))).filter(
+      (id): id is string => !!id && !postCacheRef.current.has(id) && !failedRef.current.has(id),
+    );
+    for (let i = 0; i < ids.length; i += 6) {
+      await Promise.all(
+        ids.slice(i, i + 6).map(async (id) => {
+          try {
+            const res: any = await postsV2Api.getById(id);
+            const p = res?.post ?? res?.data ?? res;
+            if (p?.id) postCacheRef.current.set(id, p);
+            else failedRef.current.add(id);
+          } catch {
+            failedRef.current.add(id);
+          }
+        }),
+      );
+      setItems((prev) => prev.map((m) => withPost(m, postCacheRef.current.get(postKey(m) ?? ''))));
+    }
+  }, []);
 
   const loadNotifications = useCallback(
     async (silent = false) => {
@@ -208,17 +300,11 @@ export default function NotificationsScreen() {
       }
       try {
         const [notifRes, reqRes]: any[] = await Promise.all([
-          notificationsV2Api.list(undefined, 30),
+          notificationsV2Api.list(0, PAGE),
           socialV2Api.getIncomingRequests().catch(() => null),
         ]);
 
-        const rawList: any[] = Array.isArray(notifRes?.notifications)
-          ? notifRes.notifications
-          : Array.isArray(notifRes?.data)
-            ? notifRes.data
-            : Array.isArray(notifRes)
-              ? notifRes
-              : [];
+        const rawList = rowsOf(notifRes);
         const parsed = rawList.map(normalizeNotification).filter(Boolean) as NotificationItem[];
 
         const reqList: any[] = Array.isArray(reqRes?.requests)
@@ -245,16 +331,15 @@ export default function NotificationsScreen() {
             commentId: null,
             postThumb: null,
             postAuthorId: null,
-            message: 'requested to follow you.',
+            message: 'requested to follow you',
             isRead: false,
             createdAt: String(r.createdAt || r.created_at || new Date().toISOString()),
           }));
 
-        const merged = [...reqItems, ...parsed].sort(
-          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-        );
+        const merged = [...reqItems, ...parsed]
+          .map((m) => withPost(m, postCacheRef.current.get(postKey(m) ?? '')))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setErrorMsg(null);
-        const cursor = notifRes?.nextCursor ?? notifRes?.cursor ?? null;
         if (silent && pagedRef.current) {
           // A background refresh must not throw away the older pages already on screen.
           const fresh = new Set(merged.map((m) => m.id));
@@ -266,63 +351,10 @@ export default function NotificationsScreen() {
         } else {
           pagedRef.current = false;
           setItems(merged);
-          setNextCursor(cursor);
+          setHasMore(rawList.length >= PAGE);
         }
 
-        // Hydrate missing thumbnails & target types for post/story/shot notifications
-        const idsToFetch = Array.from(
-          new Set(
-            merged
-              .filter((m) => (m.postId || m.storyId || m.shotId) && (!m.postThumb || m.targetType === 'unknown'))
-              .map((m) => String(m.postId || m.storyId || m.shotId)),
-          ),
-        ).filter((id) => !postCacheRef.current.has(id));
-        if (idsToFetch.length > 0) {
-          Promise.all(
-            idsToFetch.slice(0, 15).map((id) =>
-              postsV2Api
-                .getById(id)
-                .then((res: any) => {
-                  const p = res?.post ?? res?.data ?? res;
-                  if (p?.id) postCacheRef.current.set(String(p.id), p);
-                })
-                .catch(() => {}),
-            ),
-          ).then(() => {
-            setItems((prev) =>
-              prev.map((m) => {
-                const key = m.postId || m.storyId || m.shotId;
-                const p = key ? postCacheRef.current.get(key) : null;
-                if (!p) return m;
-                const med = Array.isArray(p.media) ? p.media[0] : null;
-                const thumb = med?.thumbnail_url || med?.cdn_url || med?.url || m.postThumb;
-                const pType = String(p.type || '').toLowerCase();
-                const nextTarget: TargetKind =
-                  pType === 'story'
-                    ? 'story'
-                    : pType === 'short'
-                      ? 'short'
-                      : pType === 'vision'
-                        ? 'vision'
-                        : m.targetType !== 'unknown'
-                          ? m.targetType
-                          : 'post';
-                let nextMsg = m.message;
-                if (nextTarget === 'story' && m.type === 'like') nextMsg = 'liked your story.';
-                else if (nextTarget === 'story' && m.type === 'comment' && !m.commentPreview) nextMsg = 'replied to your story.';
-                return {
-                  ...m,
-                  postThumb: thumb ? String(thumb) : m.postThumb,
-                  targetType: nextTarget,
-                  message: nextMsg,
-                  postAuthorId: p.author?.id || p.authorId ? String(p.author?.id || p.authorId) : m.postAuthorId,
-                  storyId: nextTarget === 'story' ? String(p.id) : m.storyId,
-                  shotId: nextTarget === 'short' ? String(p.id) : m.shotId,
-                };
-              }),
-            );
-          });
-        }
+        void loadPosts(merged);
 
         const serverUnread = Number(
           notifRes?.unreadCount ??
@@ -337,33 +369,31 @@ export default function NotificationsScreen() {
         setRefreshing(false);
       }
     },
-    [isAuthenticated],
+    [isAuthenticated, loadPosts],
   );
 
   const loadMore = useCallback(() => {
-    if (!nextCursor || loadingMore) return;
+    if (!hasMore || loadingMore) return;
     setLoadingMore(true);
+    // The server counts from the newest one. Follow requests come from another list, so they don't count.
     notificationsV2Api
-      .list(nextCursor, 30)
+      .list(items.filter((i) => !i.requestId).length, PAGE)
       .then((res: any) => {
-        const rawList: any[] = Array.isArray(res?.notifications)
-          ? res.notifications
-          : Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res)
-              ? res
-              : [];
-        const parsed = rawList.map(normalizeNotification).filter(Boolean) as NotificationItem[];
+        const rawList = rowsOf(res);
+        const parsed = (rawList.map(normalizeNotification).filter(Boolean) as NotificationItem[]).map((m) =>
+          withPost(m, postCacheRef.current.get(postKey(m) ?? '')),
+        );
         setItems((prev) => {
           const seen = new Set(prev.map((p) => p.id));
           return [...prev, ...parsed.filter((p) => !seen.has(p.id))];
         });
         pagedRef.current = true;
-        setNextCursor(res?.nextCursor ?? res?.cursor ?? null);
+        setHasMore(rawList.length >= PAGE);
+        void loadPosts(parsed);
       })
       .catch(() => {})
       .finally(() => setLoadingMore(false));
-  }, [nextCursor, loadingMore]);
+  }, [hasMore, loadingMore, items, loadPosts]);
 
   useFocusEffect(
     useCallback(() => {
@@ -381,6 +411,7 @@ export default function NotificationsScreen() {
           if (prev.some((p) => p.id === item.id)) return prev;
           return [item, ...prev];
         });
+        void loadPosts([item]);
         appStore.getState().setUnreadNotificationsCount(
           appStore.getState().unreadNotificationsCount + (item.isRead ? 0 : 1),
         );
@@ -389,7 +420,7 @@ export default function NotificationsScreen() {
         stopPolling();
         offNew();
       };
-    }, [loadNotifications, refreshFollowing]),
+    }, [loadNotifications, loadPosts, refreshFollowing]),
   );
 
   const handleMarkAllRead = () => {
@@ -399,15 +430,17 @@ export default function NotificationsScreen() {
     notificationsV2Api.markAllRead().catch(() => loadNotifications(true));
   };
 
+  const markRead = (item: NotificationItem) => {
+    if (item.isRead || item.requestId) return;
+    if (item.eventId) return readNote(item.id);
+    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, isRead: true } : it)));
+    appStore.getState().setUnreadNotificationsCount(Math.max(0, appStore.getState().unreadNotificationsCount - 1));
+    notificationsV2Api.markRead(item.id).catch(() => {});
+  };
+
   const handlePressNotification = async (item: NotificationItem) => {
     if (item.eventId) return openBooking(item);
-    if (!item.isRead && !item.requestId) {
-      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, isRead: true } : it)));
-      appStore.getState().setUnreadNotificationsCount(
-        Math.max(0, appStore.getState().unreadNotificationsCount - 1),
-      );
-      notificationsV2Api.markRead(item.id).catch(() => {});
-    }
+    markRead(item);
 
     if (item.type === 'follow' || item.type === 'follow_request') {
       if (item.actorId) {
@@ -597,7 +630,7 @@ export default function NotificationsScreen() {
         commentId: null,
         postThumb: null,
         postAuthorId: null,
-        message: `is booked. ${n.dateLabel} in ${n.city}.`,
+        message: `is booked. ${n.dateLabel} in ${n.city}`,
         isRead: n.read,
         createdAt: n.createdAt,
         eventId: n.eventId,
@@ -710,6 +743,8 @@ export default function NotificationsScreen() {
           </Text>
         </View>
       ) : (
+        <Animated.View style={[{ flex: 1 }, settle]}>
+        <RefreshShine active={refreshing} />
         <ScrollView
           contentContainerStyle={{ paddingBottom: insets.bottom + fx(28) }}
           showsVerticalScrollIndicator={false}
@@ -718,6 +753,7 @@ export default function NotificationsScreen() {
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
+                failedRef.current.clear();
                 loadNotifications(true);
               }}
               tintColor="#5F03FF"
@@ -739,41 +775,57 @@ export default function NotificationsScreen() {
                 </View>
               </View>
 
-              {sec.data.map((item) => {
+              {sec.data.map((item, index) => {
+                const badge = badgeOf(item.type);
                 const following = item.actorId ? isFollowing(item.actorId) : false;
                 const reqAccepted = !!acceptedReq[item.id];
                 const isOwnActor = Boolean(authUser?.id && item.actorId === authUser.id);
                 return (
+                  <RiseIn key={item.id} index={index}>
                   <Pressable
-                    key={item.id}
                     onPress={() => handlePressNotification(item)}
-                    style={[
-                      styles.row,
-                      {
-                        backgroundColor: item.isRead ? cardBg : unreadBg,
-                        borderBottomColor: borderCol,
-                      },
-                    ]}
+                    style={[styles.row, { backgroundColor: item.isRead ? 'transparent' : unreadBg }]}
+                    accessibilityRole="button"
                   >
-                    <View style={styles.avatarWrap}>
+                    <View>
                       {item.eventId ? (
                         <View style={styles.bookingIcon}>
                           <CalendarCheck size={fx(22)} color="#FFFFFF" />
                         </View>
+                      ) : item.actorAvatar ? (
+                        <UserAvatar uri={item.actorAvatar} size={fx(48)} />
                       ) : (
-                        <UserAvatar uri={item.actorAvatar} size={fx(46)} />
+                        <View style={[styles.emptyAvatar, { backgroundColor: emptyAvatarBg }]}>
+                          <User size={fx(24)} color={textSecondary} strokeWidth={1.9} />
+                        </View>
                       )}
-                      {!item.isRead ? <View style={styles.unreadDot} /> : null}
+                      <View
+                        style={[
+                          styles.badge,
+                          { backgroundColor: badge.color, borderColor: item.isRead ? theme.colors.surfaceDefault : unreadBg },
+                        ]}
+                      >
+                        {badge.icon ? (
+                          <badge.icon size={fx(11)} color="#FFFFFF" strokeWidth={2.6} />
+                        ) : (
+                          <Image source={LIKE_ICON} tintColor="#FFFFFF" style={styles.likeIcon} contentFit="contain" />
+                        )}
+                      </View>
                     </View>
 
                     <View style={styles.rowCenter}>
-                      <Text style={[styles.rowText, { color: textPrimary }]} numberOfLines={2}>
+                      <Text style={[styles.rowText, { color: textPrimary }]} numberOfLines={3}>
                         <Text style={styles.bold}>{item.actorUsername} </Text>
-                        <Text style={{ color: textSecondary }}>{item.message}</Text>
-                        <Text style={[styles.timeText, { color: textSecondary }]}>
-                          {' '}
-                          {formatNotifTime(item.createdAt)}
-                        </Text>
+                        {item.message}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.timeText,
+                          item.isRead ? { color: textSecondary } : { color: newColor, fontFamily: infliqFonts.semiBold },
+                        ]}
+                      >
+                        {formatNotifTime(item.createdAt)}
+                        {item.isRead ? '' : ' · New'}
                       </Text>
                     </View>
 
@@ -819,25 +871,37 @@ export default function NotificationsScreen() {
                         </Text>
                       </TouchableOpacity>
                     ) : item.postThumb ? (
-                      <Image
-                        source={{ uri: item.postThumb }}
-                        style={styles.thumb}
-                        contentFit="cover"
-                        cachePolicy="memory-disk"
-                      />
-                    ) : (
+                      <View style={styles.thumb}>
+                        <Image
+                          source={{ uri: item.postThumb }}
+                          style={StyleSheet.absoluteFill}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                        />
+                        {item.isVideo ? (
+                          <View style={styles.play}>
+                            <Play size={fx(12)} color="#FFFFFF" fill="#FFFFFF" />
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+
+                    {item.requestId ? null : (
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
-                          handleDelete(item);
+                          setMenuFor(item);
                         }}
-                        hitSlop={8}
-                        accessibilityLabel="Delete notification"
+                        hitSlop={6}
+                        style={styles.more}
+                        accessibilityRole="button"
+                        accessibilityLabel="Notification options"
                       >
-                        <Trash2 size={16} color={textSecondary} />
+                        <Ellipsis size={fx(19)} color={textSecondary} />
                       </Pressable>
                     )}
                   </Pressable>
+                  </RiseIn>
                 );
               })}
             </View>
@@ -849,7 +913,39 @@ export default function NotificationsScreen() {
             </View>
           ) : null}
         </ScrollView>
+        </Animated.View>
       )}
+
+      <Modal visible={!!menuFor} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setMenuFor(null)}>
+        <Pressable style={styles.menuShade} onPress={() => setMenuFor(null)} accessibilityLabel="Close">
+          <View style={[styles.menu, { backgroundColor: cardBg, paddingBottom: insets.bottom + fx(12) }]}>
+            {menuFor && !menuFor.isRead ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.menuRow}
+                onPress={() => {
+                  markRead(menuFor);
+                  setMenuFor(null);
+                }}
+              >
+                <Check size={fx(20)} color={textPrimary} />
+                <Text style={[styles.menuText, { color: textPrimary }]}>Mark as read</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              style={styles.menuRow}
+              onPress={() => {
+                if (menuFor) handleDelete(menuFor);
+                setMenuFor(null);
+              }}
+            >
+              <Trash2 size={fx(20)} color="#D92D20" />
+              <Text style={[styles.menuText, { color: '#D92D20' }]}>Delete notification</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
 
       <EventStack target={bookedTarget} onClose={() => setBookedTarget(null)} />
 
@@ -880,9 +976,9 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   bookingIcon: {
-    width: fx(46),
-    height: fx(46),
-    borderRadius: fx(23),
+    width: fx(48),
+    height: fx(48),
+    borderRadius: fx(24),
     backgroundColor: '#12B76A',
     alignItems: 'center',
     justifyContent: 'center',
@@ -969,39 +1065,48 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: fx(12),
-    paddingHorizontal: fx(16),
+    paddingLeft: fx(16),
+    paddingRight: fx(8),
     paddingVertical: fx(12),
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginBottom: 2,
   },
-  avatarWrap: {
-    position: 'relative',
+  emptyAvatar: {
+    width: fx(48),
+    height: fx(48),
+    borderRadius: fx(24),
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  unreadDot: {
+  badge: {
     position: 'absolute',
-    right: -1,
-    top: -1,
-    width: fx(10),
-    height: fx(10),
-    borderRadius: fx(5),
-    backgroundColor: '#5F03FF',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    right: -fx(4),
+    bottom: -fx(2),
+    width: fx(23),
+    height: fx(23),
+    borderRadius: fx(12),
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  rowCenter: {
-    flex: 1,
-  },
+  likeIcon: { width: fx(13), height: fx(13) },
+  rowCenter: { flex: 1, minWidth: 0, paddingLeft: fx(2) },
   rowText: {
     fontFamily: infliqFonts.regular,
-    fontSize: fx(13.5),
-    lineHeight: fx(19),
+    fontSize: fx(15),
+    lineHeight: fx(21),
   },
-  bold: {
-    fontFamily: infliqFonts.bold,
-  },
+  bold: { fontFamily: infliqFonts.bold },
   timeText: {
     fontFamily: infliqFonts.regular,
-    fontSize: fx(12),
+    fontSize: fx(13),
+    lineHeight: fx(19),
   },
+  more: { width: fx(36), height: fx(36), alignItems: 'center', justifyContent: 'center' },
+  play: { position: 'absolute', right: fx(4), top: fx(4) },
+  menuShade: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(12,14,28,0.5)' },
+  menu: { borderTopLeftRadius: fx(22), borderTopRightRadius: fx(22), paddingTop: fx(12) },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: fx(14), paddingHorizontal: fx(22), paddingVertical: fx(15) },
+  menuText: { fontFamily: infliqFonts.semiBold, fontSize: fx(15.5) },
   followBtn: {
     paddingHorizontal: fx(12),
     paddingVertical: fx(7),
@@ -1012,8 +1117,9 @@ const styles = StyleSheet.create({
     fontSize: fx(12),
   },
   thumb: {
-    width: fx(44),
-    height: fx(44),
-    borderRadius: fx(8),
+    width: fx(48),
+    height: fx(48),
+    borderRadius: fx(10),
+    overflow: 'hidden',
   },
 });

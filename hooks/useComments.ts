@@ -85,6 +85,8 @@ export function useComments(postId: string, focusId: string | null, me: Me) {
   const nextRef = useRef<number | false>(false);
   const busyRef = useRef(false);
   const loadIdRef = useRef(0);
+  /** The comment posted last from here, so the list can animate it in. */
+  const lastAddedRef = useRef<string | null>(null);
   const likingRef = useRef(new Set<string>());
 
   useEffect(
@@ -249,6 +251,7 @@ export function useComments(postId: string, focusId: string | null, me: Me) {
       body: raw.body || body,
       author: raw.author ?? { id: me?.id, name: me?.name, username: me?.username, avatar: me?.avatar },
     });
+    lastAddedRef.current = made.id;
     if (threadId) {
       patchReplies(threadId, (r) => ({ open: true, items: [...without(r.items, [made]), made] }));
       setComments((prev) => prev.map((x) => (x.id === threadId ? { ...x, replies: x.replies + 1 } : x)));
@@ -289,6 +292,7 @@ export function useComments(postId: string, focusId: string | null, me: Me) {
   };
 
   return {
+    lastAddedRef,
     sort,
     setSort: setSortState,
     comments,

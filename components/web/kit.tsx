@@ -20,6 +20,7 @@ import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, Eye, EyeOff, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { friendlyError } from '../../services/http';
 import { infliqFonts, useTheme } from '../../theme';
+import { ShakeIn } from '../ui/Motion';
 
 // Same values as infliq_web/src/theme/tokens.ts.
 const light = {
@@ -202,10 +203,12 @@ export function FormError({ children }: { children?: string | null }) {
   const c = useWebColors();
   if (!children) return null;
   return (
-    <View accessibilityRole="alert" style={[styles.formError, { backgroundColor: c.dangerBg }]}>
-      <CircleAlert size={18} color={c.danger} style={styles.nudge} />
-      <T size={14} tone="danger" style={styles.flex}>{children}</T>
-    </View>
+    <ShakeIn>
+      <View accessibilityRole="alert" style={[styles.formError, { backgroundColor: c.dangerBg }]}>
+        <CircleAlert size={18} color={c.danger} style={styles.nudge} />
+        <T size={14} tone="danger" style={styles.flex}>{children}</T>
+      </View>
+    </ShakeIn>
   );
 }
 

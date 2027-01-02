@@ -100,6 +100,10 @@ interface Props {
   visible: boolean;
   previewSource: number | { uri: string };
   isVideo?: boolean;
+  /** Every photo and video in the post, when several were chosen. */
+  items?: { id: string; uri: string; type?: string }[];
+  activeItemId?: string;
+  onShowItem?: (id: string) => void;
   modeLabel: string;
   publishing: boolean;
   savingDraft?: boolean;
@@ -116,6 +120,9 @@ export function PostEditorModal({
   visible,
   previewSource,
   isVideo,
+  items,
+  activeItemId,
+  onShowItem,
   modeLabel,
   publishing,
   savingDraft = false,
@@ -300,6 +307,11 @@ export function PostEditorModal({
                 ) : (
                   <Image source={previewSource} style={StyleSheet.absoluteFill} contentFit="cover" />
                 )}
+                {items && items.length > 1 ? (
+                  <View style={styles.countBadge}>
+                    <Text style={styles.countText}>{items.length}</Text>
+                  </View>
+                ) : null}
               </View>
               <TextInput
                 value={caption}
@@ -950,7 +962,22 @@ export function PostEditorModal({
         {/* Bottom Thumb + Add + Next Button */}
         <View style={styles.bottomBar}>
           <View style={styles.bottomLeft}>
-            <Image source={previewSource} style={styles.bottomThumb} contentFit="cover" />
+            {items && items.length > 1 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1 }} contentContainerStyle={{ gap: fx(6) }}>
+                {items.map((it, i) => (
+                  <TouchableOpacity
+                    key={it.id}
+                    activeOpacity={0.8}
+                    onPress={() => onShowItem?.(it.id)}
+                    accessibilityLabel={`Show ${it.type === 'video' ? 'video' : 'photo'} ${i + 1} of ${items.length}`}
+                  >
+                    <Image source={{ uri: it.uri }} style={[styles.bottomThumb, it.id !== activeItemId && { opacity: 0.5 }]} contentFit="cover" />
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            ) : (
+              <Image source={previewSource} style={styles.bottomThumb} contentFit="cover" />
+            )}
             <TouchableOpacity activeOpacity={0.8} onPress={onPickAnother} style={styles.addMoreBtn} accessibilityLabel="Add another photo">
               <Plus size={20} color="#FFFFFF" />
             </TouchableOpacity>
@@ -1188,6 +1215,8 @@ const styles = StyleSheet.create({
     paddingTop: fx(6),
   },
   bottomLeft: {
+    flexShrink: 1,
+    marginRight: fx(12),
     flexDirection: 'row',
     alignItems: 'center',
     gap: fx(10),
@@ -1265,6 +1294,19 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#E5E7EB',
   },
+  countBadge: {
+    position: 'absolute',
+    right: fx(4),
+    top: fx(4),
+    minWidth: fx(20),
+    height: fx(20),
+    borderRadius: fx(10),
+    paddingHorizontal: fx(5),
+    backgroundColor: 'rgba(16,24,40,0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  countText: { fontFamily: infliqFonts.bold, fontSize: fx(11), color: '#FFFFFF' },
   detailsCaptionInput: {
     flex: 1,
     minHeight: fx(68),

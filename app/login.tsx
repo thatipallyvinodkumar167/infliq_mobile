@@ -5,6 +5,7 @@ import { AtSign, KeyRound } from 'lucide-react-native';
 import { showInfliqToast } from '../components/ui/InfliqToast';
 import { AuthLayout } from '../components/web/AuthLayout';
 import { Button, Checkbox, Field, FormError, T, TextLink, useWebColors } from '../components/web/kit';
+import { celebrate } from '../components/ui/Motion';
 import { useAuth } from '../hooks/useAuth';
 import { validateIdentifier, validatePassword } from '../services/validation';
 
@@ -39,6 +40,7 @@ export default function LoginScreen() {
         }
         const res = await verify2fa(challengeToken, twoFaCode.trim());
         if (res.success) {
+          celebrate('login', res.user?.name);
           router.replace('/(tabs)/explore-screen' as never);
         } else {
           setErrorMsg(res.error || 'Invalid 2FA code.');
@@ -47,6 +49,7 @@ export default function LoginScreen() {
       }
       const res: any = await login(identifier.trim(), password, remember);
       if (res.success) {
+        celebrate('login', res.user?.name);
         router.replace('/(tabs)/explore-screen' as never);
       } else if (res.twoFactorRequired && res.challengeToken) {
         setChallengeToken(res.challengeToken);
@@ -77,6 +80,7 @@ export default function LoginScreen() {
     try {
       const res: any = await selectAccount(selectionToken, userId);
       if (res.success) {
+        celebrate('login', res.user?.name);
         router.replace('/(tabs)/explore-screen' as never);
       } else if (res.twoFactorRequired && res.challengeToken) {
         setSelectionToken(null);
@@ -155,6 +159,7 @@ export default function LoginScreen() {
             label="6-digit code"
             icon={KeyRound}
             value={twoFaCode}
+            autoFocus
             onChangeText={setTwoFaCode}
             autoComplete="one-time-code"
             keyboardType="number-pad"

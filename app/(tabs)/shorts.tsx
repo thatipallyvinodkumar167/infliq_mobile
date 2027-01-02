@@ -24,13 +24,14 @@ import { openComments } from '../../components/comments/CommentsHost';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Heart, Maximize2, MessageCircle, Minimize2, MoreHorizontal, MoreVertical, Pause, Play, PlayCircle, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
 import { Video as ExpoVideo, posterFor, type VideoHandle } from '../../components/media/ExpoVideo';
+import { RefreshShine, useSettle } from '../../components/ui/Motion';
 import { pickVideoUrl } from '../../services/media/videoSource';
 import { onPauseAllPlayback, pauseAllPlayback } from '../../services/media/playbackManager';
 import { FingerHeartBurst } from '../../components/ui/FingerHeartBurst';
 import { showInfliqToast } from '../../components/ui/InfliqToast';
 import { PostOptionsSheet } from '../../components/ui/PostOptionsSheet';
 import { ShareToFriendsModal, type ShareTargetItem } from '../../components/ui/ShareToFriendsModal';
-import { useTabBarHeight } from '../../components/ui/InfliqTabBar';
+import { setVisionOpen, useTabBarHeight } from '../../components/ui/InfliqTabBar';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { ShortsSkeleton } from '../../components/ui/Skeleton';
 import { useAuth } from '../../hooks/useAuth';
@@ -108,6 +109,7 @@ export default function VideosScreen() {
       setMode('shorts');
     }
   }, [hasVisionParam, params.tab, params.visionId, params.shortId, params.openedAt]);
+  useEffect(() => { setVisionOpen(mode === 'vision'); }, [mode]);
   return mode === 'shorts' ? (
     <ShortsView onVision={() => setMode('vision')} />
   ) : (
@@ -1794,6 +1796,7 @@ function VisionView({
   const [muted, setMuted] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const settle = useSettle(refreshing);
   const [loadError, setLoadError] = useState<unknown>(null);
   const hasLoadedRef = useRef(false);
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -2081,6 +2084,8 @@ function VisionView({
           </Text>
         </View>
       ) : (
+        <Animated.View style={[{ flex: 1 }, settle]}>
+        <RefreshShine active={refreshing} />
         <ScrollView
           ref={scrollRef}
           showsVerticalScrollIndicator={false}
@@ -2172,6 +2177,7 @@ function VisionView({
             </View>
           ) : null}
         </ScrollView>
+        </Animated.View>
       )}
     </View>
   );

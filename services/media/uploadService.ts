@@ -19,7 +19,10 @@ export interface PickedMediaAsset {
 
 export interface PickMediaResult {
   status: 'ok' | 'canceled' | 'denied' | 'blocked' | 'error';
+  /** The first choice. */
   asset?: PickedMediaAsset;
+  /** Every choice, in the order chosen. Holds one item unless `limit` was above 1. */
+  assets?: PickedMediaAsset[];
   message?: string;
 }
 
@@ -132,6 +135,8 @@ export async function pickMediaSafely(options: {
   mediaTypes: ('images' | 'videos')[];
   legacy?: boolean;
   quality?: number;
+  /** How many files may be chosen at once. */
+  limit?: number;
 }): Promise<PickMediaResult> {
   try {
     let perm = await ImagePicker.getMediaLibraryPermissionsAsync();
@@ -145,33 +150,37 @@ export async function pickMediaSafely(options: {
       };
     }
 
+    const limit = options.limit ?? 1;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: options.mediaTypes,
       quality: options.quality ?? 0.9,
       ...(options.legacy ? { legacy: true } : {}),
+      ...(limit > 1 ? { allowsMultipleSelection: true, selectionLimit: limit, orderedSelection: true } : {}),
     });
 
     if (res.canceled) {
       return { status: 'canceled' };
     }
-    const asset = res.assets?.[0];
-    if (!asset?.uri) {
+    // Some phones ignore the limit, so it is applied here as well.
+    const assets = (res.assets ?? [])
+      .filter((a) => a?.uri)
+      .slice(0, limit)
+      .map((a): PickedMediaAsset => {
+        const kind = inferMediaType(a.uri, a.type ?? undefined, a.mimeType ?? undefined);
+        return {
+          uri: a.uri,
+          type: kind,
+          mimeType: inferMimeType(a.uri, kind, a.mimeType ?? undefined),
+          fileSize: a.fileSize ?? undefined,
+          width: a.width,
+          height: a.height,
+          duration: a.duration ?? undefined,
+        };
+      });
+    if (assets.length === 0) {
       return { status: 'error', message: 'Selected media could not be read.' };
     }
-
-    const kind = inferMediaType(asset.uri, asset.type ?? undefined, asset.mimeType ?? undefined);
-    return {
-      status: 'ok',
-      asset: {
-        uri: asset.uri,
-        type: kind,
-        mimeType: inferMimeType(asset.uri, kind, asset.mimeType ?? undefined),
-        fileSize: asset.fileSize ?? undefined,
-        width: asset.width,
-        height: asset.height,
-        duration: asset.duration ?? undefined,
-      },
-    };
+    return { status: 'ok', asset: assets[0], assets };
   } catch (err) {
     return {
       status: 'error',

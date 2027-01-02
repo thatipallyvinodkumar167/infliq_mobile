@@ -389,9 +389,9 @@ export const searchV2Api = {
 };
 
 export const notificationsV2Api = {
-  list: (cursor?: string, limit = 30) => {
+  list: (offset = 0, limit = 30) => {
     const qs = new URLSearchParams({ limit: String(limit) });
-    if (cursor) qs.set('cursor', cursor);
+    if (offset) qs.set('offset', String(offset));
     return apiClient.get(`/notifications?${qs.toString()}`);
   },
   unreadCount: () => apiClient.get('/notifications/unread-count'),

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
@@ -38,8 +38,22 @@ export function useTabBarHeight() {
   return fx(TAB_BAR_ICON_TOP + TAB_BAR_ICON_ROW) + Math.max(insets.bottom + fx(7), fx(20));
 }
 
+// Shorts and Vision share one tab. Shorts is video behind the bar; Vision is an ordinary page and needs the ordinary bar.
+let visionOpen = false;
+const barListeners = new Set<() => void>();
+export function setVisionOpen(open: boolean) {
+  if (visionOpen === open) return;
+  visionOpen = open;
+  barListeners.forEach((f) => f());
+}
+const subscribeBar = (f: () => void) => {
+  barListeners.add(f);
+  return () => { barListeners.delete(f); };
+};
+
 type Slot = {
   route: string;
+  label: string; // read out by screen readers
   left: number; // Figma x of the icon
   top: number; // Figma y offset from the bar top
   icon: (active: boolean, onVideo: boolean) => { src: number; w: number; h: number; dx?: number; dy?: number };
@@ -48,6 +62,7 @@ type Slot = {
 const SLOTS: Slot[] = [
   {
     route: 'index',
+    label: 'Pulse',
     left: 47,
     top: 31,
     icon: (a, v) =>
@@ -57,6 +72,7 @@ const SLOTS: Slot[] = [
   },
   {
     route: 'explore-screen',
+    label: 'Home',
     left: 126.1,
     top: 34,
     icon: (a, v) =>
@@ -68,12 +84,14 @@ const SLOTS: Slot[] = [
   },
   {
     route: 'create',
+    label: 'Create',
     left: 201.5,
     top: 32,
     icon: (_a, v) => ({ src: v ? N.vPlus : N.plus, w: 22.17, h: 22.17 }),
   },
   {
     route: 'shorts',
+    label: 'Shorts and Vision',
     left: 278.6,
     top: 33,
     icon: (a, v) =>
@@ -90,7 +108,8 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
   const { user } = useAuth();
   const height = useTabBarHeight();
   const current = state.routes[state.index]?.name;
-  const onVideo = current === 'shorts';
+  const vision = useSyncExternalStore(subscribeBar, () => visionOpen);
+  const onVideo = current === 'shorts' && !vision;
   const onHome = current === 'index';
 
   const go = (routeName: string) => {
@@ -140,7 +159,8 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
         <View
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: theme.isDark ? 'rgba(11,13,24,0.92)' : 'rgba(255,255,255,0.85)' },
+            // Android has no blur here, so the bar is nearly solid: text behind it must not show through the icons.
+            { backgroundColor: theme.isDark ? 'rgba(11,13,24,0.97)' : 'rgba(255,255,255,0.97)' },
           ]}
         />
       ) : (
@@ -171,7 +191,7 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
             key={slot.route}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
-            accessibilityLabel={slot.route}
+            accessibilityLabel={slot.label}
             onPress={() => go(slot.route)}
             style={[styles.hit, { left: fx(slot.left + ic.w / 2 - 30) }]}
           >
@@ -195,7 +215,7 @@ export default function InfliqTabBar({ state, navigation }: BottomTabBarProps) {
       <TouchableOpacity
         accessibilityRole="button"
         accessibilityState={{ selected: profileActive }}
-        accessibilityLabel="profile"
+        accessibilityLabel="Profile"
         onPress={() => go('profile')}
         style={[styles.hit, { left: fx(352.6 + 15.5 - 30) }]}
       >

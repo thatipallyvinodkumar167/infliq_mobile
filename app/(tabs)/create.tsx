@@ -16,7 +16,7 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { useFocusEffect, useLocalSearchParams, usePathname, useRouter } from 'expo-router';
-import { FolderDown, Play } from 'lucide-react-native';
+import { Copy, FolderDown, Play } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostEditorModal, type PostPublishOptions } from '../../components/create/PostEditorModal';
 import { markHomeFeedStale } from '../../services/feedRefresh';
@@ -26,6 +26,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useStories } from '../../hooks/useStories';
 import { useTabExitToHome } from '../../hooks/useTabExitToHome';
 import { postsV2Api, usersV2Api, type PostType } from '../../services/infliqApi';
+import { celebrate } from '../../components/ui/Motion';
 import { friendlyError } from '../../services/http';
 import { clearFinishedUploads, pickMediaSafely, recoverPendingPickerAsset, uploadMediaAsset } from '../../services/media/uploadService';
 import { appStore } from '../../store';
@@ -122,6 +123,11 @@ const PARAM_MODE: Record<string, Mode> = {
 
 type Source = number | { uri: string };
 
+/** Most photos and videos one post can hold; the server refuses more. */
+const MAX_PICKS = 10;
+type DeviceAsset = { uri: string; type?: string; mimeType?: string; fileSize?: number };
+type Pick = DeviceAsset & { id: string };
+
 type GalleryGridItem =
   | { kind: 'camera'; id: string }
   | { kind: 'downloads'; id: string }
@@ -131,11 +137,14 @@ const GalleryAssetTile = memo(function GalleryAssetTile({
   asset,
   tileW,
   isSelected,
+  order,
   onSelect,
 }: {
   asset: MediaLibrary.Asset;
   tileW: number;
   isSelected: boolean;
+  /** Place in the post when choosing several: 1, 2, 3. 0 when not chosen; undefined when choosing one. */
+  order?: number;
   onSelect: (asset: MediaLibrary.Asset) => void;
 }) {
   const isVid = asset.mediaType === 'video';
@@ -172,7 +181,11 @@ const GalleryAssetTile = memo(function GalleryAssetTile({
           <Text style={{ fontFamily: infliqFonts.semiBold, fontSize: fx(10), color: '#FFFFFF' }}>{durLabel}</Text>
         </View>
       ) : null}
-      {isSelected ? (
+      {order !== undefined ? (
+        <View style={[styles.orderBadge, order > 0 && styles.orderBadgeOn]}>
+          {order > 0 ? <Text style={styles.orderText}>{order}</Text> : null}
+        </View>
+      ) : isSelected ? (
         <Image
           source={A.check}
           style={{ position: 'absolute', right: fx(8), top: fx(8), width: fx(24), height: fx(24) }}
@@ -202,7 +215,15 @@ export default function CreatePostScreen() {
   const [deviceGallery, setDeviceGallery] = useState<MediaLibrary.Asset[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(true);
   const [galleryPermissionState, setGalleryPermissionState] = useState<'granted' | 'denied' | 'blocked'>('granted');
-  const [deviceAsset, setDeviceAsset] = useState<{ uri: string; type?: string; mimeType?: string; fileSize?: number } | null>(null);
+  const [deviceAsset, setDeviceAsset] = useState<DeviceAsset | null>(null);
+  // Several photos and videos in one post. Only the POST section uses these.
+  const [multi, setMulti] = useState(false);
+  const [picks, setPicksState] = useState<Pick[]>([]);
+  const picksRef = useRef<Pick[]>([]);
+  const setPicks = useCallback((next: Pick[]) => {
+    picksRef.current = next;
+    setPicksState(next);
+  }, []);
   const [publishing, setPublishing] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -255,6 +276,49 @@ export default function CreatePostScreen() {
     });
     setPreview({ uri: resolvedUri });
   }, []);
+
+  const multiOn = multi && mode === 'POST';
+
+  /** Shows one of the chosen items in the preview. */
+  const showPick = useCallback((p: Pick) => {
+    setSelected(p.id);
+    setDeviceAsset({ uri: p.uri, type: p.type, mimeType: p.mimeType, fileSize: p.fileSize });
+    setPreview({ uri: p.uri });
+  }, []);
+
+  /** A tap adds the item at the end, or takes it out again. One item always stays. */
+  const togglePick = useCallback(
+    async (asset: MediaLibrary.Asset) => {
+      const now = picksRef.current;
+      if (now.some((p) => p.id === asset.id)) {
+        if (now.length === 1) return;
+        const next = now.filter((p) => p.id !== asset.id);
+        setPicks(next);
+        showPick(next[next.length - 1]);
+        return;
+      }
+      if (now.length >= MAX_PICKS) {
+        showInfliqToast({ title: `${MAX_PICKS} is the limit`, message: `A post can have up to ${MAX_PICKS} photos and videos.`, kind: 'info' });
+        return;
+      }
+      const isVid = asset.mediaType === 'video';
+      const pick: Pick = { id: asset.id, uri: asset.uri, type: isVid ? 'video' : 'image', mimeType: isVid ? 'video/mp4' : 'image/jpeg' };
+      setPicks([...now, pick]);
+      showPick(pick);
+      const info = await MediaLibrary.getAssetInfoAsync(asset).catch(() => null);
+      const uri = info?.localUri;
+      if (!uri || uri === asset.uri) return;
+      setPicks(picksRef.current.map((p) => (p.id === asset.id ? { ...p, uri } : p)));
+      setDeviceAsset((d) => (d?.uri === asset.uri ? { ...d, uri } : d));
+      setPreview((v) => (typeof v === 'object' && v.uri === asset.uri ? { uri } : v));
+    },
+    [setPicks, showPick],
+  );
+
+  const toggleMulti = () => {
+    setPicks(!multi && deviceAsset ? [{ ...deviceAsset, id: selected }] : []);
+    setMulti(!multi);
+  };
 
   const loadGallery = useCallback(
     async (force = false) => {
@@ -327,13 +391,26 @@ export default function CreatePostScreen() {
   const shift = Math.max(insets.top, fx(28)) - fx(28);
 
   const openDevicePicker = useCallback(
-    async (useFileManager = false) => {
+    async (useFileManager = false, addMore = false) => {
+      const several = mode === 'POST' && (multi || addMore);
+      const before: Pick[] = !several ? [] : multi ? picksRef.current : deviceAsset ? [{ ...deviceAsset, id: selected }] : [];
+      const room = MAX_PICKS - before.length;
+      if (several && room <= 0) {
+        showInfliqToast({ title: `${MAX_PICKS} is the limit`, message: `A post can have up to ${MAX_PICKS} photos and videos.`, kind: 'info' });
+        return;
+      }
       const picked = await pickMediaSafely({
         mediaTypes: mode === 'VIDEO' ? ['videos'] : ['images', 'videos'],
         legacy: useFileManager,
         quality: 0.9,
+        limit: several ? room : 1,
       });
-      if (picked.status === 'ok' && picked.asset) {
+      if (several && picked.status === 'ok' && picked.assets?.length) {
+        const added = picked.assets.map((a): Pick => ({ id: a.uri, uri: a.uri, type: a.type, mimeType: a.mimeType, fileSize: a.fileSize }));
+        setMulti(true);
+        setPicks([...before, ...added]);
+        showPick(added[added.length - 1]);
+      } else if (picked.status === 'ok' && picked.asset) {
         setSelected('device');
         setDeviceAsset({
           uri: picked.asset.uri,
@@ -357,7 +434,7 @@ export default function CreatePostScreen() {
         showInfliqToast({ title: 'Picker Error', message: picked.message || 'Unable to open gallery.', kind: 'error' });
       }
     },
-    [mode],
+    [mode, multi, deviceAsset, selected, setPicks, showPick],
   );
 
   const openFileManagerDownloads = useCallback(() => openDevicePicker(true), [openDevicePicker]);
@@ -395,16 +472,17 @@ export default function CreatePostScreen() {
                   : 'post';
 
       const mediaIds: string[] = [];
-      if (deviceAsset?.uri) {
+      const files: DeviceAsset[] = multiOn && picks.length > 0 ? picks : deviceAsset?.uri ? [deviceAsset] : [];
+      for (const [i, file] of files.entries()) {
         const uploaded = await uploadMediaAsset({
-          uri: deviceAsset.uri,
-          type: deviceAsset.type === 'video' ? 'video' : deviceAsset.type === 'image' ? 'image' : undefined,
-          mimeType: deviceAsset.mimeType,
-          fileSize: deviceAsset.fileSize,
+          uri: file.uri,
+          type: file.type === 'video' ? 'video' : file.type === 'image' ? 'image' : undefined,
+          mimeType: file.mimeType,
+          fileSize: file.fileSize,
           isVision: postType === 'vision',
           signal: abortCtrl.signal,
           onProgress: (p) => {
-            setUploadProgress(p.progress);
+            setUploadProgress((i + p.progress) / files.length);
             setUploadWaiting(Boolean(p.waiting));
           },
         });
@@ -474,6 +552,8 @@ export default function CreatePostScreen() {
       markHomeFeedStale();
       setEditorOpen(false);
       setDeviceAsset(null);
+      setMulti(false);
+      setPicks([]);
       const label = mode === 'VIDEO' ? 'Vision' : mode === 'SHORT' ? 'Short' : mode === 'STORY' ? 'Story' : 'Post';
       showInfliqToast({
         title: `${label} Published!`,
@@ -483,6 +563,7 @@ export default function CreatePostScreen() {
             : `Your ${label.toLowerCase()} is now live on INFLIQ.`,
         kind: 'published',
       });
+      celebrate('published');
       // Put Home behind the new video, so Back does not return to the empty Create page.
       if (postType === 'vision') router.navigate('/(tabs)/explore-screen' as never);
       router.push((postType === 'vision' ? '/(tabs)/shorts?tab=vision' : '/(tabs)/explore-screen') as never);
@@ -575,6 +656,8 @@ export default function CreatePostScreen() {
   const clearAndExitToHome = useCallback(() => {
     setEditorOpen(false);
     setDeviceAsset(null);
+    setMulti(false);
+    setPicks([]);
     setSelected('');
     setPreview(A.preview);
     if (mode === 'PROFILE IMAGE') {
@@ -582,7 +665,7 @@ export default function CreatePostScreen() {
     } else {
       router.navigate('/(tabs)/explore-screen' as never);
     }
-  }, [mode, router]);
+  }, [mode, router, setPicks]);
 
   const handleCancelCreate = useCallback(() => {
     if (editorOpen) {
@@ -649,11 +732,12 @@ export default function CreatePostScreen() {
           asset={item.asset}
           tileW={tileW}
           isSelected={selected === item.asset.id}
-          onSelect={selectGalleryAsset}
+          order={multiOn ? picks.findIndex((p) => p.id === item.asset.id) + 1 : undefined}
+          onSelect={multiOn ? togglePick : selectGalleryAsset}
         />
       );
     },
-    [tileW, selected, openDevicePicker, openFileManagerDownloads, selectGalleryAsset],
+    [tileW, selected, multiOn, picks, togglePick, openDevicePicker, openFileManagerDownloads, selectGalleryAsset],
   );
 
   return (
@@ -759,8 +843,29 @@ export default function CreatePostScreen() {
         <Image source={A.wand} style={{ position: 'absolute', left: fx(12), top: fx(11), width: fx(18), height: fx(18) }} />
       </Pressable>
 
+      {/* Choose several photos and videos: POST only */}
+      {mode === 'POST' ? (
+        <Pressable
+          onPress={toggleMulti}
+          hitSlop={8}
+          style={[styles.multiBtn, { top: previewH - fx(48) }, multi && styles.multiBtnOn]}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: multi }}
+          accessibilityLabel="Select multiple"
+        >
+          <Copy size={fx(15)} color="#FFFFFF" strokeWidth={2.2} />
+          <Text style={styles.multiText}>{multi ? `${picks.length} of ${MAX_PICKS}` : 'Select multiple'}</Text>
+        </Pressable>
+      ) : null}
+
       <PostEditorModal
         visible={editorOpen}
+        items={multiOn ? picks : undefined}
+        activeItemId={selected}
+        onShowItem={(id) => {
+          const p = picks.find((x) => x.id === id);
+          if (p) showPick(p);
+        }}
         previewSource={preview}
         isVideo={isPreviewVideo}
         modeLabel={mode}
@@ -772,7 +877,7 @@ export default function CreatePostScreen() {
         onBack={() => setEditorOpen(false)}
         onPickAnother={() => {
           setEditorOpen(false);
-          openDevicePicker(false);
+          openDevicePicker(false, true);
         }}
         onSaveDraft={(opts) => publishPost(opts, true)}
         onPublish={(opts) => publishPost(opts, false)}
@@ -855,6 +960,34 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   tile: { borderRadius: fx(26), overflow: 'hidden', backgroundColor: '#D9D9D9' },
+  orderBadge: {
+    position: 'absolute',
+    right: fx(8),
+    top: fx(8),
+    width: fx(24),
+    height: fx(24),
+    borderRadius: fx(12),
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orderBadgeOn: { backgroundColor: '#5F03FF' },
+  orderText: { fontFamily: infliqFonts.bold, fontSize: fx(12), lineHeight: fx(15), color: '#FFFFFF' },
+  multiBtn: {
+    position: 'absolute',
+    left: fx(14),
+    height: fx(34),
+    paddingHorizontal: fx(12),
+    borderRadius: fx(17),
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: fx(6),
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  multiBtnOn: { backgroundColor: '#5F03FF' },
+  multiText: { fontFamily: infliqFonts.semiBold, fontSize: fx(12.5), color: '#FFFFFF' },
   cameraTile: { backgroundColor: '#373737', borderWidth: 1, borderColor: '#565656', alignItems: 'center', justifyContent: 'center' },
   preview: {
     position: 'absolute',

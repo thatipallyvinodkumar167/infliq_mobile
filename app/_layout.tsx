@@ -26,6 +26,7 @@ import { PostAudioProvider } from '../hooks/usePostAudio';
 import { StoriesProvider } from '../hooks/useStories';
 import { ScreenBoundary } from '../components/ui/ScreenBoundary';
 import { ThemeProvider, useTheme } from '../theme';
+import { MotionHost } from '../components/ui/Motion';
 import { InfliqToastHost } from '../components/ui/InfliqToast';
 import { CommentsHost } from '../components/comments/CommentsHost';
 import { InfliqAlertHost } from '../components/ui/InfliqAlert';
@@ -236,6 +237,7 @@ function RootLayoutInner() {
             options={{ headerShown: false, presentation: "transparentModal", animation: "none", contentStyle: { backgroundColor: "transparent" } }}
           />
           <Stack.Screen name="vision/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="debate/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="user/[id]" options={{ headerShown: false }} />
           <Stack.Screen name="vision/upload" options={{ headerShown: false, presentation: 'modal' }} />
           <Stack.Screen name="otp/MobileInputScreen" options={{ headerShown: false }} />
@@ -245,6 +247,7 @@ function RootLayoutInner() {
         </Stack>
       </CallManager>
       <CommentsHost />
+      <MotionHost />
       <InfliqToastHost />
       <InfliqAlertHost />
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />

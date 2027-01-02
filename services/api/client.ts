@@ -1,4 +1,4 @@
-import { busyWaitMs, withDeadline } from '../http';
+import { busyWaitMs, plainNetworkError, withDeadline } from '../http';
 import { Platform } from 'react-native';
 import {
   API_BASE_URL,
@@ -41,6 +41,8 @@ export interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+const send = (url: string, init: RequestInit) => fetch(url, init).catch((e) => { throw plainNetworkError(e); });
+
 export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   return withDeadline((signal) => performApiRequest<T>(path, options, signal), options.method);
 }
@@ -64,7 +66,7 @@ async function performApiRequest<T>(path: string, options: RequestOptions, signa
     return base;
   };
 
-  let res = await fetch(url, {
+  let res = await send(url, {
     method,
     headers: await buildHeaders(),
     signal,
@@ -75,7 +77,7 @@ async function performApiRequest<T>(path: string, options: RequestOptions, signa
   if (res.status === 401 && auth) {
     const newToken = await refreshAccessToken(usedToken);
     if (newToken) {
-      res = await fetch(url, {
+      res = await send(url, {
         method,
         headers: await buildHeaders(newToken),
         signal,
@@ -88,7 +90,7 @@ async function performApiRequest<T>(path: string, options: RequestOptions, signa
   if (res.status === 503 && method === 'GET') {
     const waitMs = busyWaitMs(res.headers.get('Retry-After'));
     await new Promise<void>((r) => setTimeout(r, waitMs));
-    res = await fetch(url, {
+    res = await send(url, {
       method,
       headers: await buildHeaders(),
       signal,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { KeyRound, Mail, User } from 'lucide-react-native';
+import { celebrate } from '../components/ui/Motion';
 import { showInfliqToast } from '../components/ui/InfliqToast';
 import { AuthLayout } from '../components/web/AuthLayout';
 import { Button, Checkbox, Chip, Field, FormError, T, TextLink, useWebColors } from '../components/web/kit';
@@ -154,6 +155,7 @@ export default function SignupScreen() {
         await authApi.register({ name: name.trim(), username, email: contact.target, verificationToken: contact.proof, password, confirmPassword: confirm });
       }
       await checkAuthStatus();
+      celebrate('signup', name);
       showInfliqToast({ title: `Welcome to INFLIQ, ${name.trim().split(/\s+/)[0]}`, message: 'Your account is ready.' });
       router.replace('/(tabs)/explore-screen' as never);
     } catch (e) {
